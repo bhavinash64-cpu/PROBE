@@ -71,7 +71,7 @@ function NewScanInner() {
   const isLocal = /localhost|127\.0\.0\.1/i.test(url);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-3xl space-y-6 p-6 sm:p-8">
       <PageHeader title="New scan" description="Point Probe at a site. It opens the pages in a real browser, records what breaks and writes up the fixes." />
 
       <form onSubmit={submit} noValidate className="space-y-4">

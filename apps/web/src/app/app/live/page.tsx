@@ -8,8 +8,6 @@ import { AlertCircle, ArrowRight, Camera, Check, FileText, Gauge, Loader2, Netwo
 import { Panel, StatusBadge } from '@/components/probe/primitives';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { simulatedScanId } from '@/lib/probe/api';
-import { DEFAULT_FLAGS } from '@/lib/probe/constants';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
@@ -28,9 +26,7 @@ function LiveScanInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawUrl = searchParams?.get('url') ?? '';
-  const rawFlags = searchParams?.get('flags') ?? '';
   const target = validateScanUrl(rawUrl);
-  const flags = rawFlags && /^[a-z]+$/.test(rawFlags) ? rawFlags : DEFAULT_FLAGS;
 
   const [stage, setStage] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -38,7 +34,6 @@ function LiveScanInner() {
   const [runId, setRunId] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
   const startedRef = useRef(false);
-  const reportId = useRef<string | null>(null);
   const complete = stage >= STAGES.length;
   const valid = target.ok && !apiError;
 
@@ -113,12 +108,15 @@ function LiveScanInner() {
   const current = STAGES[stage];
 
   const openReport = () => {
-    reportId.current ??= simulatedScanId(target.url, flags);
-    router.push(`/app/reports/${encodeURIComponent(reportId.current)}`);
+    if (runId) {
+      router.push(`/app/reports/${encodeURIComponent(runId)}`);
+      return;
+    }
+    router.push('/app/history');
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-5 p-6 sm:p-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

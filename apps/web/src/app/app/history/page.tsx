@@ -1,33 +1,44 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowRight, ArrowUp, GitCompareArrows, History, Minus, ScanSearch } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  GitCompareArrows,
+  Globe,
+  History,
+  Minus,
+  Plus,
+  Terminal,
+} from 'lucide-react';
 
-import { EmptyState, PageHeader, Panel, ScoreText, StatusBadge } from '@/components/probe/primitives';
-import { Button } from '@/components/ui/button';
+import type { R2Project, R2Run } from '@/components/probe/r2-shell';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { CATEGORIES, CATEGORY_LABEL, SEVERITIES, SEVERITY_LABEL } from '@/lib/probe/constants';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
-import { projectsQuery, scansQuery } from '@/lib/probe/queries';
-import type { ScanSummary } from '@/lib/probe/types';
 import { cn } from '@/lib/utils';
 
-function Delta({ before, after, invert = false }: { before: number | null; after: number | null; invert?: boolean }) {
-  if (before === null || after === null) return <span className="text-xs text-muted-foreground">Not comparable</span>;
+function DeltaBadge({ before, after }: { before: number | null; after: number | null }) {
+  if (before === null || after === null) {
+    return <span className="text-xs text-muted-foreground">Not comparable</span>;
+  }
   const diff = after - before;
-  if (diff === 0) return <span className="flex items-center justify-end gap-1 text-xs text-muted-foreground"><Minus className="size-3" />No change</span>;
-  const better = invert ? diff < 0 : diff > 0;
+  if (diff === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+        <Minus className="size-3" /> 0 pts
+      </span>
+    );
+  }
+  const better = diff > 0;
   const Icon = diff > 0 ? ArrowUp : ArrowDown;
   return (
-    <span className={cn('tabular flex items-center justify-end gap-0.5 text-xs font-medium', better ? 'text-success' : 'text-destructive')}>
+    <span className={cn('inline-flex items-center gap-0.5 font-mono text-xs font-semibold', better ? 'text-success' : 'text-destructive')}>
       <Icon className="size-3" />
-      {Math.abs(diff)}
+      {Math.abs(diff)} pts
     </span>
   );
 }
@@ -35,192 +46,233 @@ function Delta({ before, after, invert = false }: { before: number | null; after
 function HistoryInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: scans = [] } = useQuery(scansQuery);
-  const { data: projects = [] } = useQuery(projectsQuery);
+  const [runs, setRuns] = useState<R2Run[]>([]);
+  const [projects, setProjects] = useState<R2Project[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
 
-  const rawProj = searchParams?.get('project') ?? '';
-  const rawStatus = searchParams?.get('status') ?? '';
-  const project = projects.some((p) => p.id === rawProj) ? rawProj : 'all';
-  const status = ['completed', 'partial', 'failed'].includes(rawStatus) ? rawStatus : 'all';
-  const visible = scans.filter((s) => (project === 'all' || s.projectId === project) && (status === 'all' || s.status === status));
+  const projectFilter = searchParams?.get('project') ?? 'all';
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'queued' | 'failed'>('all');
 
-  const setFilter = (patch: { project?: string; status?: string }) => {
-    const next = new URLSearchParams(searchParams?.toString());
-    if (patch.project !== undefined) {
-      if (patch.project) next.set('project', patch.project);
-      else next.delete('project');
-    }
-    if (patch.status !== undefined) {
-      if (patch.status) next.set('status', patch.status);
-      else next.delete('status');
-    }
-    const qs = next.toString();
-    router.replace(qs ? `/app/history?${qs}` : '/app/history');
-  };
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([rData, pData]: [{ runs?: R2Run[] } | null, { projects?: R2Project[] } | null]) => {
+        if (rData?.runs) setRuns(rData.runs);
+        if (pData?.projects) setProjects(pData.projects);
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
-  const toggle = (id: string) =>
-    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= 2 ? [cur[1] ?? id, id] : [...cur, id]));
+  const visible = runs.filter((r) => {
+    if (projectFilter !== 'all' && r.projectId !== projectFilter) return false;
+    if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+    return true;
+  });
+
+  function toggle(id: string) {
+    setSelected((cur) =>
+      cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= 2 ? [cur[1] ?? id, id] : [...cur, id]
+    );
+  }
 
   const pair = selected
-    .map((id) => scans.find((s) => s.id === id))
-    .filter((s): s is ScanSummary => s !== undefined)
+    .map((id) => runs.find((r) => r.id === id))
+    .filter((r): r is R2Run => r !== undefined)
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const [older, newer] = pair;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Scan history"
-        description="Every scan, newest first. Select two scans to compare them."
-        actions={
-          <Button onClick={() => setComparing(true)} disabled={selected.length !== 2} variant={selected.length === 2 ? 'default' : 'outline'}>
-            <GitCompareArrows /> Compare{selected.length > 0 ? ` (${selected.length}/2)` : ' scans'}
-          </Button>
-        }
-      />
+    <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
+      {/* Header row (r2 Screenshot 10457 clean list/filter style) */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Run history</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Persisted audits from Neon PostgreSQL. Check any two runs to compare score progress.
+          </p>
+        </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Select value={project} onValueChange={(v) => setFilter({ project: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-52" aria-label="Filter by project"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All projects</SelectItem>
-            {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={status} onValueChange={(v) => setFilter({ status: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-48" aria-label="Filter by status"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="completed">Completed</SelectItem>
-            <SelectItem value="partial">Partially tested</SelectItem>
-            <SelectItem value="failed">Failed</SelectItem>
-          </SelectContent>
-        </Select>
-        {project !== 'all' || status !== 'all' ? (
-          <Button variant="ghost" onClick={() => setFilter({ project: '', status: '' })}>Clear filters</Button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={selected.length !== 2}
+            onClick={() => setComparing(true)}
+            className={cn(
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-opacity',
+              selected.length === 2
+                ? 'bg-foreground text-background hover:opacity-90'
+                : 'border border-border bg-card text-muted-foreground opacity-60 cursor-not-allowed'
+            )}
+          >
+            <GitCompareArrows className="size-3.5" />
+            Compare {selected.length > 0 ? `(${selected.length}/2)` : 'runs'}
+          </button>
+
+          <Link
+            href="/app/new-scan"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium hover:bg-surface"
+          >
+            <Plus className="size-3.5" /> New audit
+          </Link>
+        </div>
+      </div>
+
+      {/* Clean Filter Pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-full border border-border bg-surface p-0.5 text-xs">
+          {(['all', 'completed', 'queued', 'failed'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
+              className={cn(
+                'cursor-pointer rounded-full px-3 py-1 capitalize transition-colors',
+                statusFilter === s ? 'bg-background font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+
+        {projects.length > 0 ? (
+          <select
+            value={projectFilter}
+            onChange={(e) => {
+              const v = e.target.value;
+              router.replace(v === 'all' ? '/app/history' : `/app/history?project=${encodeURIComponent(v)}`);
+            }}
+            aria-label="Filter by site"
+            className="h-8 rounded-full border border-border bg-card px-3 text-xs text-foreground outline-hidden"
+          >
+            <option value="all">All sites</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
         ) : null}
       </div>
 
-      {scans.length === 0 ? (
-        <EmptyState icon={<History />} title="No scans yet" description="Your scans will be listed here once you run one." action={<Button asChild><Link href="/app/new-scan"><ScanSearch /> Start a scan</Link></Button>} />
+      {/* Runs List */}
+      {loading ? (
+        <div className="py-20 text-center text-xs text-muted-foreground">Loading run history...</div>
       ) : visible.length === 0 ? (
-        <EmptyState icon={<History />} title="No scans match these filters" description="Try another project or status." action={<Button variant="outline" size="sm" onClick={() => setFilter({ project: '', status: '' })}>Clear filters</Button>} />
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-20 text-center">
+          <div className="flex size-11 items-center justify-center rounded-2xl border border-border bg-background shadow-soft">
+            <History className="size-5 text-muted-foreground" />
+          </div>
+          <h2 className="mt-4 text-sm font-semibold">No runs recorded here yet</h2>
+          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+            Launch a Safe Mode cloud scan or upload a Localhost CLI audit to view persisted results here.
+          </p>
+          <Link
+            href="/app/new-scan"
+            className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background hover:opacity-90"
+          >
+            <Plus className="size-3.5" /> Start an audit
+          </Link>
+        </div>
       ) : (
-        <Panel className="overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10"><span className="sr-only">Select to compare</span></TableHead>
-                <TableHead>Site</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Score</TableHead>
-                <TableHead className="text-right">Issues</TableHead>
-                <TableHead className="w-0" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.map((scan) => {
-                const failed = scan.status === 'failed';
-                return (
-                  <TableRow key={scan.id} data-state={selected.includes(scan.id) ? 'selected' : undefined}>
-                    <TableCell>
-                      <Checkbox checked={selected.includes(scan.id)} onCheckedChange={() => toggle(scan.id)} disabled={failed} aria-label={failed ? "Failed scans can't be compared" : `Select scan of ${stripScheme(scan.url)}`} />
-                    </TableCell>
-                    <TableCell>
-                      <p className="font-medium">{scan.projectName}</p>
-                      <p className="font-mono text-xs text-muted-foreground">{stripScheme(scan.url)}</p>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(scan.startedAt)}</TableCell>
-                    <TableCell>
-                      <StatusBadge status={scan.status} />
-                      {scan.failureReason ? <p className="mt-1 max-w-52 text-xs text-muted-foreground">{scan.failureReason}</p> : null}
-                    </TableCell>
-                    <TableCell className="text-right">{failed ? <span className="text-xs text-muted-foreground">No score</span> : <ScoreText score={scan.score} />}</TableCell>
-                    <TableCell className="tabular text-right">{failed ? '—' : scan.issueCount}</TableCell>
-                    <TableCell>
-                      {failed ? (
-                        <Button asChild size="sm" variant="ghost" className="whitespace-nowrap">
-                          <Link href={`/app/new-scan?url=${encodeURIComponent(scan.url)}`}>Retry</Link>
-                        </Button>
-                      ) : (
-                        <Button asChild size="sm" variant="ghost" className="whitespace-nowrap">
-                          <Link href={`/app/reports/${scan.id}`}>View report <ArrowRight /></Link>
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </Panel>
+        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
+          {visible.map((r) => {
+            const isCli = r.executionMode === 'local_cli';
+            const checked = selected.includes(r.id);
+            return (
+              <div key={r.id} className="flex items-center gap-3 px-4 py-3.5 text-sm hover:bg-surface/60 transition-colors">
+                <Checkbox
+                  checked={checked}
+                  onCheckedChange={() => toggle(r.id)}
+                  aria-label={`Select run ${r.id} for comparison`}
+                />
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-muted-foreground">
+                  {isCli ? <Terminal className="size-4" /> : <Globe className="size-4" />}
+                </div>
+                <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-foreground">{stripScheme(r.targetUrl)}</p>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    {r.id} · {isCli ? 'Local CLI' : 'Safe Cloud'} · {formatDateTime(r.startedAt)}
+                  </p>
+                </Link>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] capitalize text-muted-foreground">
+                    {r.status}
+                  </span>
+                  <span
+                    className={cn(
+                      'w-14 text-right font-mono text-xs font-semibold',
+                      r.overallScore === null
+                        ? 'text-muted-foreground'
+                        : r.overallScore >= 85
+                          ? 'text-success'
+                          : 'text-warning'
+                    )}
+                  >
+                    {r.overallScore === null ? '—' : `${r.overallScore}/100`}
+                  </span>
+                  <Link
+                    href={`/app/reports/${encodeURIComponent(r.id)}`}
+                    className="rounded-full p-1 text-muted-foreground hover:bg-surface hover:text-foreground"
+                    aria-label="Open report"
+                  >
+                    <ChevronRight className="size-4" />
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
 
-      <Dialog open={comparing && older !== undefined && newer !== undefined} onOpenChange={setComparing}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      {/* Before/After Compare Dialog */}
+      <Dialog open={comparing} onOpenChange={setComparing}>
+        <DialogContent className="max-w-lg rounded-[22px] border border-border bg-background p-6 shadow-lift">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold">Run Comparison</DialogTitle>
+            <DialogDescription className="text-xs">
+              Before and after scorecard delta across selected persisted runs.
+            </DialogDescription>
+          </DialogHeader>
           {older && newer ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>Compare scans</DialogTitle>
-                <DialogDescription>
-                  Change from the earlier scan to the later one.
-                  {older.projectId !== newer.projectId ? ' These scans are from different sites, so differences reflect the sites, not progress.' : ''}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium" />
-                      {[older, newer].map((scan, i) => (
-                        <th key={scan.id} className="py-2 pl-3 text-right font-medium">
-                          <span className="block text-foreground">{i === 0 ? 'Earlier' : 'Later'} · {scan.projectName}</span>
-                          <span className="block font-normal">{formatDateTime(scan.startedAt)}</span>
-                        </th>
-                      ))}
-                      <th className="py-2 pl-4 text-right font-medium">Change</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    <tr className="font-medium">
-                      <td className="py-2.5 pr-3">Overall score</td>
-                      <td className="py-2.5 pl-3 text-right"><ScoreText score={older.score} /></td>
-                      <td className="py-2.5 pl-3 text-right"><ScoreText score={newer.score} /></td>
-                      <td className="py-2.5 pl-4"><Delta before={older.score} after={newer.score} /></td>
-                    </tr>
-                    {CATEGORIES.map((c) => (
-                      <tr key={c}>
-                        <td className="py-2.5 pr-3 text-muted-foreground">{CATEGORY_LABEL[c]}</td>
-                        <td className="py-2.5 pl-3 text-right"><ScoreText score={older.categoryScores[c]} /></td>
-                        <td className="py-2.5 pl-3 text-right"><ScoreText score={newer.categoryScores[c]} /></td>
-                        <td className="py-2.5 pl-4"><Delta before={older.categoryScores[c]} after={newer.categoryScores[c]} /></td>
-                      </tr>
-                    ))}
-                    <tr className="font-medium">
-                      <td className="py-2.5 pr-3">Total issues</td>
-                      <td className="tabular py-2.5 pl-3 text-right">{older.issueCount}</td>
-                      <td className="tabular py-2.5 pl-3 text-right">{newer.issueCount}</td>
-                      <td className="py-2.5 pl-4"><Delta before={older.issueCount} after={newer.issueCount} invert /></td>
-                    </tr>
-                    {SEVERITIES.map((sev) => (
-                      <tr key={sev}>
-                        <td className="py-2.5 pr-3 text-muted-foreground">{SEVERITY_LABEL[sev]}</td>
-                        <td className="tabular py-2.5 pl-3 text-right">{older.severityCounts[sev]}</td>
-                        <td className="tabular py-2.5 pl-3 text-right">{newer.severityCounts[sev]}</td>
-                        <td className="py-2.5 pl-4"><Delta before={older.severityCounts[sev]} after={newer.severityCounts[sev]} invert /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div className="space-y-4 pt-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-border bg-card p-4">
+                  <p className="text-[11px] font-medium text-muted-foreground">Before</p>
+                  <p className="mt-1 truncate font-mono text-xs">{stripScheme(older.targetUrl)}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold">
+                    {older.overallScore === null ? '—' : `${older.overallScore}/100`}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">{formatDateTime(older.startedAt)}</p>
+                </div>
+                <div className="rounded-2xl border border-border bg-card p-4">
+                  <p className="text-[11px] font-medium text-muted-foreground">After</p>
+                  <p className="mt-1 truncate font-mono text-xs">{stripScheme(newer.targetUrl)}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold">
+                    {newer.overallScore === null ? '—' : `${newer.overallScore}/100`}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">{formatDateTime(newer.startedAt)}</p>
+                </div>
               </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button asChild variant="outline" size="sm"><Link href={`/app/reports/${older.id}`}>Open earlier report</Link></Button>
-                <Button asChild size="sm"><Link href={`/app/reports/${newer.id}`}>Open later report</Link></Button>
+
+              <div className="flex items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3">
+                <span className="text-xs font-medium">Net Score Change</span>
+                <DeltaBadge before={older.overallScore} after={newer.overallScore} />
               </div>
-            </>
+
+              <div className="flex justify-end gap-2">
+                <Link
+                  href={`/app/reports/${encodeURIComponent(newer.id)}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background"
+                >
+                  Open newer report <ChevronRight className="size-3.5" />
+                </Link>
+              </div>
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>
@@ -230,7 +282,7 @@ function HistoryInner() {
 
 export default function HistoryPage() {
   return (
-    <Suspense fallback={<div className="py-12 text-center text-sm text-muted-foreground">Loading scan history…</div>}>
+    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading run history...</div>}>
       <HistoryInner />
     </Suspense>
   );

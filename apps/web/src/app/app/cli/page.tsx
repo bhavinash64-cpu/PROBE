@@ -29,11 +29,8 @@ const DOCS = [
 
 export default function CliPage() {
   return (
-    <div className="space-y-6">
-      <PageHeader title="CLI" description="Run Probe from your terminal against localhost, preview deployments or CI builds." />
-      <p className="rounded-lg border border-dashed border-border bg-surface px-4 py-3 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Preview of the CLI.</span> The package ships with the private beta. Commands and output below show the planned interface.
-      </p>
+    <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
+      <PageHeader title="Localhost CLI" description="Run Probe from your terminal against localhost, preview deployments, or CI pipelines." />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="min-w-0 space-y-6">
