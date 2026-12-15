@@ -263,6 +263,25 @@ export function normalizeAndScore(
         copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `TTFB=${evidence.performance.ttfbMs}ms`, suggestedFix: fix }),
       });
     }
+    if (evidence.performance.inpMs !== null && evidence.performance.inpMs > 200) {
+      const sev: Severity = evidence.performance.inpMs > 500 ? 'critical' : 'warning';
+      const title = `Slow interaction latency INP (${evidence.performance.inpMs}ms)`;
+      const fix = 'Move heavy synchronous work out of click handlers or defer non-critical re-renders so UI feedback paints within 200ms.';
+      pushUnique(issuesMap, 'perf:inp', {
+        id: issueId('perf:inp'),
+        category: 'performance',
+        severity: sev,
+        title,
+        description: `Measured click-to-paint latency reached ${evidence.performance.inpMs}ms (Good target <= 200ms).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `INP=${evidence.performance.inpMs}ms` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: sev, url: evidence.targetUrl, evidenceSummary: `INP=${evidence.performance.inpMs}ms`, suggestedFix: fix }),
+      });
+    }
   }
 
   for (const heavy of evidence.heavyAssets ?? []) {
@@ -364,6 +383,35 @@ export function normalizeAndScore(
           url: evidence.targetUrl,
           viewport: '390×844',
           evidenceSummary: `${vp.smallTapTargets} small controls`,
+          suggestedFix: fix,
+        }),
+      });
+    }
+    if ((vp.clippedElements ?? 0) >= 3) {
+      const clipped = vp.clippedElements ?? 0;
+      const sev: Severity = clipped >= 8 ? 'warning' : 'polish';
+      const key = `clipped:${vp.viewport}`;
+      const title = `${clipped} clipped text/UI element(s) on ${vp.viewport}`;
+      const fix = 'Allow wrapping or add min-w-0 / text-ellipsis where narrow flex/grid containers clip horizontally overflowing text.';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: 'ui_ux',
+        severity: sev,
+        title,
+        description: `${clipped} elements overflowed their hidden container width without intentional truncation on ${vp.viewport} (${vp.width}×${vp.height}).`,
+        url: evidence.targetUrl,
+        viewport: vp.viewport,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${clipped} elements with scrollWidth > clientWidth` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({
+          title,
+          severity: sev,
+          url: evidence.targetUrl,
+          viewport: `${vp.width}×${vp.height}`,
+          evidenceSummary: `${clipped} clipped elements`,
           suggestedFix: fix,
         }),
       });
@@ -506,6 +554,26 @@ export function normalizeAndScore(
       evidence: [{ type: 'bundle_match', summary: evidence.sourceMapUrls.slice(0, 3).join(', ') }],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: evidence.sourceMapUrls[0]!, suggestedFix: fix }),
+    });
+  }
+
+  if ((evidence.blockedEgressUrls?.length ?? 0) > 0) {
+    const blockedList = evidence.blockedEgressUrls ?? [];
+    const title = `${blockedList.length} blocked private/SSRF subrequest(s) detected`;
+    const fix = 'Remove any client references to internal/metadata endpoints (169.254.169.254, loopback, RFC1918) or validate outbound URLs server-side.';
+    pushUnique(issuesMap, 'sec:blocked_egress', {
+      id: issueId('sec:blocked_egress'),
+      category: 'security',
+      severity: 'critical',
+      title,
+      description: `The scanned page attempted restricted subrequests blocked by Probe egress guard: ${blockedList.slice(0, 3).join(', ')}`,
+      url: evidence.targetUrl,
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'network_response', summary: blockedList.slice(0, 4).join(', ') }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({ title, severity: 'critical', url: evidence.targetUrl, evidenceSummary: blockedList[0]!, suggestedFix: fix }),
     });
   }
 
@@ -730,4 +798,17 @@ export function compareAuditReports(before: AuditReport, after: AuditReport): Re
     regressedIssues,
     persistingCount,
   };
+}
+
+export function estimateAuditCostUsd(params: {
+  durationMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  screenshotsCount?: number;
+}): number {
+  const computeCost = (Math.max(0, params.durationMs ?? 0) / 1000) * 0.000018;
+  const inputCost = Math.max(0, params.inputTokens ?? 0) * 0.00000015;
+  const outputCost = Math.max(0, params.outputTokens ?? 0) * 0.0000006;
+  const storageCost = Math.max(0, params.screenshotsCount ?? 0) * 0.000002;
+  return Number((computeCost + inputCost + outputCost + storageCost).toFixed(6));
 }

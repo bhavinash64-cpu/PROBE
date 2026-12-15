@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RawScanEvidence } from '@probe/runner';
-import { compareAuditReports, normalizeAndScore } from './index.js';
+import { compareAuditReports, estimateAuditCostUsd, normalizeAndScore } from './index.js';
 
 function baseEvidence(): RawScanEvidence {
   return {
@@ -20,15 +20,16 @@ function baseEvidence(): RawScanEvidence {
     pageErrors: [],
     networkRecords: [],
     viewportMetrics: [
-      { viewport: 'desktop', width: 1440, height: 900, scrollWidth: 1440, overflowX: 0, brokenImages: [], smallTapTargets: 0 },
+      { viewport: 'desktop', width: 1440, height: 900, scrollWidth: 1440, overflowX: 0, clippedElements: 0, brokenImages: [], smallTapTargets: 0 },
     ],
     securityHeaders: [],
     cookieFindings: [],
     secretFindings: [],
     mixedContentUrls: [],
     sourceMapUrls: [],
+    blockedEgressUrls: [],
     seo: { title: 'Example', description: 'Desc', canonical: 'https://example.com', ogTitle: 'Example', ogImage: '', twitterCard: '', h1Count: 1, imagesMissingAlt: 0 },
-    performance: { ttfbMs: 120, lcpMs: 900, cls: 0.01, domContentLoadedMs: 400 },
+    performance: { ttfbMs: 120, lcpMs: 900, cls: 0.01, inpMs: 45, domContentLoadedMs: 400 },
   };
 }
 
@@ -102,7 +103,7 @@ describe('@probe/scoring', () => {
     ev.deadControls = [
       { label: 'Export PDF', selector: 'button[aria/text="Export PDF"]', url: ev.targetUrl, reason: 'No DOM or network change.' },
     ];
-    ev.performance = { ttfbMs: 150, lcpMs: 4200, cls: 0.02, domContentLoadedMs: 600 };
+    ev.performance = { ttfbMs: 150, lcpMs: 4200, cls: 0.02, inpMs: 320, domContentLoadedMs: 600 };
     ev.cookieFindings = [{ name: 'sid', missingFlags: ['HttpOnly', 'Secure'] }];
     const report = normalizeAndScore('run_glitches', ev);
     expect(report.issues.some((i) => i.title.includes('Unresponsive button'))).toBe(true);
@@ -127,5 +128,23 @@ describe('@probe/scoring', () => {
     const diff = compareAuditReports(before, after);
     expect(diff.resolvedIssues.some((i) => i.title.includes('Content-Security-Policy'))).toBe(true);
     expect(diff.regressedIssues.some((i) => i.title.includes('Unresponsive button'))).toBe(true);
+  });
+
+  it('flags blocked SSRF egress attempts, clipped text, slow INP, and estimates run COGS', () => {
+    const ev = baseEvidence();
+    ev.blockedEgressUrls = ['http://169.254.169.254/latest/meta-data'];
+    ev.viewportMetrics = [
+      { viewport: 'mobile', width: 390, height: 844, scrollWidth: 390, overflowX: 0, clippedElements: 4, brokenImages: [], smallTapTargets: 0 },
+    ];
+    ev.performance = { ttfbMs: 120, lcpMs: 900, cls: 0.01, inpMs: 280, domContentLoadedMs: 400 };
+    const report = normalizeAndScore('run_hardened', ev);
+    expect(report.issues.some((i) => i.title.includes('SSRF subrequest'))).toBe(true);
+    expect(report.issues.some((i) => i.title.includes('clipped text/UI element'))).toBe(true);
+    expect(report.issues.some((i) => i.title.includes('Slow interaction latency INP'))).toBe(true);
+    expect(report.overallScore).toBeLessThanOrEqual(59);
+
+    const usd = estimateAuditCostUsd({ durationMs: 20_000, inputTokens: 2000, outputTokens: 800, screenshotsCount: 3 });
+    expect(usd).toBeGreaterThan(0);
+    expect(usd).toBeLessThan(0.05);
   });
 });

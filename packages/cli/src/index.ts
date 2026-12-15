@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import readline from 'node:readline/promises';
 import { validateTargetUrl, type ExecutionMode, type Issue } from '@probe/schemas';
 import { runProbeScan } from '@probe/runner';
 import { buildCopyFixPrompt, normalizeAndScore } from '@probe/scoring';
 import { analyzeScreenshotWithGemini } from '@probe/ai';
-import { mapIssuesToLocalRepo } from './repo-fixer.js';
+import { clearCliCredentials, loadCliCredentials, saveCliCredentials } from './credentials.js';
+import { applyProposalsWithApproval, formatPatchBundle, mapIssuesToLocalRepo } from './repo-fixer.js';
 
 interface CliArgs {
-  command: 'scan' | 'help';
+  command: 'scan' | 'login' | 'logout' | 'help';
   url?: string;
   localOnly: boolean;
   noAi: boolean;
   stress: boolean;
+  apply: boolean;
+  approveLocal: boolean;
+  patchOut?: string;
   storageState?: string;
   repo?: string;
   output?: string;
@@ -31,16 +37,33 @@ function parseArgs(argv: string[]): CliArgs {
       localOnly: false,
       noAi: false,
       stress: false,
+      apply: false,
+      approveLocal: false,
       failOn: 'none',
       maxActions: 18,
       maxPages: 3,
     };
   }
 
+  let command: CliArgs['command'] = 'scan';
+  let start = 0;
+  if (args[0] === 'login') {
+    command = 'login';
+    start = 1;
+  } else if (args[0] === 'logout') {
+    command = 'logout';
+    start = 1;
+  } else if (args[0] === 'scan') {
+    start = 1;
+  }
+
   let url: string | undefined;
   let localOnly = false;
   let noAi = false;
   let stress = false;
+  let apply = false;
+  let approveLocal = false;
+  let patchOut: string | undefined;
   let storageState: string | undefined;
   let repo: string | undefined;
   let output: string | undefined;
@@ -49,7 +72,6 @@ function parseArgs(argv: string[]): CliArgs {
   let maxActions = 18;
   let maxPages = 3;
 
-  const start = args[0] === 'scan' ? 1 : 0;
   for (let i = start; i < args.length; i++) {
     const a = args[i];
     if (!a) continue;
@@ -59,6 +81,12 @@ function parseArgs(argv: string[]): CliArgs {
       noAi = true;
     } else if (a === '--stress') {
       stress = true;
+    } else if (a === '--apply') {
+      apply = true;
+    } else if (a === '--approve-local') {
+      approveLocal = true;
+    } else if (a === '--patch-out' && args[i + 1]) {
+      patchOut = args[++i];
     } else if (a === '--storage-state' && args[i + 1]) {
       storageState = args[++i];
     } else if (a === '--repo' && args[i + 1]) {
@@ -81,7 +109,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { command: 'scan', url, localOnly, noAi, stress, storageState, repo, output, upload, failOn, maxActions, maxPages };
+  return { command, url, localOnly, noAi, stress, apply, approveLocal, patchOut, storageState, repo, output, upload, failOn, maxActions, maxPages };
 }
 
 function printHelp(): void {
@@ -90,12 +118,16 @@ Probe CLI — Find what breaks before your users do.
 
 Usage:
   probe scan <url> [options]
+  probe login [apiBaseUrl] [--approve-local]
+  probe logout
 
 Options:
   --local-only              Run locally with zero telemetry uploaded
   --stress                  Enable Stress Mode on localhost/local_only (double-click, input edge strings, history checks)
   --storage-state <file>    Path to Playwright storageState auth JSON (local/staging only)
   --repo <dir>              Map detected issues to local source files/lines + unified diff hints (read-only)
+  --patch-out <file.patch>  Write proposed unified diffs to a .patch file without modifying source
+  --apply                   Interactively prompt [y/N] to apply deterministic fixes in --repo (requires TTY)
   --no-ai                   Skip Gemini/OpenRouter visual critique
   --output <file.json>      Write full JSON report to disk
   --upload <apiBaseUrl>     Upload report & screenshots to Probe dashboard
@@ -106,8 +138,78 @@ Options:
 `);
 }
 
+async function runLogin(apiBaseInput: string, approveLocal: boolean): Promise<void> {
+  const apiBaseUrl = apiBaseInput.replace(/\/$/, '');
+  const createRes = await fetch(`${apiBaseUrl}/api/cli/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ machineName: os.hostname() }),
+  });
+  if (!createRes.ok) {
+    throw new Error(`Failed to initiate device pairing (${createRes.status}).`);
+  }
+  const { session } = (await createRes.json()) as {
+    session: { code: string; status: string; token?: string };
+  };
+
+  console.log(`\nProbe CLI Device Pairing`);
+  console.log(`  Pairing Code : ${session.code}`);
+  console.log(`  Approve URL  : ${apiBaseUrl}/app/cli?code=${session.code}`);
+
+  if (approveLocal) {
+    const approveRes = await fetch(`${apiBaseUrl}/api/cli/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve', code: session.code }),
+    });
+    if (!approveRes.ok) {
+      throw new Error(`Auto-approval failed (${approveRes.status}).`);
+    }
+  } else {
+    console.log(`  Waiting up to 120s for browser approval...`);
+  }
+
+  let pairedToken = '';
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    const pollRes = await fetch(`${apiBaseUrl}/api/cli/session?code=${encodeURIComponent(session.code)}`);
+    if (pollRes.ok) {
+      const data = (await pollRes.json()) as {
+        session: { status: string; token?: string };
+      };
+      if (data.session.status === 'paired' && data.session.token) {
+        pairedToken = data.session.token;
+        break;
+      }
+    }
+    await new Promise((r) => setTimeout(r, approveLocal ? 100 : 2_000));
+  }
+
+  if (!pairedToken) {
+    throw new Error('Device pairing timed out before approval.');
+  }
+
+  const savedAt = await saveCliCredentials({
+    apiBaseUrl,
+    token: pairedToken,
+    code: session.code,
+    machineName: os.hostname(),
+    approvedAt: new Date().toISOString(),
+  });
+  console.log(`\nPaired cleanly! Credentials saved (${savedAt}).\n`);
+}
+
 async function main(): Promise<void> {
   const parsed = parseArgs(process.argv);
+  if (parsed.command === 'logout') {
+    const removed = await clearCliCredentials();
+    console.log(removed ? 'Logged out and cleared local Probe credentials.' : 'No local Probe credentials found.');
+    return;
+  }
+  if (parsed.command === 'login') {
+    await runLogin(parsed.url ?? 'http://localhost:3000', parsed.approveLocal);
+    return;
+  }
   if (parsed.command === 'help' || !parsed.url) {
     printHelp();
     process.exit(parsed.command === 'help' ? 0 : 1);
@@ -213,6 +315,28 @@ async function main(): Promise<void> {
       for (const p of proposals.slice(0, 6)) {
         console.log(`  • ${p.location.filePath}:${p.location.startLine ?? 1} — ${p.issueTitle}`);
       }
+      if (parsed.patchOut) {
+        const patchAbs = path.resolve(process.cwd(), parsed.patchOut);
+        await fs.writeFile(patchAbs, formatPatchBundle(proposals), 'utf8');
+        console.log(`  → Wrote unified patch proposals to ${patchAbs}`);
+      }
+      if (parsed.apply) {
+        if (!process.stdin.isTTY) {
+          console.log('  → Skipped --apply (non-interactive shell; explicit TTY [y/N] confirmation required).');
+        } else {
+          const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+          try {
+            const { applied, skipped } = await applyProposalsWithApproval(repoAbs, proposals, async (p) => {
+              console.log(`\nProposed patch for ${p.location.filePath}:\n${p.unifiedDiffHint}`);
+              const ans = await rl.question('Apply this change? [y/N] ');
+              return /^y(?:es)?$/i.test(ans.trim());
+            });
+            console.log(`  → Applied ${applied.length} patch(es), skipped ${skipped.length}.`);
+          } finally {
+            rl.close();
+          }
+        }
+      }
     }
   }
 
@@ -264,11 +388,18 @@ async function main(): Promise<void> {
     console.log(`\nSaved JSON report → ${outPath}`);
   }
 
-  if (parsed.upload && !parsed.localOnly) {
-    const endpoint = `${parsed.upload.replace(/\/$/, '')}/api/cli/telemetry`;
+  const creds = !parsed.localOnly ? await loadCliCredentials() : null;
+  const uploadTarget = parsed.upload ?? (!parsed.localOnly && creds ? creds.apiBaseUrl : undefined);
+  if (uploadTarget && !parsed.localOnly) {
+    const cleanBase = uploadTarget.replace(/\/$/, '');
+    const endpoint = `${cleanBase}/api/cli/telemetry`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (creds && cleanBase === creds.apiBaseUrl.replace(/\/$/, '')) {
+      headers.Authorization = `Bearer ${creds.token}`;
+    }
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ report, screenshots }),
     });
     if (!res.ok) {
@@ -276,7 +407,7 @@ async function main(): Promise<void> {
       console.error(`\nUpload failed (${res.status}): ${errText}`);
     } else {
       const payload = (await res.json()) as { reportUrl?: string; storage?: string };
-      console.log(`\nUploaded (${payload.storage ?? 'ok'}) → ${parsed.upload.replace(/\/$/, '')}${payload.reportUrl ?? ''}`);
+      console.log(`\nUploaded (${payload.storage ?? 'ok'}) → ${cleanBase}${payload.reportUrl ?? ''}`);
     }
   }
 

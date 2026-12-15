@@ -11,6 +11,11 @@ export interface RepoPatchProposal {
   issueTitle: string;
   location: SourceLocation;
   unifiedDiffHint: string;
+  safeReplacement?: {
+    search: string;
+    replace: string;
+    explanation: string;
+  };
 }
 
 function isSensitiveFile(relPath: string): boolean {
@@ -149,6 +154,7 @@ export async function mapIssuesToLocalRepo(
     }
 
     // 5. Missing alt text / title / description in JSX/HTML
+    let safeReplacement: RepoPatchProposal['safeReplacement'] | undefined;
     if (!location && issue.category === 'seo_a11y') {
       const pattern = issue.title.includes('alt')
         ? /<img(?![^>]*alt=)/
@@ -159,7 +165,21 @@ export async function mapIssuesToLocalRepo(
         const ln = findLineNumber(f.content, pattern);
         if (ln) {
           location = { filePath: f.relPath, startLine: ln, endLine: ln + 3 };
-          diffHint = `--- a/${f.relPath}\n+++ b/${f.relPath}\n@@ -${ln},2 +${ln},4 @@\n+// Update metadata/alt/heading near line ${ln}`;
+          const targetLine = f.content.split('\n')[ln - 1] ?? '';
+          if (issue.title.includes('alt') && /<img\s+/i.test(targetLine) && !/\balt\s*=/.test(targetLine)) {
+            const fixedLine = targetLine.replace(/<img\s+/i, '<img alt="" ');
+            if (fixedLine !== targetLine) {
+              diffHint = `--- a/${f.relPath}\n+++ b/${f.relPath}\n@@ -${ln},1 +${ln},1 @@\n-${targetLine}\n+${fixedLine}`;
+              safeReplacement = {
+                search: targetLine,
+                replace: fixedLine,
+                explanation: 'Insert alt="" accessibility attribute on unlabeled <img> element',
+              };
+            }
+          }
+          if (!diffHint) {
+            diffHint = `--- a/${f.relPath}\n+++ b/${f.relPath}\n@@ -${ln},2 +${ln},4 @@\n+// Update metadata/alt/heading near line ${ln}`;
+          }
           break;
         }
       }
@@ -172,6 +192,7 @@ export async function mapIssuesToLocalRepo(
           issueTitle: issue.title,
           location,
           unifiedDiffHint: diffHint,
+          ...(safeReplacement ? { safeReplacement } : {}),
         });
       }
       return {
@@ -184,4 +205,57 @@ export async function mapIssuesToLocalRepo(
   });
 
   return { mappedIssues, proposals };
+}
+
+export function formatPatchBundle(proposals: RepoPatchProposal[]): string {
+  if (proposals.length === 0) return '# No local file patch proposals generated.\n';
+  return proposals
+    .map((p) => `# Issue: ${p.issueTitle} (${p.location.filePath}:${p.location.startLine ?? 1})\n${p.unifiedDiffHint}`)
+    .join('\n\n')
+    .concat('\n');
+}
+
+export async function applyProposalsWithApproval(
+  repoRoot: string,
+  proposals: RepoPatchProposal[],
+  confirmFn: (proposal: RepoPatchProposal) => Promise<boolean>
+): Promise<{ applied: string[]; skipped: string[] }> {
+  const absRoot = path.resolve(repoRoot);
+  const applied: string[] = [];
+  const skipped: string[] = [];
+
+  for (const proposal of proposals) {
+    if (!proposal.safeReplacement) {
+      skipped.push(`${proposal.location.filePath} (advisory hint only)`);
+      continue;
+    }
+    if (isSensitiveFile(proposal.location.filePath)) {
+      skipped.push(`${proposal.location.filePath} (blocked sensitive file)`);
+      continue;
+    }
+    const targetPath = path.resolve(absRoot, proposal.location.filePath);
+    const rel = path.relative(absRoot, targetPath);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      skipped.push(`${proposal.location.filePath} (outside repo root)`);
+      continue;
+    }
+
+    const approved = await confirmFn(proposal);
+    if (!approved) {
+      skipped.push(`${proposal.location.filePath} (declined by developer)`);
+      continue;
+    }
+
+    const current = await fs.readFile(targetPath, 'utf8');
+    const occurrences = current.split(proposal.safeReplacement.search).length - 1;
+    if (occurrences !== 1) {
+      skipped.push(`${proposal.location.filePath} (target line no longer unique)`);
+      continue;
+    }
+    const updated = current.replace(proposal.safeReplacement.search, proposal.safeReplacement.replace);
+    await fs.writeFile(targetPath, updated, 'utf8');
+    applied.push(proposal.location.filePath);
+  }
+
+  return { applied, skipped };
 }

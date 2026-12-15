@@ -13,8 +13,10 @@ const HOME_HTML = `<!doctype html>
     <h1>Buggy App Home</h1>
     <button id="dead-btn" type="button" style="min-height:44px;min-width:120px;">Broken Save Button</button>
     <button id="crash-btn" type="button" style="min-height:44px;min-width:120px;">Trigger Crash</button>
+    <p id="clipped-copy" style="width:90px;overflow:hidden;white-space:nowrap;">This long label overflows its container and is clipped horizontally</p>
     <a href="/pricing" style="display:inline-block;padding:12px;">Pricing Page</a>
     <img src="/does-not-exist.png" alt="missing" width="120" height="80" />
+    <img src="http://169.254.169.254/latest/meta-data" alt="ssrf-probe" width="10" height="10" />
   </main>
   <script>
     document.getElementById('crash-btn').addEventListener('click', () => {
@@ -90,10 +92,23 @@ describe('Playwright mouse-clicking bot E2E on buggy fixture app', () => {
 
       const mobile = ev.viewportMetrics.find((v) => v.viewport === 'mobile');
       expect(mobile?.overflowX).toBeGreaterThan(200);
+      expect(mobile?.clippedElements).toBeGreaterThanOrEqual(1);
       expect(mobile?.brokenImages.length).toBeGreaterThanOrEqual(1);
       expect(mobile?.screenshotBase64?.length).toBeGreaterThan(1000);
+      expect(ev.blockedEgressUrls.some((u) => u.includes('169.254.169.254'))).toBe(true);
+      expect(ev.performance?.inpMs).toBeGreaterThanOrEqual(0);
       expect(liveActions.length).toBeGreaterThan(0);
     },
     45_000
   );
+
+  it('rejects localhost and metadata SSRF targets in safe_cloud mode before browser launch', async () => {
+    await expect(
+      runProbeScan({ targetUrl: baseUrl, executionMode: 'safe_cloud' })
+    ).rejects.toThrow(/LOCALHOST_REQUIRES_CLI/);
+
+    await expect(
+      runProbeScan({ targetUrl: 'http://169.254.169.254/latest/meta-data/', executionMode: 'safe_cloud' })
+    ).rejects.toThrow(/SSRF_BLOCKED/);
+  });
 });

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ExecutionModeSchema, resolveAndValidateTargetUrl } from '@probe/schemas';
 import { dispatchCloudRun } from '@/lib/server/live-runner';
-import { checkRateLimit, createRun, isDbConfigured, listAllRuns } from '@/lib/server/store';
+import { checkRateLimit, createRun, isDbConfigured, listAllRuns, purgeExpiredArtifacts } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
@@ -56,6 +56,8 @@ export async function POST(req: NextRequest) {
   if (!urlCheck.ok) {
     return NextResponse.json({ error: urlCheck.code, message: urlCheck.message }, { status: 400 });
   }
+
+  void purgeExpiredArtifacts().catch(() => {});
 
   const run = await createRun(urlCheck.url, parsed.data.executionMode);
   dispatchCloudRun(run, {

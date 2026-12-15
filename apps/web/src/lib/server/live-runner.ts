@@ -1,5 +1,5 @@
 import type { ScanProgressEvent } from '@probe/runner';
-import { executeProbeJob } from '@probe/worker';
+import { createWorkerPool, executeProbeJob, type ProbeWorkerJob, type ProbeWorkerResult } from '@probe/worker';
 import {
   saveArtifacts,
   saveCompletedReport,
@@ -25,7 +25,37 @@ interface ActiveRunState {
 
 const g = globalThis as unknown as {
   __probeLiveHub?: Map<string, ActiveRunState>;
+  __probeWorkerPool?: ReturnType<typeof createWorkerPool<ProbeWorkerJob, ProbeWorkerResult>>;
 };
+
+function getRunPool() {
+  if (!g.__probeWorkerPool) {
+    const raw = Number(process.env.PROBE_WORKER_CONCURRENCY ?? '3');
+    const concurrency = Number.isFinite(raw) && raw > 0 ? Math.min(8, Math.floor(raw)) : 3;
+    g.__probeWorkerPool = createWorkerPool<ProbeWorkerJob, ProbeWorkerResult>({
+      concurrency,
+      handler: async (job, poolSignal) => {
+        if (!job.signal) {
+          return executeProbeJob({ ...job, signal: poolSignal });
+        }
+        const merged = new AbortController();
+        const abortFromJob = () => merged.abort(job.signal?.reason);
+        const abortFromPool = () => merged.abort(poolSignal.reason);
+        if (job.signal.aborted) merged.abort(job.signal.reason);
+        if (poolSignal.aborted) merged.abort(poolSignal.reason);
+        job.signal.addEventListener('abort', abortFromJob, { once: true });
+        poolSignal.addEventListener('abort', abortFromPool, { once: true });
+        try {
+          return await executeProbeJob({ ...job, signal: merged.signal });
+        } finally {
+          job.signal.removeEventListener('abort', abortFromJob);
+          poolSignal.removeEventListener('abort', abortFromPool);
+        }
+      },
+    });
+  }
+  return g.__probeWorkerPool;
+}
 
 function getHub(): Map<string, ActiveRunState> {
   if (!g.__probeLiveHub) {
@@ -117,7 +147,7 @@ export function dispatchCloudRun(
         },
       });
 
-      const result = await executeProbeJob({
+      const result = await getRunPool().enqueue({
         runId: run.id,
         projectId: run.projectId,
         targetUrl: run.targetUrl,

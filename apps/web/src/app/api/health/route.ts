@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { estimateAuditCostUsd } from '@probe/worker';
 import { getUsageSummary, isDbConfigured, pingDatabase } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -14,6 +15,13 @@ export async function GET() {
     }
   }
   const usage = dbStatus === 'error' ? null : await getUsageSummary().catch(() => null);
+  const estimatedCostUsd = usage
+    ? estimateAuditCostUsd({
+        durationMs: usage.totalComputeMs,
+        inputTokens: usage.totalInputTokens,
+        outputTokens: usage.totalOutputTokens,
+      })
+    : 0;
   return NextResponse.json(
     {
       ok: dbStatus !== 'error',
@@ -21,6 +29,7 @@ export async function GET() {
       version: '0.1.0',
       database: dbStatus,
       usage,
+      estimatedCostUsd,
       ai: {
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
         openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
