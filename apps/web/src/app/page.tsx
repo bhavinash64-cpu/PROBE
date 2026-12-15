@@ -167,9 +167,9 @@ export default function HomePage() {
         <DesktopShowcase />
 
         {/* CLI Terminal Section */}
-        <section id="cli" className="border-t border-border px-6 py-24">
+        <section id="cli" className="overflow-x-hidden border-t border-border px-6 py-24">
           <div className="max-w-5xl mx-auto grid gap-10 lg:grid-cols-2 items-center">
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <p className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-primary">
                 <span className="h-px w-6 bg-brand" /> Localhost CLI
               </p>
@@ -190,7 +190,9 @@ export default function HomePage() {
                 </Button>
               </div>
             </div>
-            <TerminalDemo />
+            <div className="min-w-0 overflow-x-auto">
+              <TerminalDemo />
+            </div>
           </div>
         </section>
       </main>

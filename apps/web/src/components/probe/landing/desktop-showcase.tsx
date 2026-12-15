@@ -127,7 +127,7 @@ export function DesktopShowcase() {
           <Parallax distance={70} className="absolute -left-2 top-[18%] hidden md:block lg:-left-10">
             <FloatCard tone="bg-sev-critical" title="Checkout throws on submit" meta="Critical · seen on 2 devices" />
           </Parallax>
-          <Parallax distance={120} className="absolute -right-2 top-[42%] hidden md:block lg:-right-8">
+          <Parallax distance={120} className="absolute -right-2 top-[42%] hidden xl:block xl:-right-20">
             <FloatCard tone="bg-success" title="Fix ready to copy" meta="6 lines changed" />
           </Parallax>
           <Parallax distance={40} className="absolute bottom-[8%] left-[12%] hidden md:block">
