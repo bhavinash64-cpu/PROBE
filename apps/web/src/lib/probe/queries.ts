@@ -2,13 +2,27 @@
 
 import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { AuditReport } from '@probe/schemas';
+import type { AuditReport, Severity } from '@probe/schemas';
 import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from './workspace';
+
+export interface RecentFindingItem {
+  runId: string;
+  targetUrl: string;
+  issue: {
+    id: string;
+    severity: Severity;
+    category: string;
+    title: string;
+    description: string;
+    timestamp: string;
+  };
+}
 
 export const PROBE_QUERY_KEYS = {
   projects: ['probe', 'projects'] as const,
   runs: ['probe', 'runs'] as const,
   health: ['probe', 'health'] as const,
+  recentFindings: ['probe', 'recentFindings'] as const,
   report: (id: string) => ['probe', 'report', id] as const,
 };
 
@@ -49,6 +63,17 @@ export function useWorkspaceHealth() {
   });
 }
 
+export function useRecentFindings() {
+  return useQuery({
+    queryKey: PROBE_QUERY_KEYS.recentFindings,
+    queryFn: async () => {
+      const d = await fetchJson<{ findings?: RecentFindingItem[] }>('/api/findings/recent');
+      return d.findings ?? [];
+    },
+    staleTime: 25_000,
+  });
+}
+
 export function useRunReport(scanId: string) {
   return useQuery({
     queryKey: PROBE_QUERY_KEYS.report(scanId),
@@ -65,6 +90,7 @@ export function useWorkspaceInvalidate() {
       qc.invalidateQueries({ queryKey: PROBE_QUERY_KEYS.projects }),
       qc.invalidateQueries({ queryKey: PROBE_QUERY_KEYS.runs }),
       qc.invalidateQueries({ queryKey: PROBE_QUERY_KEYS.health }),
+      qc.invalidateQueries({ queryKey: PROBE_QUERY_KEYS.recentFindings }),
     ]);
   }, [qc]);
 }

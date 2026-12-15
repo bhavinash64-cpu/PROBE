@@ -601,7 +601,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/app/new-scan"
-              className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
+              className="hidden sm:inline-flex h-11 md:h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
             >
               <Activity className="size-3.5" />
               New Audit

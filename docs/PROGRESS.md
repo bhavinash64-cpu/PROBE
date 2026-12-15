@@ -222,3 +222,13 @@
 ### Runner Prefetch Precision Fix & Production Container Stack (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
 - **Next.js Prefetch False-Positive Filter (`@probe/runner`):** Added `isBackgroundPrefetch()` (`?_rsc=`, `next-router-prefetch`, `x-nextjs-data`, `purpose: prefetch`) in `detectors.ts` & `scanner.ts` so background link prefetches never trigger false `Slow API request` latency warnings (`9/9` `@probe/runner` tests, verified live `probe scan http://localhost:3000/app`: `reliability 100`, `ui_ux 97`, `security 100`, `seo_a11y 100`, `7` pages crawled, `18` bot actions, `0` RSC false positives).
 - **Container Stack & CLI Distribution (`infrastructure/docker/*`, `@probe/cli`):** Added `Dockerfile.web` and `docker-compose.yml` (Redis + Next.js Web + bounded Playwright Worker) and verified `npm pack --dry-run --workspace=@probe/cli` (`probe-cli-0.1.0.tgz`, `16.5 kB`, 10 files).
+
+### Overview Performance Bottleneck & Mobile Tap Fix (`87 → 100/100` — 2026-12-15)
+- **Single-Query Findings & Health Cache (`store.ts`, `/api/findings/recent`, `/api/health`, `queries.ts`, `/app`):**
+  - Replaced 5 parallel `/api/runs/:id/report` fetches on `/app` Overview with a single batched Drizzle join `listRecentFindings(12)` (`GET /api/findings/recent` + `useRecentFindings()` + 30s read cache).
+  - Eliminated redundant sequential `pingDatabase()` round-trip in `/api/health` (using `getUsageSummary()` directly to prove Neon connectivity).
+  - Enlarged all `/app` Overview & PrecisionShell tablet/mobile interactive targets to `>= 44px` (`h-11` / `min-h-11` / `size-11`).
+- **Verified Before/After Score Jump (`node packages/cli/dist/index.js scan http://localhost:3000/app --local-only --no-ai`):**
+  - Overall Score: **`87 → 100 / 100`** (`performance 40 → 100`, `ui_ux 97 → 100`, `reliability 100`, `security 100`, `seo_a11y 100`)
+  - Issues: **`7 → 0`** • Audit Duration: **`24.2s → 11.1s`** across `7` crawled pages & `18` bot clicks (`0` dead buttons).
+  - `typecheck` passed across all **10 workspaces**, **36/36** Vitest tests passed, `next build` compiled cleanly (**31 routes**).

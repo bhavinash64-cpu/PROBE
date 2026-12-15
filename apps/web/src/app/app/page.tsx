@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { AuditReport, Issue } from '@probe/schemas';
+import type { Severity } from '@probe/schemas';
 import {
   Activity,
   AlertCircle,
@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
 import {
+  useRecentFindings,
   useWorkspaceHealth,
   useWorkspaceProjects,
   useWorkspaceRuns,
@@ -35,13 +36,7 @@ import { validateScanUrl } from '@/lib/probe/url';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
-interface FeedFinding {
-  runId: string;
-  targetUrl: string;
-  issue: Issue;
-}
-
-const SEV_STYLE: Record<Issue['severity'], string> = {
+const SEV_STYLE: Record<Severity, string> = {
   critical: 'border-destructive/30 bg-destructive/10 text-destructive',
   warning: 'border-warning/30 bg-warning/10 text-warning',
   polish: 'border-border bg-secondary text-muted-foreground',
@@ -56,53 +51,10 @@ export default function OverviewPage() {
   const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
   const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
   const { data: health = null } = useWorkspaceHealth();
+  const { data: recentFindings = [] } = useRecentFindings();
   const loading = pLoading || rLoading;
-  const [recentFindings, setRecentFindings] = useState<FeedFinding[]>([]);
 
   const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
-  const completedIdsKey = useMemo(
-    () =>
-      completedRuns
-        .slice(0, 5)
-        .map((r) => r.id)
-        .join(','),
-    [completedRuns]
-  );
-
-  useEffect(() => {
-    let active = true;
-    const ids = completedIdsKey ? completedIdsKey.split(',') : [];
-    if (ids.length === 0) {
-      setRecentFindings([]);
-      return;
-    }
-    Promise.all(
-      ids.map(async (id) => {
-        const res = await fetch(`/api/runs/${encodeURIComponent(id)}/report`).catch(() => null);
-        if (!res?.ok) return null;
-        const payload = (await res.json()) as { report?: AuditReport };
-        return payload.report ?? null;
-      })
-    )
-      .then((reports) => {
-        if (!active) return;
-        const items: FeedFinding[] = [];
-        for (const rep of reports) {
-          if (!rep) continue;
-          for (const iss of rep.issues) {
-            items.push({ runId: rep.runId, targetUrl: rep.targetUrl, issue: iss });
-          }
-        }
-        const order = { critical: 0, warning: 1, polish: 2 } as const;
-        items.sort((a, b) => order[a.issue.severity] - order[b.issue.severity]);
-        setRecentFindings(items);
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [completedIdsKey]);
 
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
@@ -193,7 +145,7 @@ export default function OverviewPage() {
           </span>
           <Link
             href="/app/new-scan"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+            className="inline-flex h-11 md:h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
           >
             Full configuration <ArrowRight className="size-3.5" />
           </Link>
@@ -224,7 +176,7 @@ export default function OverviewPage() {
                 setUrlError(null);
               }}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                'inline-flex h-11 md:h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
                 launchMode === 'cloud'
                   ? 'bg-card text-foreground shadow-soft'
                   : 'text-muted-foreground hover:text-foreground'
@@ -241,7 +193,7 @@ export default function OverviewPage() {
                 setUrlError(null);
               }}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                'inline-flex h-11 md:h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
                 launchMode === 'cli'
                   ? 'bg-card text-foreground shadow-soft'
                   : 'text-muted-foreground hover:text-foreground'
@@ -297,7 +249,7 @@ export default function OverviewPage() {
         {launchMode === 'cli' ? (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/70 px-3 py-2 text-xs">
             <code className="truncate font-mono text-[12px] text-foreground">{localCliCommand}</code>
-            <Link href="/app/cli" className="shrink-0 font-medium text-primary hover:underline">
+            <Link href="/app/cli" className="inline-flex min-h-11 md:min-h-0 items-center shrink-0 font-medium text-primary hover:underline">
               Open CLI &amp; Pairing →
             </Link>
           </div>
@@ -307,7 +259,7 @@ export default function OverviewPage() {
               <ShieldCheck className="size-3.5 text-success" />
               Safe Mode enforced: blocks destructive mutations, payments &amp; private IPs
             </span>
-            <Link href="/app/new-scan" className="inline-flex min-h-10 md:min-h-0 items-center font-medium text-foreground hover:text-primary">
+            <Link href="/app/new-scan" className="inline-flex min-h-11 md:min-h-0 items-center font-medium text-foreground hover:text-primary">
               Customize viewports &amp; limits →
             </Link>
           </div>
@@ -425,7 +377,7 @@ export default function OverviewPage() {
             <span className="font-medium text-foreground">Active Execution Queue Idle</span>
             <span>· Bounded Playwright worker pool ready (max 3 parallel sessions)</span>
           </div>
-          <Link href="/app/live" className="font-medium text-primary hover:underline">
+          <Link href="/app/live" className="inline-flex min-h-11 md:min-h-0 items-center font-medium text-primary hover:underline">
             Open Browser Lab →
           </Link>
         </section>
@@ -442,7 +394,7 @@ export default function OverviewPage() {
                 Verified defects captured across latest completed reports
               </p>
             </div>
-            <Link href="/app/history" className="text-xs font-medium text-primary hover:underline">
+            <Link href="/app/history" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
               All reports →
             </Link>
           </div>
@@ -499,7 +451,7 @@ export default function OverviewPage() {
           <section className="rounded-xl border border-border bg-card shadow-soft">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h3 className="text-[15px] font-semibold text-foreground">Recent Audit Activity</h3>
-              <Link href="/app/history" className="text-xs font-medium text-primary hover:underline">
+              <Link href="/app/history" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
                 View table →
               </Link>
             </div>
@@ -547,7 +499,7 @@ export default function OverviewPage() {
           <section className="rounded-xl border border-border bg-card shadow-soft">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h3 className="text-[15px] font-semibold text-foreground">Monitored Projects</h3>
-              <Link href="/app/projects" className="text-xs font-medium text-primary hover:underline">
+              <Link href="/app/projects" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
                 All projects →
               </Link>
             </div>
@@ -580,7 +532,7 @@ export default function OverviewPage() {
                       <Globe className="size-3.5 shrink-0 text-muted-foreground" />
                       <Link
                         href={`/app/history?project=${encodeURIComponent(p.id)}`}
-                        className="truncate font-medium text-foreground hover:text-primary"
+                        className="inline-flex min-h-11 md:min-h-0 items-center truncate font-medium text-foreground hover:text-primary"
                       >
                         {p.name}
                       </Link>
@@ -588,7 +540,7 @@ export default function OverviewPage() {
                     <div className="flex shrink-0 items-center gap-2">
                       <Link
                         href={`/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
-                        className="rounded border border-border px-2 py-1 font-medium hover:bg-secondary"
+                        className="inline-flex h-11 md:h-auto items-center rounded border border-border px-3 md:px-2 py-1 font-medium hover:bg-secondary"
                       >
                         Re-scan
                       </Link>
@@ -597,7 +549,7 @@ export default function OverviewPage() {
                         target="_blank"
                         rel="noreferrer"
                         aria-label={`Open ${p.targetUrl}`}
-                        className="text-muted-foreground hover:text-foreground"
+                        className="inline-flex size-11 md:size-auto items-center justify-center text-muted-foreground hover:text-foreground"
                       >
                         <ExternalLink className="size-3.5" />
                       </a>
