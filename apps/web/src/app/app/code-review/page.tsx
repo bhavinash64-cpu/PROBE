@@ -53,11 +53,21 @@ const SEV_BADGE: Record<CodeReviewFinding['severity'], string> = {
   polish: 'border-border bg-secondary text-muted-foreground',
 };
 
+const HISTORY_KEY = 'probe-code-review-history-v1';
+
 export default function CodeReviewPage() {
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [recentReports, setRecentReports] = useState<CodeReviewReport[]>([]);
 
   useEffect(() => {
     setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
+    try {
+      const raw = window.localStorage.getItem(HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CodeReviewReport[];
+        if (Array.isArray(parsed)) setRecentReports(parsed.slice(0, 6));
+      }
+    } catch { /* ignore */ }
   }, []);
 
   const [mode, setMode] = useState<'directory' | 'github' | 'snippet'>('directory');
@@ -113,6 +123,13 @@ export default function CodeReviewPage() {
       }
       setReport(result);
       setSelectedId(result.findings[0]?.id ?? null);
+      setRecentReports((prev) => {
+        const next = [result, ...prev.filter((r) => r.id !== result.id)].slice(0, 6);
+        try {
+          window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        } catch { /* ignore */ }
+        return next;
+      });
       toast.success(`Reviewed ${result.filesScanned} file(s) — Score ${result.overallScore}/100`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -158,6 +175,37 @@ export default function CodeReviewPage() {
     toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
   }
 
+  function copyPrCommentMarkdown() {
+    if (!report) return;
+    const rows = report.categoryScores
+      .map((c) => `| ${c.label} (${Math.round(c.weight * 100)}%) | **${c.score}/100** |`)
+      .join('\n');
+    const topFindings =
+      report.findings.length === 0
+        ? '- No security, reliability, or accessibility blockers detected.'
+        : report.findings
+            .slice(0, 10)
+            .map((f) => `- **[${f.severity.toUpperCase()}]** \`${f.filePath}:${f.line}\` — ${f.title}`)
+            .join('\n');
+    const md = [
+      `### Probe Code Review — ${report.targetName} (**${report.overallScore}/100**)`,
+      ``,
+      report.scoreCapApplied ? `> **Warning:** ${report.scoreCapApplied}\n` : '',
+      `| Category | Score |`,
+      `| --- | --- |`,
+      rows,
+      ``,
+      `#### Key Findings (${report.findings.length})`,
+      topFindings,
+      ``,
+      `_Reviewed ${report.filesScanned} file(s) (${report.linesScanned} lines) in ${report.durationMs}ms via Probe Code Reviewer._`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    void navigator.clipboard.writeText(md);
+    toast.success('Copied GitHub PR Review Markdown comment');
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -179,36 +227,36 @@ export default function CodeReviewPage() {
       {/* Controls Card */}
       <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+          <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-secondary p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setMode('directory')}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
                 mode === 'directory' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              <FolderOpen className="size-3.5" /> Project Directory
+              <FolderOpen className="size-3.5 shrink-0" /> Directory
             </button>
             <button
               type="button"
               onClick={() => setMode('github')}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
                 mode === 'github' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              <Globe className="size-3.5" /> GitHub Repo
+              <Globe className="size-3.5 shrink-0" /> GitHub Repo
             </button>
             <button
               type="button"
               onClick={() => setMode('snippet')}
               className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
                 mode === 'snippet' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              <Code2 className="size-3.5" /> Code Snippet / Diff
+              <Code2 className="size-3.5 shrink-0" /> Snippet
             </button>
           </div>
 
@@ -322,6 +370,33 @@ export default function CodeReviewPage() {
             {error}
           </div>
         )}
+
+        {recentReports.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+              Recent:
+            </span>
+            {recentReports.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setReport(item);
+                  setSelectedId(item.findings[0]?.id ?? null);
+                }}
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors',
+                  report?.id === item.id
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-secondary/60 text-foreground hover:bg-secondary'
+                )}
+              >
+                <span className="max-w-[160px] truncate">{item.targetName}</span>
+                <span className="font-semibold">{item.overallScore}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Review Report Output */}
@@ -366,6 +441,9 @@ export default function CodeReviewPage() {
                     <ClipboardCopy className="size-3.5" /> Copy All Fixes Prompt
                   </Button>
                 )}
+                <Button type="button" variant="outline" onClick={copyPrCommentMarkdown} className="h-8 w-full text-xs">
+                  <ClipboardCopy className="size-3.5" /> Copy GitHub PR Comment
+                </Button>
                 <Button type="button" variant="outline" onClick={downloadJson} className="h-8 w-full text-xs">
                   <Download className="size-3.5" /> Export JSON Report
                 </Button>
@@ -414,7 +492,7 @@ export default function CodeReviewPage() {
             </div>
           ) : (
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 {visibleFindings.map((f) => {
                   const active = selectedFinding?.id === f.id;
                   return (
@@ -446,7 +524,7 @@ export default function CodeReviewPage() {
               </div>
 
               {selectedFinding && (
-                <aside className="h-fit space-y-4 rounded-xl border border-border bg-card p-5 shadow-soft lg:sticky lg:top-6">
+                <aside className="min-w-0 h-fit space-y-4 overflow-hidden rounded-xl border border-border bg-card p-5 shadow-soft lg:sticky lg:top-6">
                   <div className="flex items-center justify-between gap-2">
                     <span className={cn('rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEV_BADGE[selectedFinding.severity])}>
                       {selectedFinding.severity}

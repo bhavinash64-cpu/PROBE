@@ -72,11 +72,26 @@ export interface ReviewOptions {
 const AiFindingSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
-  category: z.enum(['security', 'reliability', 'accessibility', 'maintainability']),
-  severity: SeveritySchema,
-  filePath: z.string().min(1),
-  line: z.number().int().positive().default(1),
-  confidence: z.number().min(0).max(1),
+  category: z
+    .string()
+    .transform((v) => v.toLowerCase().trim())
+    .pipe(z.enum(['security', 'reliability', 'accessibility', 'maintainability']).catch('reliability')),
+  severity: z
+    .string()
+    .transform((v) => v.toLowerCase().trim())
+    .pipe(SeveritySchema.catch('warning')),
+  filePath: z.string().min(1).default('snippet.ts'),
+  line: z.coerce
+    .number()
+    .catch(1)
+    .transform((n) => (Number.isFinite(n) && n >= 1 ? Math.round(n) : 1)),
+  confidence: z.coerce
+    .number()
+    .catch(0.85)
+    .transform((c) => {
+      const norm = c > 1 && c <= 100 ? c / 100 : c;
+      return Math.max(0, Math.min(1, norm));
+    }),
   suggestedFix: z.string().min(1),
 });
 
@@ -505,7 +520,7 @@ async function runAiCodeReview(params: {
     model: string
   ) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
+    const timer = setTimeout(() => controller.abort(), 45_000);
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -517,6 +532,7 @@ async function runAiCodeReview(params: {
         body: JSON.stringify({
           model,
           temperature: 0.1,
+          max_tokens: 4096,
           messages: [{ role: 'user', content: prompt }],
           ...(prov === 'openrouter' ? { response_format: { type: 'json_object' } } : {}),
         }),

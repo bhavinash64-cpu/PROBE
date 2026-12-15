@@ -139,31 +139,10 @@ function createWindow(): void {
 
   win.webContents.on('did-fail-load', async (_e, _code, _desc, validatedURL) => {
     if (!validatedURL.startsWith('http')) return;
-    const currentUrl = getConfiguredAppUrl();
-    const safeEscaped = currentUrl.replace(/["'<>]/g, '');
-    await win.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(`
-        <body style="font-family:system-ui,-apple-system,sans-serif;background:#F7F8FA;color:#171B25;display:grid;place-items:center;height:100vh;margin:0;">
-          <div style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;padding:30px;width:440px;max-width:90vw;box-shadow:0 8px 24px rgba(16,24,40,0.06);">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-              <div style="width:32px;height:32px;border-radius:8px;background:#4E5BFF;color:#fff;display:grid;place-items:center;font-weight:700;">P</div>
-              <div>
-                <h2 style="margin:0;font-size:16px;">Probe Workspace Offline</h2>
-                <p style="margin:0;font-size:11px;color:#667085;">Desktop v${app.getVersion()} · Electron ${process.versions.electron}</p>
-              </div>
-            </div>
-            <p style="font-size:13px;color:#667085;line-height:1.5;margin:0 0 14px;">
-              Could not reach <strong>${safeEscaped}</strong>. Start your local Probe server or connect to a hosted Probe Cloud workspace URL.
-            </p>
-            <input id="srv" value="${safeEscaped}" style="width:100%;box-sizing:border-box;height:38px;border:1px solid #D0D5DD;border-radius:8px;padding:0 10px;font-family:monospace;font-size:12px;margin-bottom:12px;" />
-            <div style="display:flex;gap:8px;">
-              <button onclick="(async()=>{const u=document.getElementById('srv').value.trim();const saved=await window.probeDesktop.setServerUrl(u);location.href=saved;})()" style="flex:1;height:38px;background:#4E5BFF;color:#fff;border:0;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">Connect Workspace</button>
-              <button onclick="location.href='${safeEscaped}'" style="height:38px;background:#F1F3F6;color:#171B25;border:1px solid #E4E7EC;border-radius:8px;padding:0 14px;font-size:12px;font-weight:600;cursor:pointer;">Retry</button>
-            </div>
-          </div>
-        </body>
-      `)}`
-    );
+    const studioPath = path.join(ASSETS_DIR, 'offline-studio.html');
+    if (fs.existsSync(studioPath)) {
+      await win.loadFile(studioPath);
+    }
     reveal();
   });
 
@@ -266,10 +245,20 @@ function setupTray(): void {
         },
       },
       {
-        label: 'Code Review',
+        label: 'Code Review (Connected)',
         click: () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
             void mainWindow.loadURL(`${new URL(getConfiguredAppUrl()).origin}/app/code-review`);
+            mainWindow.show();
+          }
+        },
+      },
+      {
+        label: 'Standalone Offline Studio',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            const studioPath = path.join(ASSETS_DIR, 'offline-studio.html');
+            if (fs.existsSync(studioPath)) void mainWindow.loadFile(studioPath);
             mainWindow.show();
           }
         },

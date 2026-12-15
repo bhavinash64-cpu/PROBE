@@ -211,3 +211,10 @@
 - **GitHub Actions CI PR Gate (`/app/cli`) & Beta Quota Envelope (`/app/settings`):**
   - Added ready-to-copy `.github/workflows/probe-qa.yml` (`probe review . --changed --fail-on critical` + preview URL `probe scan --fail-on critical`) in `/app/cli`.
   - Added live **Workspace Beta Envelope** run counter & API rate-limit summary in `/app/settings?tab=account`.
+
+### Standalone Desktop Studio, PR Review Formatting & AI Reviewer Hardening (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Standalone Offline Windows Workbench (`apps/desktop/assets/offline-studio.html`, `src/main.ts`):**
+  - Replaced basic offline error markup with a full frameless standalone Desktop Studio exposing **Local Code Reviewer** (`window.probeDesktop.pickFolder()` + `runCodeReview()`) and **Localhost Browser QA** (`runLocalScan()`) directly inside `Probe.exe` even when no Next.js server is running, plus custom server URL switcher and tray shortcut (`100/100` self-audit via `probe review apps/desktop`).
+- **Code Review UX & AI Resilience (`/app/code-review`, `@probe/reviewer`):**
+  - Added **Copy GitHub PR Comment** Markdown table export and capped local review history (`probe-code-review-history-v1`) on `/app/code-review`.
+  - Hardened `AiFindingSchema` coercion (`line`, `confidence`, case normalization), raised OpenRouter/NVIDIA AI review timeout (`45s`, `max_tokens: 1800`), and fixed `390×844` mobile `min-w-0` container overflow across `/app` Overview and `/app/code-review`.

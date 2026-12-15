@@ -434,7 +434,7 @@ export default function OverviewPage() {
       {/* 7 & 8. Operational Feeds: Recent Findings + Recent Activity */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         {/* Recent Findings Feed */}
-        <section className="rounded-xl border border-border bg-card shadow-soft">
+        <section className="min-w-0 rounded-xl border border-border bg-card shadow-soft">
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
             <div>
               <h3 className="text-[15px] font-semibold text-foreground">Recent Findings</h3>
@@ -465,9 +465,9 @@ export default function OverviewPage() {
                 <li key={`${item.runId}-${item.issue.id}`}>
                   <Link
                     href={`/app/reports/${encodeURIComponent(item.runId)}?q=${encodeURIComponent(item.issue.title.slice(0, 28))}`}
-                    className="flex items-start justify-between gap-3 px-5 py-3 text-sm hover:bg-secondary/60 transition-colors"
+                    className="flex min-w-0 items-start justify-between gap-3 overflow-hidden px-5 py-3 text-sm hover:bg-secondary/60 transition-colors"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
@@ -495,7 +495,7 @@ export default function OverviewPage() {
         </section>
 
         {/* Right Column: Recent Audit Activity + Monitored Projects */}
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <section className="rounded-xl border border-border bg-card shadow-soft">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
               <h3 className="text-[15px] font-semibold text-foreground">Recent Audit Activity</h3>
