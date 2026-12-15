@@ -7,6 +7,19 @@ export function isDestructiveLabel(text: string): boolean {
   return DESTRUCTIVE_PATTERN.test(text);
 }
 
+/** Filters framework background link prefetches (e.g. Next.js `?_rsc=`) from slow-API latency penalties. */
+export function isBackgroundPrefetch(
+  url: string,
+  headers: Record<string, string | undefined> = {}
+): boolean {
+  if (/[?&]_rsc=/.test(url)) return true;
+  if (headers['next-router-prefetch'] === '1') return true;
+  if (headers['x-nextjs-data'] === '1') return true;
+  const purpose = (headers['sec-purpose'] ?? headers['purpose'] ?? '').toLowerCase();
+  if (purpose.includes('prefetch')) return true;
+  return false;
+}
+
 export function isSkippedCrawlUrl(rawHref: string, origin: string): string | null {
   const trimmed = rawHref.trim();
   if (!trimmed || trimmed.startsWith('#')) return null;

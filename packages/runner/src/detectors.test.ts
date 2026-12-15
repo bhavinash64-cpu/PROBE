@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   auditSecurityHeaders,
   detectBotInterstitial,
+  isBackgroundPrefetch,
   isDestructiveLabel,
   isHydrationError,
   isSkippedCrawlUrl,
@@ -64,5 +65,11 @@ describe('@probe/runner detectors', () => {
     expect(isSkippedCrawlUrl('https://evil.com/phish', 'https://app.example.com')).toBeNull();
     expect(isSkippedCrawlUrl('#section', 'https://app.example.com')).toBeNull();
     expect(isSkippedCrawlUrl('mailto:hi@example.com', 'https://app.example.com')).toBeNull();
+  });
+
+  it('ignores framework background link prefetches when detecting slow API calls', () => {
+    expect(isBackgroundPrefetch('http://localhost:3000/app/cli?_rsc=1abc2d')).toBe(true);
+    expect(isBackgroundPrefetch('http://localhost:3000/pricing', { 'next-router-prefetch': '1' })).toBe(true);
+    expect(isBackgroundPrefetch('http://localhost:3000/api/runs', {})).toBe(false);
   });
 });

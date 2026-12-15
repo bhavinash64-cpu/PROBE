@@ -4,6 +4,7 @@ import { DEFAULT_VIEWPORTS, resolveAndValidateTargetUrl, validateTargetUrl } fro
 import {
   auditSecurityHeaders,
   detectBotInterstitial,
+  isBackgroundPrefetch,
   isDestructiveLabel,
   isHydrationError,
   isSkippedCrawlUrl,
@@ -435,7 +436,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       const status = res.status();
       const type = req.resourceType();
       const isApi = type === 'fetch' || type === 'xhr';
-      if (status >= 400 || (isApi && durationMs > SLOW_API_MS)) {
+      const isSlowApi = isApi && !isBackgroundPrefetch(res.url(), req.headers()) && durationMs > SLOW_API_MS;
+      if (status >= 400 || isSlowApi) {
         networkRecords.push({
           url: res.url(),
           method: req.method(),
@@ -443,7 +445,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           resourceType: type,
           durationMs,
           failed: status >= 400,
-          isSlowApi: isApi && durationMs > SLOW_API_MS,
+          isSlowApi,
           isCorsError: false,
         });
       }

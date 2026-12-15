@@ -1,0 +1,35 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - ../../apps/web/.env.local
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    restart: unless-stopped
+    env_file:
+      - ../../apps/web/.env.local
+    environment:
+      REDIS_URL: redis://redis:6379
+      PROBE_WORKER_CONCURRENCY: "3"
+    depends_on:
+      - redis
+    mem_limit: 2g
+    cpus: "2.0"
