@@ -203,3 +203,11 @@
   - `npm.cmd test` across all **6 test suites** → **34/34 tests passed**.
   - `npm.cmd run build --workspace=@probe/web` → exit 0 (including `/r/[scanId]` & `/api/runs/[id]/badge.svg`).
   - Live verification: `GET /api/runs/cli_a59fbed1c639/badge.svg` returned HTTP `200` (`probe score | 82/100`), plus headless browser check across `/` (`Windows Desktop` tab), `/app/reports/cli_a59fbed1c639` (`Copy All Fixes` + `Share & Badge` modal), and `/r/cli_a59fbed1c639` with `0` console errors and `0` HTTP `>= 400` errors.
+
+### Public GitHub Code Review, Actions CI Gate & Quota Telemetry (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **GitHub Repository Reviewer (`@probe/reviewer`, `POST /api/code-review`, `/app/code-review`):**
+  - Added strict `parseGitHubUrl()` + `reviewGitHubTarget()` supporting public `https://github.com/owner/repo`, `/tree/<ref>/<subpath>`, and `/blob/<ref>/<file>` URLs with zero SSRF exposure, 10s timeouts, and shared static + NVIDIA/OpenRouter AI review (`5/5` `@probe/reviewer` Vitest tests).
+  - Wired `mode: 'github'` with `15 req/min` rate limiting into `POST /api/code-review` and added the 3rd **GitHub Repo** tab in `/app/code-review`.
+- **GitHub Actions CI PR Gate (`/app/cli`) & Beta Quota Envelope (`/app/settings`):**
+  - Added ready-to-copy `.github/workflows/probe-qa.yml` (`probe review . --changed --fail-on critical` + preview URL `probe scan --fail-on critical`) in `/app/cli`.
+  - Added live **Workspace Beta Envelope** run counter & API rate-limit summary in `/app/settings?tab=account`.

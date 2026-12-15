@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { reviewCodeSnippet, reviewSourceDirectory } from './index.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { parseGitHubUrl, reviewCodeSnippet, reviewGitHubTarget, reviewSourceDirectory } from './index.js';
 
 let tmpDir = '';
 
@@ -107,5 +107,39 @@ export function RiskyNav({ items }: { items: string[] }) {
     expect(report.filesScanned).toBe(1);
     expect(report.overallScore).toBe(100);
     expect(report.findings).toHaveLength(0);
+  });
+
+  it('validates strict github.com URLs and reviews GitHub blob targets cleanly', async () => {
+    expect(parseGitHubUrl('https://github.com/vercel/next.js')).toEqual({
+      owner: 'vercel',
+      repo: 'next.js',
+      kind: 'repo',
+    });
+    expect(parseGitHubUrl('https://github.com/acme/app/blob/main/src/pay.tsx')).toEqual({
+      owner: 'acme',
+      repo: 'app',
+      kind: 'blob',
+      ref: 'main',
+      subPath: 'src/pay.tsx',
+    });
+    expect(parseGitHubUrl('http://169.254.169.254/latest')).toBeNull();
+    expect(parseGitHubUrl('https://evil.com/acme/app')).toBeNull();
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () =>
+      new Response('<img src="/logo.png" />\n', { status: 200 })
+    ) as unknown as typeof fetch;
+
+    try {
+      const gh = await reviewGitHubTarget({
+        repoUrl: 'https://github.com/acme/app/blob/main/src/logo.tsx',
+        options: { aiReview: false },
+      });
+      expect(gh.targetName).toBe('acme/app:src/logo.tsx');
+      expect(gh.filesScanned).toBe(1);
+      expect(gh.findings.some((f) => f.ruleId === 'a11y-img-alt')).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

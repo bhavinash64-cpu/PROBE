@@ -640,16 +640,16 @@ function finalizeReport(params: {
   };
 }
 
-export async function reviewSourceDirectory(
-  rootDir: string,
-  options?: ReviewOptions
-): Promise<CodeReviewReport> {
-  const startedAt = Date.now();
-  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES, options?.onlyFiles);
+async function analyzeCollectedFiles(params: {
+  targetName: string;
+  startedAt: number;
+  files: Array<{ relPath: string; content: string; lines: number }>;
+  options?: ReviewOptions;
+}): Promise<CodeReviewReport> {
   const allFindings: CodeReviewFinding[] = [];
   let linesScanned = 0;
 
-  for (const f of files) {
+  for (const f of params.files) {
     linesScanned += f.lines;
     allFindings.push(...reviewSingleFileContent(f.relPath, f.content));
   }
@@ -658,18 +658,18 @@ export async function reviewSourceDirectory(
   let aiProviderUsed: 'nvidia' | 'openrouter' | 'skipped' = 'skipped';
   let aiTokens = 0;
 
-  if (options?.aiReview) {
+  if (params.options?.aiReview && params.files.length > 0) {
     const flaggedPaths = new Set(allFindings.map((f) => f.filePath));
     const priorityFiles = [
-      ...files.filter((f) => flaggedPaths.has(f.relPath)),
-      ...files.filter((f) => !flaggedPaths.has(f.relPath)),
+      ...params.files.filter((f) => flaggedPaths.has(f.relPath)),
+      ...params.files.filter((f) => !flaggedPaths.has(f.relPath)),
     ].slice(0, 3);
 
     const ai = await runAiCodeReview({
       snippets: priorityFiles,
-      provider: options.aiProvider ?? 'auto',
-      nvidiaKey: options.nvidiaApiKey,
-      openRouterKey: options.openRouterApiKey,
+      provider: params.options.aiProvider ?? 'auto',
+      nvidiaKey: params.options.nvidiaApiKey,
+      openRouterKey: params.options.openRouterApiKey,
     });
     if (ai.provider) aiProviderUsed = ai.provider;
     aiSummary = ai.summary;
@@ -681,14 +681,192 @@ export async function reviewSourceDirectory(
   allFindings.sort((a, b) => order[a.severity] - order[b.severity]);
 
   return finalizeReport({
-    targetName: path.basename(path.resolve(rootDir)) || rootDir,
-    startedAt,
-    filesScanned: files.length,
+    targetName: params.targetName,
+    startedAt: params.startedAt,
+    filesScanned: params.files.length,
     linesScanned,
     findings: allFindings,
     aiSummary,
     aiProviderUsed,
     aiTokens,
+  });
+}
+
+export async function reviewSourceDirectory(
+  rootDir: string,
+  options?: ReviewOptions
+): Promise<CodeReviewReport> {
+  const startedAt = Date.now();
+  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES, options?.onlyFiles);
+  return analyzeCollectedFiles({
+    targetName: path.basename(path.resolve(rootDir)) || rootDir,
+    startedAt,
+    files,
+    options,
+  });
+}
+
+export interface ParsedGitHubTarget {
+  owner: string;
+  repo: string;
+  kind: 'repo' | 'tree' | 'blob';
+  ref?: string;
+  subPath?: string;
+}
+
+export function parseGitHubUrl(rawUrl: string): ParsedGitHubTarget | null {
+  let u: URL;
+  try {
+    u = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'github.com') {
+    return null;
+  }
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const owner = parts[0]!;
+  const repo = parts[1]!.replace(/\.git$/i, '');
+  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(owner) || !/^[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
+    return null;
+  }
+  if (parts.length >= 4 && (parts[2] === 'blob' || parts[2] === 'tree')) {
+    const ref = parts[3]!;
+    const subPath = parts.slice(4).join('/');
+    if (!/^[A-Za-z0-9_.-]{1,120}$/.test(ref)) return null;
+    return {
+      owner,
+      repo,
+      kind: parts[2],
+      ref,
+      ...(subPath ? { subPath } : {}),
+    };
+  }
+  return { owner, repo, kind: 'repo' };
+}
+
+async function fetchGitHubJson<T>(url: string, token?: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'ProbeQA-Reviewer/1.0',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      if (res.status === 404) throw new Error('GitHub repository or file not found (or private).');
+      if (res.status === 403) throw new Error('GitHub API rate limit reached; set GITHUB_TOKEN or retry later.');
+      throw new Error(`GitHub API error (${res.status}).`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchGitHubRawText(url: string, token?: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'ProbeQA-Reviewer/1.0',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text || text.length > MAX_FILE_BYTES) return null;
+    return text;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function reviewGitHubTarget(params: {
+  repoUrl: string;
+  options?: ReviewOptions;
+  githubToken?: string;
+}): Promise<CodeReviewReport> {
+  const parsed = parseGitHubUrl(params.repoUrl);
+  if (!parsed) {
+    throw new Error('Provide a valid public https://github.com/owner/repo URL.');
+  }
+  const startedAt = Date.now();
+  const token = params.githubToken ?? process.env.GITHUB_TOKEN;
+
+  if (parsed.kind === 'blob' && parsed.ref && parsed.subPath) {
+    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${parsed.ref}/${parsed.subPath}`;
+    const content = await fetchGitHubRawText(rawUrl, token);
+    if (!content) {
+      throw new Error(`Unable to fetch GitHub file: ${parsed.subPath}`);
+    }
+    return analyzeCollectedFiles({
+      targetName: `${parsed.owner}/${parsed.repo}:${parsed.subPath}`,
+      startedAt,
+      files: [{ relPath: parsed.subPath, content, lines: content.split(/\r?\n/).length }],
+      options: params.options,
+    });
+  }
+
+  let ref = parsed.ref;
+  if (!ref) {
+    const repoMeta = await fetchGitHubJson<{ default_branch?: string }>(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`,
+      token
+    );
+    ref = repoMeta.default_branch || 'main';
+  }
+
+  const treeData = await fetchGitHubJson<{
+    tree?: Array<{ path?: string; type?: string; size?: number }>;
+  }>(`https://api.github.com/repos/${parsed.owner}/${parsed.repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`, token);
+
+  const maxRemoteFiles = Math.min(params.options?.maxFiles ?? 16, 20);
+  const subPrefix = parsed.subPath ? `${parsed.subPath.replace(/\/$/, '')}/` : '';
+  const candidatePaths = (treeData.tree ?? [])
+    .filter((entry) => {
+      if (entry.type !== 'blob' || !entry.path) return false;
+      if (subPrefix && !entry.path.startsWith(subPrefix)) return false;
+      const segs = entry.path.split('/');
+      if (segs.some((s) => IGNORE_DIRS.has(s))) return false;
+      if (isSensitiveFilename(entry.path)) return false;
+      if (/\.(test|spec)\.[jt]sx?$/i.test(entry.path)) return false;
+      if (!CODE_EXT.has(path.extname(entry.path).toLowerCase())) return false;
+      if (typeof entry.size === 'number' && entry.size > MAX_FILE_BYTES) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const aSrc = /(?:^|\/)src\//.test(a.path!) ? 0 : 1;
+      const bSrc = /(?:^|\/)src\//.test(b.path!) ? 0 : 1;
+      return aSrc - bSrc;
+    })
+    .slice(0, maxRemoteFiles)
+    .map((e) => e.path!);
+
+  const fetched = await Promise.all(
+    candidatePaths.map(async (relPath) => {
+      const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${ref}/${relPath}`;
+      const content = await fetchGitHubRawText(rawUrl, token);
+      if (!content) return null;
+      return { relPath, content, lines: content.split(/\r?\n/).length };
+    })
+  );
+
+  const files = fetched.filter((x): x is NonNullable<typeof x> => x !== null);
+  return analyzeCollectedFiles({
+    targetName: `${parsed.owner}/${parsed.repo}${parsed.subPath ? `/${parsed.subPath}` : ''} (${ref})`,
+    startedAt,
+    files,
+    options: params.options,
   });
 }
 
@@ -698,34 +876,10 @@ export async function reviewCodeSnippet(params: {
   options?: ReviewOptions;
 }): Promise<CodeReviewReport> {
   const startedAt = Date.now();
-  const linesScanned = params.code.split(/\r?\n/).length;
-  const findings = reviewSingleFileContent(params.filename, params.code);
-
-  let aiSummary: string | undefined;
-  let aiProviderUsed: 'nvidia' | 'openrouter' | 'skipped' = 'skipped';
-  let aiTokens = 0;
-
-  if (params.options?.aiReview) {
-    const ai = await runAiCodeReview({
-      snippets: [{ relPath: params.filename, content: params.code }],
-      provider: params.options.aiProvider ?? 'auto',
-      nvidiaKey: params.options.nvidiaApiKey,
-      openRouterKey: params.options.openRouterApiKey,
-    });
-    if (ai.provider) aiProviderUsed = ai.provider;
-    aiSummary = ai.summary;
-    aiTokens = ai.tokens;
-    findings.push(...ai.findings);
-  }
-
-  return finalizeReport({
+  return analyzeCollectedFiles({
     targetName: params.filename,
     startedAt,
-    filesScanned: 1,
-    linesScanned,
-    findings,
-    aiSummary,
-    aiProviderUsed,
-    aiTokens,
+    files: [{ relPath: params.filename, content: params.code, lines: params.code.split(/\r?\n/).length }],
+    options: params.options,
   });
 }

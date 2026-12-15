@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { reviewCodeSnippet, reviewSourceDirectory } from '@probe/reviewer';
+import { parseGitHubUrl, reviewCodeSnippet, reviewGitHubTarget, reviewSourceDirectory } from '@probe/reviewer';
+import { checkRateLimit } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
@@ -17,6 +18,12 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('directory'),
     dirPath: z.string().min(1).max(512),
+    aiReview: z.boolean().optional().default(false),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+  }),
+  z.object({
+    mode: z.literal('github'),
+    repoUrl: z.string().url().max(512),
     aiReview: z.boolean().optional().default(false),
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
   }),
@@ -48,6 +55,37 @@ export async function POST(req: NextRequest) {
       },
     });
     return NextResponse.json({ report });
+  }
+
+  if (parsed.data.mode === 'github') {
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+    if (!checkRateLimit(`cr-gh:${clientIp}`, 15, 60_000)) {
+      return NextResponse.json(
+        { error: 'RATE_LIMITED', message: 'Too many GitHub review requests. Retry shortly.' },
+        { status: 429 }
+      );
+    }
+    if (!parseGitHubUrl(parsed.data.repoUrl)) {
+      return NextResponse.json(
+        { error: 'INVALID_GITHUB_URL', message: 'Provide a public https://github.com/owner/repo URL.' },
+        { status: 400 }
+      );
+    }
+    try {
+      const report = await reviewGitHubTarget({
+        repoUrl: parsed.data.repoUrl,
+        options: {
+          aiReview: parsed.data.aiReview,
+          aiProvider: parsed.data.aiProvider,
+        },
+      });
+      return NextResponse.json({ report });
+    } catch (err) {
+      return NextResponse.json(
+        { error: 'GITHUB_FETCH_FAILED', message: err instanceof Error ? err.message : 'GitHub fetch failed.' },
+        { status: 502 }
+      );
+    }
   }
 
   // Directory mode is restricted strictly to local developer hosts (never remote multi-tenant server)

@@ -53,6 +53,7 @@
 - [x] Shareable `/app/reports/[scanId]` URLs
 - [x] Public read-only viral scorecard (`/r/[scanId]`) & dynamic Shields-style README badge (`GET /api/runs/[id]/badge.svg`)
 - [x] One-click **Copy All Fixes** master prompt in Reports & Code Review (`/app/reports/[scanId]`, `/app/code-review`)
+- [x] GitHub public repository/file Code Review (`reviewGitHubTarget`, `POST /api/code-review` `github` mode, `/app/code-review` GitHub tab) & drop-in GitHub Actions PR gate workflow (`/app/cli`)
 - [x] Local repository source mapping (`--repo <dir>` read-only correlation + `.env` exclusion)
 - [x] CLI `--patch-out <file.patch>` unified diff export & developer-approved `--apply` (`applyProposalsWithApproval` requiring explicit TTY `[y/N]` confirmation)
 - [x] Per-issue resolved vs regressed diff (`GET /api/runs/compare` + `/app/history` Compare dialog)

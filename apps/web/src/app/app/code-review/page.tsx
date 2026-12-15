@@ -10,6 +10,7 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  Globe,
   Laptop,
   Play,
   ShieldAlert,
@@ -59,8 +60,9 @@ export default function CodeReviewPage() {
     setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
   }, []);
 
-  const [mode, setMode] = useState<'directory' | 'snippet'>('directory');
+  const [mode, setMode] = useState<'directory' | 'github' | 'snippet'>('directory');
   const [dirPath, setDirPath] = useState('.');
+  const [repoUrl, setRepoUrl] = useState('https://github.com/bhavinash64-cpu/PROBE/blob/main/package.json');
   const [filename, setFilename] = useState('CheckoutCard.tsx');
   const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
   const [aiReview, setAiReview] = useState(false);
@@ -98,7 +100,9 @@ export default function CodeReviewPage() {
           body: JSON.stringify(
             mode === 'directory'
               ? { mode: 'directory', dirPath: dirPath.trim() || '.', aiReview, aiProvider }
-              : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: snippetCode, aiReview, aiProvider }
+              : mode === 'github'
+                ? { mode: 'github', repoUrl: repoUrl.trim(), aiReview, aiProvider }
+                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: snippetCode, aiReview, aiProvider }
           ),
         });
         const data = (await res.json()) as { report?: CodeReviewReport; message?: string };
@@ -188,6 +192,16 @@ export default function CodeReviewPage() {
             </button>
             <button
               type="button"
+              onClick={() => setMode('github')}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                mode === 'github' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Globe className="size-3.5" /> GitHub Repo
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('snippet')}
               className={cn(
                 'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
@@ -246,6 +260,30 @@ export default function CodeReviewPage() {
                 className="h-10 bg-primary px-5 text-primary-foreground"
               >
                 <Play className="size-4" /> {running ? 'Reviewing...' : 'Run Code Review'}
+              </Button>
+            </div>
+          </div>
+        ) : mode === 'github' ? (
+          <div className="space-y-2">
+            <Label htmlFor="cr-gh-input" className="text-xs font-medium">
+              Public GitHub Repo, Subfolder, or File URL (strictly github.com · max 20 files per pass)
+            </Label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="cr-gh-input"
+                type="url"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                placeholder="https://github.com/owner/repo or .../blob/main/src/app.tsx"
+                className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm text-foreground outline-hidden focus:border-ring"
+              />
+              <Button
+                type="button"
+                disabled={running || !repoUrl.trim()}
+                onClick={runReview}
+                className="h-10 bg-primary px-5 text-primary-foreground"
+              >
+                <Play className="size-4" /> {running ? 'Reviewing...' : 'Review GitHub Repo'}
               </Button>
             </div>
           </div>
@@ -334,12 +372,12 @@ export default function CodeReviewPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
               {report.categoryScores.map((c) => (
                 <div key={c.category} className="rounded-xl border border-border bg-card p-4 shadow-soft">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-foreground">{c.label}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">{Math.round(c.weight * 100)}%</span>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-medium text-foreground">{c.label}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground shrink-0">{Math.round(c.weight * 100)}%</span>
                   </div>
                   <p className="tabular mt-2 font-mono text-2xl font-semibold text-foreground">{c.score}/100</p>
                 </div>
@@ -379,23 +417,7 @@ export default function CodeReviewPage() {
               <div className="space-y-2">
                 {visibleFindings.map((f) => {
                   const active = selectedFinding?.id === f.id;
-                  function copyAllCodeFixes() {
-    if (!report || report.findings.length === 0) return;
-    const text = [
-      `Fix these verified code review findings on ${report.targetName} (Score: ${report.overallScore}/100):`,
-      '',
-      ...report.findings.slice(0, 15).map(
-        (f, idx) =>
-          `${idx + 1}. [${f.severity.toUpperCase()}] ${f.title} (${f.filePath}:${f.line})\n   Snippet: ${f.snippet}\n   Fix: ${f.suggestedFix}`
-      ),
-      '',
-      'After applying fixes, re-run Probe Code Review and TypeScript typecheck cleanly.',
-    ].join('\n');
-    void navigator.clipboard.writeText(text);
-    toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
-  }
-
-  return (
+                  return (
                     <button
                       key={f.id}
                       type="button"
