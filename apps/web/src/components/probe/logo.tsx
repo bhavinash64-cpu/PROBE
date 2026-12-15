@@ -9,41 +9,50 @@ interface ProbeLogoProps {
 }
 
 /**
- * Official Probe™ brand mark (adapted cleanly from brand/LOGOS.png):
- * Broken-ring precision aperture with light beam converging on the core dot.
+ * Official Probe geometric precision mark:
+ * Four calibrated scanning brackets framing a central Signal point.
  */
 export function ProbeMark({
   className,
   size = 24,
+  accentDot = false,
 }: {
   className?: string;
   size?: number;
+  accentDot?: boolean;
 }) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="0 0 32 32"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={cn('shrink-0', className)}
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id="probeBeam" x1="6" y1="58" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0.95" />
-        </linearGradient>
-      </defs>
-      {/* Broken-ring aperture */}
+      {/* Top-left bracket */}
+      <path d="M5 11V6.5C5 5.67 5.67 5 6.5 5H11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" />
+      {/* Top-right bracket */}
+      <path d="M21 5H25.5C26.33 5 27 5.67 27 6.5V11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" />
+      {/* Bottom-left bracket */}
+      <path d="M5 21V25.5C5 26.33 5.67 27 6.5 27H11" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" />
+      {/* Bottom-right bracket */}
+      <path d="M21 27H25.5C26.33 27 27 26.33 27 25.5V21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" />
+      {/* Broken-ring optical core */}
       <path
-        d="M32 10C19.85 10 10 19.85 10 32C10 35.1 10.64 38.05 11.8 40.72L18.1 37.9C17.39 36.07 17 34.08 17 32C17 23.72 23.72 17 32 17C40.28 17 47 23.72 47 32C47 40.28 40.28 47 32 47C29.9 47 27.9 46.57 26.08 45.79L23.3 52.18C25.98 53.35 28.92 54 32 54C44.15 54 54 44.15 54 32C54 19.85 44.15 10 32 10Z"
-        fill="currentColor"
+        d="M16 10.25C12.82 10.25 10.25 12.82 10.25 16C10.25 19.18 12.82 21.75 16 21.75C19.18 21.75 21.75 19.18 21.75 16"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
       />
-      {/* Light beam entering aperture */}
-      <polygon points="4,56 14,60 32,32" fill="url(#probeBeam)" />
-      {/* Core detection dot */}
-      <circle cx="32" cy="32" r="4.5" fill="currentColor" />
+      {/* Central detection point */}
+      <circle
+        cx="16"
+        cy="16"
+        r="2.4"
+        fill={accentDot ? 'var(--lime)' : 'currentColor'}
+      />
     </svg>
   );
 }
@@ -58,23 +67,22 @@ export function Logo(props: ProbeLogoProps) {
 
 export function ProbeLogo({
   className,
-  size = 24,
+  size = 22,
   showWordmark = true,
   showTagline = false,
 }: ProbeLogoProps) {
   return (
     <span className={cn('inline-flex items-center gap-2.5 select-none', className)}>
-      <ProbeMark size={size} className="text-foreground" />
+      <span className="flex size-7 items-center justify-center rounded-md border border-border bg-primary text-primary-foreground">
+        <ProbeMark size={Math.min(size, 18)} className="text-primary-foreground" accentDot />
+      </span>
       {showWordmark && (
         <span className="inline-flex flex-col leading-none">
-          <span className="text-[18px] font-semibold tracking-[-0.03em] text-foreground">
-            Probe
-            <sup className="ml-0.5 text-[8px] font-medium tracking-normal text-muted-foreground">
-              TM
-            </sup>
+          <span className="text-[15px] font-semibold tracking-[-0.025em] text-foreground">
+            PROBE
           </span>
           {showTagline && (
-            <span className="mt-1 text-[11px] font-normal text-muted-foreground">
+            <span className="mt-0.5 text-[11px] font-normal text-muted-foreground">
               Find what breaks before your users do.
             </span>
           )}

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { artifacts, getDb, issues, projects, runs, usage } from '@probe/database';
 import type { AuditReport, ExecutionMode, RunStatus } from '@probe/schemas';
 
@@ -83,6 +83,28 @@ export function checkRateLimit(key: string, maxRequests = 30, windowMs = 60_000)
   return true;
 }
 
+const CACHE_TTL_MS = 15_000;
+const cacheBag = globalThis as unknown as {
+  __probeReadCache?: {
+    projects?: { ts: number; data: StoredProject[] };
+    runs?: { ts: number; data: StoredRun[] };
+    usage?: { ts: number; data: UsageSummary };
+  };
+  __probeLiveHub?: Map<string, unknown>;
+};
+
+function getReadCache() {
+  if (!cacheBag.__probeReadCache) cacheBag.__probeReadCache = {};
+  return cacheBag.__probeReadCache;
+}
+
+function invalidateReadCaches(): void {
+  const c = getReadCache();
+  delete c.projects;
+  delete c.runs;
+  delete c.usage;
+}
+
 function mapRunRow(row: typeof runs.$inferSelect): StoredRun {
   return {
     id: row.id,
@@ -94,6 +116,28 @@ function mapRunRow(row: typeof runs.$inferSelect): StoredRun {
     ...(row.completedAt ? { completedAt: row.completedAt.toISOString() } : {}),
     overallScore: row.overallScore,
     ...(row.reportMetadata ? { report: row.reportMetadata as AuditReport } : {}),
+  };
+}
+
+function mapSummaryRunRow(row: {
+  id: string;
+  projectId: string;
+  targetUrl: string;
+  executionMode: string;
+  status: string;
+  startedAt: Date;
+  completedAt: Date | null;
+  overallScore: number | null;
+}): StoredRun {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    targetUrl: row.targetUrl,
+    executionMode: row.executionMode as ExecutionMode,
+    status: row.status as RunStatus,
+    startedAt: row.startedAt.toISOString(),
+    ...(row.completedAt ? { completedAt: row.completedAt.toISOString() } : {}),
+    overallScore: row.overallScore,
   };
 }
 
@@ -110,6 +154,10 @@ export async function listProjects(): Promise<StoredProject[]> {
       b.createdAt.localeCompare(a.createdAt)
     );
   }
+  const cache = getReadCache();
+  if (cache.projects && Date.now() - cache.projects.ts < CACHE_TTL_MS) {
+    return cache.projects.data;
+  }
   const db = getDb();
   const rows = await db
     .select({
@@ -121,12 +169,14 @@ export async function listProjects(): Promise<StoredProject[]> {
     .from(projects)
     .orderBy(desc(projects.createdAt))
     .limit(100);
-  return rows.map((r) => ({
+  const data = rows.map((r) => ({
     id: r.id,
     name: r.name,
     targetUrl: r.targetUrl,
     createdAt: r.createdAt.toISOString(),
   }));
+  cache.projects = { ts: Date.now(), data };
+  return data;
 }
 
 export async function findOrCreateProject(
@@ -176,6 +226,7 @@ export async function findOrCreateProject(
     .values({ id, name: name?.trim() || hostname, targetUrl })
     .returning();
   const row = inserted[0]!;
+  invalidateReadCaches();
   return {
     id: row.id,
     name: row.name,
@@ -215,6 +266,7 @@ export async function createRun(
       status: 'queued',
     })
     .returning();
+  invalidateReadCaches();
   return mapRunRow(inserted[0]!);
 }
 
@@ -233,13 +285,48 @@ export async function listAllRuns(): Promise<StoredRun[]> {
       b.startedAt.localeCompare(a.startedAt)
     );
   }
+  const cache = getReadCache();
+  if (cache.runs && Date.now() - cache.runs.ts < CACHE_TTL_MS) {
+    return cache.runs.data;
+  }
   const db = getDb();
   const rows = await db
-    .select()
+    .select({
+      id: runs.id,
+      projectId: runs.projectId,
+      targetUrl: runs.targetUrl,
+      executionMode: runs.executionMode,
+      status: runs.status,
+      startedAt: runs.startedAt,
+      completedAt: runs.completedAt,
+      overallScore: runs.overallScore,
+    })
     .from(runs)
     .orderBy(desc(runs.startedAt))
     .limit(100);
-  return rows.map(mapRunRow);
+
+  const staleCutoff = Date.now() - 12 * 60_000;
+  const activeHub = cacheBag.__probeLiveHub;
+  const staleIds: string[] = [];
+  const data = rows.map((r) => {
+    const isStuck =
+      (r.status === 'queued' || r.status === 'running') &&
+      r.startedAt.getTime() < staleCutoff &&
+      !activeHub?.has(r.id);
+    if (isStuck) staleIds.push(r.id);
+    return mapSummaryRunRow(isStuck ? { ...r, status: 'failed' } : r);
+  });
+
+  if (staleIds.length > 0) {
+    void db
+      .update(runs)
+      .set({ status: 'failed', completedAt: new Date() })
+      .where(inArray(runs.id, staleIds))
+      .catch(() => {});
+  }
+
+  cache.runs = { ts: Date.now(), data };
+  return data;
 }
 
 export async function listProjectRuns(projectId: string): Promise<StoredRun[]> {
@@ -250,12 +337,21 @@ export async function listProjectRuns(projectId: string): Promise<StoredRun[]> {
   }
   const db = getDb();
   const rows = await db
-    .select()
+    .select({
+      id: runs.id,
+      projectId: runs.projectId,
+      targetUrl: runs.targetUrl,
+      executionMode: runs.executionMode,
+      status: runs.status,
+      startedAt: runs.startedAt,
+      completedAt: runs.completedAt,
+      overallScore: runs.overallScore,
+    })
     .from(runs)
     .where(eq(runs.projectId, projectId))
     .orderBy(desc(runs.startedAt))
     .limit(100);
-  return rows.map(mapRunRow);
+  return rows.map(mapSummaryRunRow);
 }
 
 export async function saveCompletedReport(report: AuditReport): Promise<StoredRun> {
@@ -325,6 +421,7 @@ export async function saveCompletedReport(report: AuditReport): Promise<StoredRu
     }
   }
 
+  invalidateReadCaches();
   return mapRunRow(inserted[0]!);
 }
 
@@ -402,6 +499,7 @@ export async function saveUsageRecord(
     modelInputTokens: Math.round(metrics.modelInputTokens),
     modelOutputTokens: Math.round(metrics.modelOutputTokens),
   });
+  invalidateReadCaches();
 }
 
 export async function getUsageSummary(): Promise<UsageSummary> {
@@ -414,14 +512,27 @@ export async function getUsageSummary(): Promise<UsageSummary> {
       totalOutputTokens: list.reduce((s, r) => s + r.modelOutputTokens, 0),
     };
   }
+  const cache = getReadCache();
+  if (cache.usage && Date.now() - cache.usage.ts < CACHE_TTL_MS) {
+    return cache.usage.data;
+  }
   const db = getDb();
-  const rows = await db.select().from(usage).limit(500);
-  return {
-    totalRunsLogged: rows.length,
-    totalComputeMs: rows.reduce((s, r) => s + r.computeUsageMs, 0),
-    totalInputTokens: rows.reduce((s, r) => s + r.modelInputTokens, 0),
-    totalOutputTokens: rows.reduce((s, r) => s + r.modelOutputTokens, 0),
+  const rows = await db
+    .select({
+      totalRunsLogged: sql<number>`count(*)::int`,
+      totalComputeMs: sql<number>`coalesce(sum(${usage.computeUsageMs}), 0)::int`,
+      totalInputTokens: sql<number>`coalesce(sum(${usage.modelInputTokens}), 0)::int`,
+      totalOutputTokens: sql<number>`coalesce(sum(${usage.modelOutputTokens}), 0)::int`,
+    })
+    .from(usage);
+  const row = rows[0] ?? {
+    totalRunsLogged: 0,
+    totalComputeMs: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
   };
+  cache.usage = { ts: Date.now(), data: row };
+  return row;
 }
 
 export async function updateRunStatus(
@@ -445,6 +556,7 @@ export async function updateRunStatus(
     })
     .where(eq(runs.id, id))
     .returning();
+  invalidateReadCaches();
   return updated[0] ? mapRunRow(updated[0]) : undefined;
 }
 
@@ -488,5 +600,6 @@ export async function deleteRun(id: string): Promise<boolean> {
     .delete(runs)
     .where(eq(runs.id, id))
     .returning({ id: runs.id });
+  invalidateReadCaches();
   return deleted.length > 0;
 }

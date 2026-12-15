@@ -1,105 +1,304 @@
 'use client';
 
-import { BookOpen, GitBranch, Laptop, Lock, Settings2, Workflow } from 'lucide-react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+  CheckCircle2,
+  ClipboardCopy,
+  FileCode2,
+  KeyRound,
+  Laptop,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
-import { CodeBlock, PageHeader, Panel } from '@/components/probe/primitives';
+import { CodeBlock, Panel } from '@/components/probe/primitives';
+import { TerminalDemo } from '@/components/probe/terminal-demo';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TerminalDemo } from '@/components/probe/terminal-demo';
+import { cn } from '@/lib/utils';
 
 const INSTALL = [
+  { id: 'npx', command: 'npx @probe/cli scan http://localhost:3000' },
   { id: 'npm', command: 'npm install -g @probe/cli' },
   { id: 'pnpm', command: 'pnpm add -g @probe/cli' },
-  { id: 'bun', command: 'bun add -g @probe/cli' },
 ];
 
-const EXAMPLES = [
-  { label: 'Scan a local dev server', code: 'probe scan http://localhost:3000' },
-  { label: 'Mobile only, fail the build on high or critical issues', code: 'probe scan http://localhost:3000 --device mobile --fail-on high' },
-  { label: 'Write a report file for CI', code: 'probe scan https://staging.your-app.com --output probe-report.json' },
+const FLAG_EXAMPLES = [
+  {
+    flag: '--local-only',
+    title: 'Zero Telemetry Local Audit',
+    desc: 'Runs Playwright completely on your machine without uploading anything to the cloud.',
+    code: 'npx @probe/cli scan http://localhost:3000 --local-only',
+  },
+  {
+    flag: '--stress',
+    title: 'Local Stress Chaos Mode',
+    desc: 'Tests double-click stability, edge string inputs, and SPA back/forward navigation (localhost/staging only).',
+    code: 'npx @probe/cli scan http://localhost:3000 --stress',
+  },
+  {
+    flag: '--repo .',
+    title: 'Source File Correlation & Patch Diffs',
+    desc: 'Maps runtime errors, slow API routes, and missing alt attributes to exact files and exports reviewable patches.',
+    code: 'npx @probe/cli scan http://localhost:3000 --repo . --patch-out probe-fixes.patch',
+  },
+  {
+    flag: '--storage-state',
+    title: 'Authenticated Session Testing',
+    desc: 'Pass Playwright storageState cookies locally so authenticated dashboards can be inspected safely.',
+    code: 'npx @probe/cli scan http://localhost:3000 --storage-state ./auth.json --repo .',
+  },
+  {
+    flag: '--upload',
+    title: 'Upload Report & Screenshots to Workspace',
+    desc: 'Sends sanitized audit findings and viewport captures directly into your Neon PostgreSQL workspace.',
+    code: 'npx @probe/cli scan http://localhost:3000 --upload http://localhost:3000',
+  },
 ];
 
-const DOCS = [
-  { title: 'Quickstart', body: 'Install, authenticate and run a first scan.', icon: BookOpen },
-  { title: 'Command reference', body: 'Every command and flag.', icon: Settings2 },
-  { title: 'CI integration', body: 'Run Probe on every pull request.', icon: Workflow },
-  { title: 'Configuration file', body: 'Share scan settings with your team.', icon: GitBranch },
-];
+interface PairingSession {
+  id: string;
+  code: string;
+  machineName: string;
+  status: 'pending' | 'paired';
+  token?: string;
+  createdAt: string;
+  expiresAt: string;
+}
 
-export default function CliPage() {
+function CliInner() {
+  const searchParams = useSearchParams();
+  const initialCode = searchParams?.get('code')?.toUpperCase().trim() ?? '';
+
+  const [session, setSession] = useState<PairingSession | null>(null);
+  const [lookupCode, setLookupCode] = useState(initialCode);
+  const [pairingBusy, setPairingBusy] = useState(false);
+
+  useEffect(() => {
+    if (!initialCode) return;
+    fetch(`/api/cli/session?code=${encodeURIComponent(initialCode)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { session?: PairingSession } | null) => {
+        if (d?.session) setSession(d.session);
+      })
+      .catch(() => {});
+  }, [initialCode]);
+
+  async function generateCode() {
+    setPairingBusy(true);
+    try {
+      const res = await fetch('/api/cli/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ machineName: 'developer-workstation' }),
+      });
+      const d = (await res.json()) as { session?: PairingSession };
+      if (!res.ok || !d.session) throw new Error('Could not generate code');
+      setSession(d.session);
+      setLookupCode(d.session.code);
+      toast.success(`Generated pairing code ${d.session.code}`);
+    } catch {
+      toast.error('Failed to initiate CLI pairing session');
+    } finally {
+      setPairingBusy(false);
+    }
+  }
+
+  async function approveCode(codeToApprove: string) {
+    if (!codeToApprove) return;
+    setPairingBusy(true);
+    try {
+      const res = await fetch('/api/cli/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'approve', code: codeToApprove }),
+      });
+      const d = (await res.json()) as { session?: PairingSession; message?: string };
+      if (!res.ok || !d.session) {
+        toast.error(d.message ?? 'Pairing code expired or unknown');
+        return;
+      }
+      setSession(d.session);
+      toast.success(`Device ${d.session.code} paired cleanly`);
+    } catch {
+      toast.error('Approval request failed');
+    } finally {
+      setPairingBusy(false);
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
-      <PageHeader title="Localhost CLI" description="Run Probe from your terminal against localhost, preview deployments, or CI pipelines." />
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
+          CLI &amp; Code Fixer
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Inspect <code className="rounded bg-secondary px-1 py-0.5 font-mono text-xs text-foreground">localhost</code> behind firewalls with zero public tunnels, correlate bugs to source files, and pair device sessions cleanly.
+        </p>
+      </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="min-w-0 space-y-6">
-          <Panel className="p-5">
-            <h2 className="text-sm font-semibold">1. Install</h2>
-            <Tabs defaultValue="npm" className="mt-3">
+      {/* Live Device Pairing + Terminal Intro */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <Panel className="rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-foreground">
+                <KeyRound className="size-4 text-primary" /> Device Pairing (<code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs">probe login</code>)
+              </h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Generate or approve a <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">PROBE-XXXX</code> pairing code (15-minute expiration) to link <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">~/.probe/credentials.json</code> for authenticated uploads.
+              </p>
+            </div>
+            <span
+              className={cn(
+                'rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold',
+                session?.status === 'paired'
+                  ? 'border-success/30 bg-success/10 text-success'
+                  : session?.status === 'pending'
+                    ? 'border-warning/30 bg-warning/10 text-warning'
+                    : 'border-border bg-secondary text-muted-foreground'
+              )}
+            >
+              {session ? session.status.toUpperCase() : 'DISCONNECTED'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={lookupCode}
+              onChange={(e) => setLookupCode(e.target.value.toUpperCase())}
+              placeholder="PROBE-XXXX"
+              className="h-9 w-40 rounded-md border border-input bg-background px-3 font-mono text-xs uppercase text-foreground outline-hidden focus:border-ring"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pairingBusy}
+              onClick={generateCode}
+              className="h-9 text-xs"
+            >
+              <RefreshCw className={cn('size-3.5', pairingBusy && 'animate-spin')} /> Generate Code
+            </Button>
+            <Button
+              type="button"
+              disabled={pairingBusy || !lookupCode.trim()}
+              onClick={() => approveCode(lookupCode.trim())}
+              className="h-9 bg-primary text-xs text-primary-foreground"
+            >
+              <CheckCircle2 className="size-3.5" /> Approve Device
+            </Button>
+          </div>
+
+          {session && (
+            <div className="rounded-lg border border-border bg-secondary/50 p-3.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                <span className="font-semibold text-foreground">Code: {session.code}</span>
+                <span className="text-muted-foreground">Expires in 15m ({new Date(session.expiresAt).toLocaleTimeString()})</span>
+              </div>
+              {session.status === 'paired' ? (
+                <p className="text-success font-medium">
+                  Device paired. Subsequent CLI scans against this origin automatically authenticate uploads.
+                </p>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <code className="truncate font-mono text-[11px] text-foreground">
+                    npx @probe/cli login http://localhost:3000
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText('npx @probe/cli login http://localhost:3000');
+                      toast.success('Copied login command');
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 font-mono text-[11px]"
+                  >
+                    <ClipboardCopy className="size-3" /> Copy
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Installation Tabs */}
+          <div className="pt-2 border-t border-border">
+            <p className="text-xs font-semibold text-foreground mb-2">1. Install or Run Directly</p>
+            <Tabs defaultValue="npx">
               <TabsList>
-                {INSTALL.map((i) => <TabsTrigger key={i.id} value={i.id}>{i.id}</TabsTrigger>)}
+                {INSTALL.map((i) => (
+                  <TabsTrigger key={i.id} value={i.id}>
+                    {i.id}
+                  </TabsTrigger>
+                ))}
               </TabsList>
               {INSTALL.map((i) => (
-                <TabsContent key={i.id} value={i.id}><CodeBlock code={i.command} label="Terminal" /></TabsContent>
+                <TabsContent key={i.id} value={i.id}>
+                  <CodeBlock code={i.command} label="Terminal" />
+                </TabsContent>
               ))}
             </Tabs>
-          </Panel>
+          </div>
+        </Panel>
 
-          <Panel className="p-5">
-            <h2 className="text-sm font-semibold">2. Run a scan</h2>
-            <div className="mt-3 space-y-4">
-              {EXAMPLES.map((e) => (
-                <div key={e.code}>
-                  <p className="mb-1.5 text-xs text-muted-foreground">{e.label}</p>
-                  <CodeBlock code={e.code} label="Terminal" />
-                </div>
-              ))}
-            </div>
-          </Panel>
-        </div>
-
-        <div className="min-w-0 space-y-6">
+        <div className="space-y-4">
           <TerminalDemo />
-          <Panel className="p-5">
-            <h2 className="text-sm font-semibold">How local scanning works</h2>
-            <ul className="mt-3 space-y-4 text-sm">
-              <li className="flex gap-3">
-                <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <p className="text-muted-foreground"><span className="font-medium text-foreground">The browser runs on your machine.</span> The CLI launches a headless browser locally, so it can reach localhost and private networks that a hosted scanner cannot.</p>
+          <Panel className="rounded-xl p-5 space-y-3">
+            <h3 className="text-[15px] font-semibold text-foreground">Localhost &amp; Privacy Guarantees</h3>
+            <ul className="space-y-3 text-xs text-muted-foreground">
+              <li className="flex gap-2.5">
+                <Laptop className="mt-0.5 size-4 shrink-0 text-primary" />
+                <span>
+                  <strong className="text-foreground">Zero public tunnels required.</strong> Chromium launches locally inside your dev environment so localhost stays completely private.
+                </span>
               </li>
-              <li className="flex gap-3">
-                <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <p className="text-muted-foreground"><span className="font-medium text-foreground">You choose what leaves it.</span> Findings are written to a local report file. Uploading a report to your Probe workspace is a separate, explicit step.</p>
+              <li className="flex gap-2.5">
+                <Lock className="mt-0.5 size-4 shrink-0 text-success" />
+                <span>
+                  <strong className="text-foreground">Sensitive env files excluded.</strong> Repo mapping ignores <code className="font-mono text-[11px]">.env*</code> and keys locally and never uploads full source repositories.
+                </span>
               </li>
-              <li className="flex gap-3">
-                <Workflow className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <p className="text-muted-foreground"><span className="font-medium text-foreground">Built for pipelines.</span> A non-zero exit code when issues exceed your threshold lets CI block a release.</p>
+              <li className="flex gap-2.5">
+                <FileCode2 className="mt-0.5 size-4 shrink-0 text-foreground" />
+                <span>
+                  <strong className="text-foreground">Developer approval for apply.</strong> Unified patches write only via <code className="font-mono text-[11px]">--patch-out</code> or explicit interactive TTY confirmation.
+                </span>
               </li>
             </ul>
           </Panel>
         </div>
       </div>
 
-      <section>
-        <h2 className="text-sm font-semibold">Documentation</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {DOCS.map((d) => (
-            <Button
-              key={d.title}
-              variant="outline"
-              className="h-auto flex-col items-start gap-1 whitespace-normal p-4 text-left"
-              onClick={() => toast.info(`${d.title} isn't published yet`, { description: 'Documentation goes live with the private beta.' })}
-            >
-              <span className="flex w-full items-center gap-2 text-sm font-medium">
-                <d.icon className="text-muted-foreground" /> {d.title}
-                <span className="ml-auto rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">Soon</span>
-              </span>
-              <span className="text-xs font-normal text-muted-foreground">{d.body}</span>
-            </Button>
+      {/* Supported CLI Commands & Flags Reference */}
+      <section className="space-y-3">
+        <div>
+          <h3 className="text-[15px] font-semibold text-foreground">CLI Command &amp; Flag Reference</h3>
+          <p className="text-xs text-muted-foreground">Verified supported options implemented in <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">@probe/cli</code>.</p>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {FLAG_EXAMPLES.map((item) => (
+            <Panel key={item.flag} className="rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-primary">{item.flag}</span>
+                <span className="text-xs font-medium text-foreground">{item.title}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">{item.desc}</p>
+              <CodeBlock code={item.code} label="Terminal" />
+            </Panel>
           ))}
         </div>
       </section>
     </div>
+  );
+}
+
+export default function CliPage() {
+  return (
+    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading CLI setup...</div>}>
+      <CliInner />
+    </Suspense>
   );
 }

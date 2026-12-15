@@ -1,7 +1,7 @@
-import type { AuditReport, ExecutionMode, Issue, Viewport } from '@probe/schemas';
+import { DEFAULT_VIEWPORTS, type AuditReport, type ExecutionMode, type Issue, type Viewport } from '@probe/schemas';
 import { runProbeScan, type ScanProgressEvent } from '@probe/runner';
 import { buildCopyFixPrompt, estimateAuditCostUsd, normalizeAndScore } from '@probe/scoring';
-import { analyzeScreenshotWithGemini } from '@probe/ai';
+import { analyzeScreenshotWithVision, type AiProviderChoice } from '@probe/ai';
 
 export { estimateAuditCostUsd };
 
@@ -12,6 +12,10 @@ export interface ProbeWorkerJob {
   executionMode: ExecutionMode;
   maxActions?: number;
   maxPages?: number;
+  viewports?: Viewport['name'][];
+  skipAi?: boolean;
+  aiProvider?: AiProviderChoice;
+  agentRole?: string;
   captureLiveFrames?: boolean;
   signal?: AbortSignal;
   onProgress?: (event: ScanProgressEvent) => void;
@@ -37,9 +41,14 @@ export interface ProbeWorkerResult {
  * Called directly in live single-node server mode and by BullMQ workers.
  */
 export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerResult> {
+  const selectedViewports =
+    job.viewports && job.viewports.length > 0
+      ? DEFAULT_VIEWPORTS.filter((vp) => job.viewports!.includes(vp.name))
+      : DEFAULT_VIEWPORTS;
   const evidence = await runProbeScan({
     targetUrl: job.targetUrl,
     executionMode: job.executionMode,
+    viewports: selectedViewports.length > 0 ? selectedViewports : DEFAULT_VIEWPORTS,
     captureScreenshots: true,
     captureLiveFrames: job.captureLiveFrames ?? false,
     maxActions: job.maxActions ?? 18,
@@ -60,10 +69,10 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
   let inputTokens = 0;
   let outputTokens = 0;
 
-  if (evidence.status === 'completed') {
+  if (evidence.status === 'completed' && !job.skipAi) {
     job.onProgress?.({
       stage: 'ai_critic',
-      message: 'Running grounded Gemini visual critique on Desktop & Mobile captures',
+      message: 'Running grounded OpenRouter / NVIDIA visual critique on captured viewports',
       progress: 94,
       timestamp: new Date().toISOString(),
     });
@@ -73,7 +82,7 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
       if (!vp.screenshotBase64) continue;
       if (vp.viewport !== 'desktop' && vp.viewport !== 'mobile') continue;
       try {
-        const ai = await analyzeScreenshotWithGemini({
+        const ai = await analyzeScreenshotWithVision({
           url: evidence.targetUrl,
           viewport: `${vp.viewport} (${vp.width}×${vp.height})`,
           domFacts: {
@@ -82,6 +91,7 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
             smallTapTargets: vp.smallTapTargets,
           },
           screenshotBase64: vp.screenshotBase64,
+          provider: job.aiProvider ?? 'auto',
         });
         inputTokens += ai.inputTokens;
         outputTokens += ai.outputTokens;
@@ -260,7 +270,8 @@ if (process.argv[1]?.endsWith('index.js')) {
       status: 'ready',
       maxConcurrency: Number.isFinite(maxConcurrency) && maxConcurrency > 0 ? maxConcurrency : 3,
       redisConfigured: Boolean(process.env.REDIS_URL || process.env.UPSTASH_REDIS_REST_URL),
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
+      openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
     })
   );
 }

@@ -1,31 +1,33 @@
-import { useCallback, useSyncExternalStore } from "react";
-import type { Device, ScanDepth } from "./types";
+import { useCallback, useSyncExternalStore } from 'react';
+import type { Device, ScanDepth } from './types';
 
 export interface Preferences {
   defaultDevices: Device[];
   defaultDepth: ScanDepth;
   aiSuggestions: boolean;
+  preferredAiProvider: 'auto' | 'openrouter' | 'nvidia';
   notifyOnComplete: boolean;
   storeScreenshots: boolean;
   redactSecrets: boolean;
+  strictSafeMode: boolean;
   usageAnalytics: boolean;
   retentionDays: string;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  defaultDevices: ["desktop", "mobile"],
-  defaultDepth: "standard",
+  defaultDevices: ['desktop', 'tablet', 'mobile'],
+  defaultDepth: 'standard',
   aiSuggestions: true,
+  preferredAiProvider: 'auto',
   notifyOnComplete: true,
   storeScreenshots: true,
   redactSecrets: true,
+  strictSafeMode: true,
   usageAnalytics: false,
-  retentionDays: "90",
+  retentionDays: '30',
 };
 
-// Prototype storage: preferences stay on this device. Swap read/write for the
-// account settings endpoint once the Probe backend is connected.
-const KEY = "probe-preferences";
+const KEY = 'probe-preferences';
 let cache: Preferences | null = null;
 const listeners = new Set<() => void>();
 
@@ -54,7 +56,7 @@ export function usePreferences() {
     try {
       window.localStorage.setItem(KEY, JSON.stringify(cache));
     } catch {
-      // Storage unavailable: keep the change for this session only.
+      // Storage unavailable
     }
     listeners.forEach((l) => l());
   }, []);

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -12,23 +12,34 @@ import {
   History,
   Minus,
   Plus,
+  Search,
   Terminal,
+  Trash2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
-import type { R2Project, R2Run } from '@/components/probe/r2-shell';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { formatDateTime, stripScheme } from '@/lib/probe/format';
+import { formatDateTime, formatDuration, stripScheme } from '@/lib/probe/format';
+import type { WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
+
+const CAT_LABEL: Record<string, string> = {
+  reliability: 'Reliability',
+  ui_ux: 'UI / UX',
+  performance: 'Performance',
+  security: 'Security',
+  seo_a11y: 'SEO & A11y',
+};
 
 function DeltaBadge({ before, after }: { before: number | null; after: number | null }) {
   if (before === null || after === null) {
-    return <span className="text-xs text-muted-foreground">Not comparable</span>;
+    return <span className="text-xs text-muted-foreground">Not Tested</span>;
   }
   const diff = after - before;
   if (diff === 0) {
     return (
-      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
         <Minus className="size-3" /> 0 pts
       </span>
     );
@@ -36,57 +47,82 @@ function DeltaBadge({ before, after }: { before: number | null; after: number | 
   const better = diff > 0;
   const Icon = diff > 0 ? ArrowUp : ArrowDown;
   return (
-    <span className={cn('inline-flex items-center gap-0.5 font-mono text-xs font-semibold', better ? 'text-success' : 'text-destructive')}>
+    <span className={cn('tabular inline-flex items-center gap-0.5 font-mono text-xs font-semibold', better ? 'text-success' : 'text-destructive')}>
       <Icon className="size-3" />
-      {Math.abs(diff)} pts
+      {diff > 0 ? `+${diff}` : diff} pts
     </span>
   );
+}
+
+function runDuration(r: WorkspaceRun): string {
+  if (!r.completedAt) return '—';
+  const sec = Math.max(1, Math.round((Date.parse(r.completedAt) - Date.parse(r.startedAt)) / 1000));
+  return formatDuration(sec);
 }
 
 function HistoryInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [runs, setRuns] = useState<R2Run[]>([]);
-  const [projects, setProjects] = useState<R2Project[]>([]);
+  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'running' | 'failed'>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
   const [diffDetail, setDiffDetail] = useState<{
+    categoryDeltas?: Array<{ category: string; before: number | null; after: number | null; delta: number | null }>;
     resolvedIssues: Array<{ id: string; title: string; severity: string }>;
     regressedIssues: Array<{ id: string; title: string; severity: string }>;
     persistingCount: number;
   } | null>(null);
 
   const projectFilter = searchParams?.get('project') ?? 'all';
-  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'queued' | 'failed'>('all');
 
   useEffect(() => {
     Promise.all([
       fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
       fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
     ])
-      .then(([rData, pData]: [{ runs?: R2Run[] } | null, { projects?: R2Project[] } | null]) => {
+      .then(([rData, pData]: [{ runs?: WorkspaceRun[] } | null, { projects?: WorkspaceProject[] } | null]) => {
         if (rData?.runs) setRuns(rData.runs);
         if (pData?.projects) setProjects(pData.projects);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  const visible = runs.filter((r) => {
-    if (projectFilter !== 'all' && r.projectId !== projectFilter) return false;
-    if (statusFilter !== 'all' && r.status !== statusFilter) return false;
-    return true;
-  });
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return runs.filter((r) => {
+      if (projectFilter !== 'all' && r.projectId !== projectFilter) return false;
+      if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (q && !`${r.id} ${r.targetUrl} ${r.executionMode}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [runs, projectFilter, statusFilter, search]);
 
-  function toggle(id: string) {
+  function toggleSelect(id: string) {
     setSelected((cur) =>
       cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= 2 ? [cur[1] ?? id, id] : [...cur, id]
     );
   }
 
+  async function handleDeleteRun(id: string) {
+    const res = await fetch(`/api/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
+    if (!res?.ok) {
+      toast.error('Failed to remove audit run');
+      return;
+    }
+    setRuns((cur) => cur.filter((r) => r.id !== id));
+    setSelected((cur) => cur.filter((x) => x !== id));
+    toast.success('Run removed from Neon PostgreSQL');
+  }
+
   const pair = selected
     .map((id) => runs.find((r) => r.id === id))
-    .filter((r): r is R2Run => r !== undefined)
+    .filter((r): r is WorkspaceRun => r !== undefined)
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const [older, newer] = pair;
   const olderId = older?.id ?? '';
@@ -95,24 +131,43 @@ function HistoryInner() {
   useEffect(() => {
     if (!comparing || !olderId || !newerId) {
       setDiffDetail(null);
+      setCompareError(null);
+      setCompareLoading(false);
       return;
     }
+    let active = true;
+    setCompareLoading(true);
+    setCompareError(null);
     fetch(`/api/runs/compare?before=${encodeURIComponent(olderId)}&after=${encodeURIComponent(newerId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { comparison?: typeof diffDetail } | null) => {
-        setDiffDetail(d?.comparison ?? null);
+      .then(async (r) => {
+        const d = (await r.json().catch(() => null)) as { comparison?: typeof diffDetail; message?: string } | null;
+        if (!active) return;
+        if (!r.ok || !d?.comparison) {
+          setCompareError(d?.message ?? 'Detailed category delta unavailable for one of these runs.');
+          setDiffDetail(null);
+          return;
+        }
+        setDiffDetail(d.comparison);
       })
-      .catch(() => setDiffDetail(null));
+      .catch(() => {
+        if (active) setCompareError('Unable to reach comparison endpoint.');
+      })
+      .finally(() => {
+        if (active) setCompareLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [comparing, olderId, newerId]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
-      {/* Header row (r2 Screenshot 10457 clean list/filter style) */}
+    <div className="space-y-6">
+      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Run history</h1>
+          <h2 className="text-[22px] font-semibold tracking-tight text-foreground">Scan History</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Persisted audits from Neon PostgreSQL. Check any two runs to compare score progress.
+            Persisted audits from Neon PostgreSQL. Select any two completed runs for Before/After comparison.
           </p>
         </div>
 
@@ -122,36 +177,46 @@ function HistoryInner() {
             disabled={selected.length !== 2}
             onClick={() => setComparing(true)}
             className={cn(
-              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-opacity',
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-xs font-medium transition-opacity',
               selected.length === 2
-                ? 'bg-foreground text-background hover:opacity-90'
+                ? 'bg-primary text-primary-foreground hover:opacity-90'
                 : 'border border-border bg-card text-muted-foreground opacity-60 cursor-not-allowed'
             )}
           >
             <GitCompareArrows className="size-3.5" />
-            Compare {selected.length > 0 ? `(${selected.length}/2)` : 'runs'}
+            Compare {selected.length > 0 ? `(${selected.length}/2)` : 'Runs'}
           </button>
 
           <Link
             href="/app/new-scan"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium hover:bg-surface"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-secondary"
           >
-            <Plus className="size-3.5" /> New audit
+            <Plus className="size-3.5" /> New Scan
           </Link>
         </div>
       </div>
 
-      {/* Clean Filter Pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-full border border-border bg-surface p-0.5 text-xs">
-          {(['all', 'completed', 'queued', 'failed'] as const).map((s) => (
+      {/* Filters Toolbar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex h-9 w-full items-center gap-2 rounded-md border border-input bg-card px-3 text-xs sm:w-64">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search site or run ID..."
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
+          />
+        </div>
+
+        <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+          {(['all', 'completed', 'running', 'failed'] as const).map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => setStatusFilter(s)}
               className={cn(
-                'cursor-pointer rounded-full px-3 py-1 capitalize transition-colors',
-                statusFilter === s ? 'bg-background font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+                'cursor-pointer rounded-md px-3 py-1 capitalize transition-colors',
+                statusFilter === s ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
               )}
             >
               {s}
@@ -159,7 +224,7 @@ function HistoryInner() {
           ))}
         </div>
 
-        {projects.length > 0 ? (
+        {projects.length > 0 && (
           <select
             value={projectFilter}
             onChange={(e) => {
@@ -167,159 +232,230 @@ function HistoryInner() {
               router.replace(v === 'all' ? '/app/history' : `/app/history?project=${encodeURIComponent(v)}`);
             }}
             aria-label="Filter by site"
-            className="h-8 rounded-full border border-border bg-card px-3 text-xs text-foreground outline-hidden"
+            className="h-9 rounded-md border border-input bg-card px-3 text-xs text-foreground outline-hidden"
           >
-            <option value="all">All sites</option>
+            <option value="all">All Projects</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
-        ) : null}
+        )}
       </div>
 
-      {/* Runs List */}
+      {/* Audit Table */}
       {loading ? (
-        <div className="py-20 text-center text-xs text-muted-foreground">Loading run history...</div>
+        <div className="py-20 text-center text-xs text-muted-foreground">Loading scan history...</div>
       ) : visible.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-20 text-center">
-          <div className="flex size-11 items-center justify-center rounded-2xl border border-border bg-background shadow-soft">
-            <History className="size-5 text-muted-foreground" />
-          </div>
-          <h2 className="mt-4 text-sm font-semibold">No runs recorded here yet</h2>
-          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-            Launch a Safe Mode cloud scan or upload a Localhost CLI audit to view persisted results here.
-          </p>
-          <Link
-            href="/app/new-scan"
-            className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background hover:opacity-90"
-          >
-            <Plus className="size-3.5" /> Start an audit
-          </Link>
+        <div className="rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center space-y-3">
+          <History className="mx-auto size-8 text-muted-foreground" />
+          <h3 className="text-sm font-semibold text-foreground">No scans match these filters</h3>
+          <p className="text-xs text-muted-foreground">Run a Safe Mode cloud scan or upload a Local CLI inspection.</p>
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-          {visible.map((r) => {
-            const isCli = r.executionMode === 'local_cli';
-            const checked = selected.includes(r.id);
-            return (
-              <div key={r.id} className="flex items-center gap-3 px-4 py-3.5 text-sm hover:bg-surface/60 transition-colors">
-                <Checkbox
-                  checked={checked}
-                  onCheckedChange={() => toggle(r.id)}
-                  aria-label={`Select run ${r.id} for comparison`}
-                />
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-muted-foreground">
-                  {isCli ? <Terminal className="size-4" /> : <Globe className="size-4" />}
-                </div>
-                <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-foreground">{stripScheme(r.targetUrl)}</p>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">
-                    {r.id} · {isCli ? 'Local CLI' : 'Safe Cloud'} · {formatDateTime(r.startedAt)}
-                  </p>
-                </Link>
-                <div className="flex shrink-0 items-center gap-3">
-                  <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] capitalize text-muted-foreground">
-                    {r.status}
-                  </span>
-                  <span
-                    className={cn(
-                      'w-14 text-right font-mono text-xs font-semibold',
-                      r.overallScore === null
-                        ? 'text-muted-foreground'
-                        : r.overallScore >= 85
-                          ? 'text-success'
-                          : 'text-warning'
-                    )}
-                  >
-                    {r.overallScore === null ? '—' : `${r.overallScore}/100`}
-                  </span>
-                  <Link
-                    href={`/app/reports/${encodeURIComponent(r.id)}`}
-                    className="rounded-full p-1 text-muted-foreground hover:bg-surface hover:text-foreground"
-                    aria-label="Open report"
-                  >
-                    <ChevronRight className="size-4" />
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
+        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-soft">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-border bg-secondary/50 text-muted-foreground">
+              <tr>
+                <th className="w-10 px-4 py-3" aria-label="Select for comparison" />
+                <th className="px-4 py-3 font-medium">Site</th>
+                <th className="px-4 py-3 font-medium">Execution Mode</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Score</th>
+                <th className="px-4 py-3 font-medium">Duration</th>
+                <th className="px-4 py-3 font-medium">Timestamp</th>
+                <th className="px-4 py-3 text-right font-medium">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {visible.map((r) => {
+                const isCli = r.executionMode === 'local_cli';
+                const checked = selected.includes(r.id);
+                return (
+                  <tr key={r.id} className="hover:bg-secondary/40 transition-colors">
+                    <td className="px-2 py-2 md:px-4 md:py-3">
+                      <div className="inline-flex min-h-10 min-w-10 items-center justify-center md:min-h-0 md:min-w-0">
+                        <Checkbox
+                          checked={checked}
+                          disabled={r.status !== 'completed'}
+                          onCheckedChange={() => toggleSelect(r.id)}
+                          aria-label={`Select run ${r.id}`}
+                        />
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 max-w-xs">
+                      <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="block truncate font-semibold text-foreground hover:text-primary">
+                        {stripScheme(r.targetUrl)}
+                      </Link>
+                      <p className="font-mono text-[11px] text-muted-foreground">{r.id}</p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[11px]">
+                        {isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
+                        {isCli ? 'Local CLI' : 'Safe Cloud'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 capitalize font-mono">
+                      <span
+                        className={cn(
+                          'rounded px-2 py-0.5 text-[11px]',
+                          r.status === 'completed'
+                            ? 'bg-success/10 text-success'
+                            : r.status === 'running'
+                              ? 'bg-primary/10 text-primary'
+                              : r.status === 'failed'
+                                ? 'bg-destructive/10 text-destructive'
+                                : 'bg-secondary text-muted-foreground'
+                        )}
+                      >
+                        {r.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 tabular font-mono font-semibold">
+                      <span
+                        className={cn(
+                          r.overallScore === null
+                            ? 'text-muted-foreground'
+                            : r.overallScore >= 85
+                              ? 'text-success'
+                              : r.overallScore >= 65
+                                ? 'text-warning'
+                                : 'text-destructive'
+                        )}
+                      >
+                        {r.overallScore === null ? '—' : `${r.overallScore}/100`}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 tabular font-mono text-muted-foreground">{runDuration(r)}</td>
+                    <td className="px-4 py-3 font-mono text-muted-foreground whitespace-nowrap">
+                      {formatDateTime(r.startedAt)}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        <Link
+                          href={`/app/reports/${encodeURIComponent(r.id)}`}
+                          className="inline-flex h-10 md:h-7 items-center gap-1 rounded border border-border bg-background px-3 md:px-2.5 font-medium text-foreground hover:bg-secondary"
+                        >
+                          Open <ChevronRight className="size-3" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRun(r.id)}
+                          aria-label={`Delete run ${r.id}`}
+                          className="inline-flex size-10 md:size-7 cursor-pointer items-center justify-center rounded border border-border text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* Before/After Compare Dialog */}
+      {/* Before / After Comparison Dialog */}
       <Dialog open={comparing} onOpenChange={setComparing}>
-        <DialogContent className="max-w-lg rounded-[22px] border border-border bg-background p-6 shadow-lift">
+        <DialogContent className="max-w-2xl bg-card p-6">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold">Run Comparison</DialogTitle>
+            <DialogTitle className="text-base font-semibold">Before &amp; After Run Comparison</DialogTitle>
             <DialogDescription className="text-xs">
-              Before and after scorecard delta across selected persisted runs.
+              Real score delta, category shifts, resolved findings, and new regressions across the two selected completed runs.
             </DialogDescription>
           </DialogHeader>
           {older && newer ? (
             <div className="space-y-4 pt-2">
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-2xl border border-border bg-card p-4">
-                  <p className="text-[11px] font-medium text-muted-foreground">Before</p>
-                  <p className="mt-1 truncate font-mono text-xs">{stripScheme(older.targetUrl)}</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold">
-                    {older.overallScore === null ? '—' : `${older.overallScore}/100`}
+                <div className="rounded-lg border border-border bg-secondary/40 p-3.5">
+                  <p className="text-[11px] font-medium uppercase text-muted-foreground">Before</p>
+                  <p className="mt-1 truncate font-mono text-xs text-foreground">{stripScheme(older.targetUrl)}</p>
+                  <p className="tabular mt-2 font-mono text-2xl font-semibold">
+                    {older.overallScore === null ? 'Not Tested' : `${older.overallScore}/100`}
                   </p>
-                  <p className="mt-1 text-[11px] text-muted-foreground">{formatDateTime(older.startedAt)}</p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">{formatDateTime(older.startedAt)}</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-card p-4">
-                  <p className="text-[11px] font-medium text-muted-foreground">After</p>
-                  <p className="mt-1 truncate font-mono text-xs">{stripScheme(newer.targetUrl)}</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold">
-                    {newer.overallScore === null ? '—' : `${newer.overallScore}/100`}
+                <div className="rounded-lg border border-border bg-secondary/40 p-3.5">
+                  <p className="text-[11px] font-medium uppercase text-muted-foreground">After</p>
+                  <p className="mt-1 truncate font-mono text-xs text-foreground">{stripScheme(newer.targetUrl)}</p>
+                  <p className="tabular mt-2 font-mono text-2xl font-semibold">
+                    {newer.overallScore === null ? 'Not Tested' : `${newer.overallScore}/100`}
                   </p>
-                  <p className="mt-1 text-[11px] text-muted-foreground">{formatDateTime(newer.startedAt)}</p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">{formatDateTime(newer.startedAt)}</p>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3">
-                <span className="text-xs font-medium">Net Score Change</span>
+              <div className="flex items-center justify-between rounded-lg border border-border bg-secondary/60 px-4 py-3">
+                <span className="text-xs font-semibold text-foreground">Net Score Change</span>
                 <DeltaBadge before={older.overallScore} after={newer.overallScore} />
               </div>
 
-              {diffDetail ? (
-                <div className="space-y-2 rounded-2xl border border-border bg-card p-4 text-xs">
-                  <div className="flex items-center justify-between font-mono">
-                    <span className="text-success">✓ {diffDetail.resolvedIssues.length} resolved</span>
-                    <span className="text-destructive">! {diffDetail.regressedIssues.length} new regression(s)</span>
-                    <span className="text-muted-foreground">{diffDetail.persistingCount} unchanged</span>
-                  </div>
-                  {diffDetail.resolvedIssues.length > 0 ? (
-                    <div className="border-t border-border/60 pt-2">
-                      <p className="font-semibold text-success">Resolved:</p>
-                      <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                        {diffDetail.resolvedIssues.slice(0, 4).map((iss) => (
-                          <li key={iss.id} className="truncate">• {iss.title}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {diffDetail.regressedIssues.length > 0 ? (
-                    <div className="border-t border-border/60 pt-2">
-                      <p className="font-semibold text-destructive">New Regressions:</p>
-                      <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                        {diffDetail.regressedIssues.slice(0, 4).map((iss) => (
-                          <li key={iss.id} className="truncate">• {iss.title}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
+              {compareLoading ? (
+                <div className="rounded-lg border border-border bg-background p-4 text-center text-xs text-muted-foreground">
+                  Loading category breakdown &amp; issue diffs...
+                </div>
+              ) : compareError ? (
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+                  {compareError}
                 </div>
               ) : null}
+
+              {diffDetail?.categoryDeltas && (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {diffDetail.categoryDeltas.map((cd) => (
+                    <div key={cd.category} className="rounded-lg border border-border bg-background p-2.5 text-xs">
+                      <p className="font-medium text-muted-foreground truncate">
+                        {CAT_LABEL[cd.category] ?? cd.category}
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] text-foreground">
+                        {cd.before ?? 'N/T'} → {cd.after ?? 'N/T'}
+                      </p>
+                      <div className="mt-0.5">
+                        <DeltaBadge before={cd.before} after={cd.after} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {diffDetail && (
+                <div className="space-y-3 rounded-lg border border-border bg-background p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                    <span className="text-success font-semibold">✓ {diffDetail.resolvedIssues.length} Resolved</span>
+                    <span className="text-destructive font-semibold">! {diffDetail.regressedIssues.length} Regressed</span>
+                    <span className="text-muted-foreground">{diffDetail.persistingCount} Unchanged</span>
+                  </div>
+                  {diffDetail.resolvedIssues.length > 0 && (
+                    <div className="border-t border-border pt-2">
+                      <p className="font-semibold text-success">Resolved Findings:</p>
+                      <ul className="mt-1 space-y-1 text-muted-foreground">
+                        {diffDetail.resolvedIssues.slice(0, 6).map((iss) => (
+                          <li key={iss.id} className="truncate">• {iss.title}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {diffDetail.regressedIssues.length > 0 && (
+                    <div className="border-t border-border pt-2">
+                      <p className="font-semibold text-destructive">New Regressions:</p>
+                      <ul className="mt-1 space-y-1 text-muted-foreground">
+                        {diffDetail.regressedIssues.slice(0, 6).map((iss) => (
+                          <li key={iss.id} className="truncate">• {iss.title}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-end gap-2">
                 <Link
                   href={`/app/reports/${encodeURIComponent(newer.id)}`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground"
                 >
-                  Open newer report <ChevronRight className="size-3.5" />
+                  Open Newer Report <ChevronRight className="size-3.5" />
                 </Link>
               </div>
             </div>
@@ -332,7 +468,7 @@ function HistoryInner() {
 
 export default function HistoryPage() {
   return (
-    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading run history...</div>}>
+    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading scan history...</div>}>
       <HistoryInner />
     </Suspense>
   );

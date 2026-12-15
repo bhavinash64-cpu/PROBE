@@ -1,14 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowDownRight,
   ArrowRight,
+  ArrowUpRight,
   ExternalLink,
   FolderKanban,
   Globe,
   LayoutGrid,
   List,
+  Minus,
   Plus,
   RefreshCw,
   Search,
@@ -16,63 +19,73 @@ import {
 } from 'lucide-react';
 
 import { ProbeMark } from '@/components/probe/logo';
-import type { R2Project, R2Run } from '@/components/probe/r2-shell';
 import { formatDate, stripScheme } from '@/lib/probe/format';
+import type { WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
 type ScopeFilter = 'all' | 'cloud' | 'cli';
 
 export default function ProjectsPage() {
-  const [projects, setProjects] = useState<R2Project[]>([]);
-  const [runs, setRuns] = useState<R2Run[]>([]);
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
+  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ScopeFilter>('all');
-  const [view, setView] = useState<'cards' | 'list'>('cards');
+  const [view, setView] = useState<'cards' | 'table'>('cards');
 
   useEffect(() => {
     Promise.all([
       fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
       fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
     ])
-      .then(([pData, rData]: [{ projects?: R2Project[] } | null, { runs?: R2Run[] } | null]) => {
+      .then(([pData, rData]: [{ projects?: WorkspaceProject[] } | null, { runs?: WorkspaceRun[] } | null]) => {
         if (pData?.projects) setProjects(pData.projects);
         if (rData?.runs) setRuns(rData.runs);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  const enriched = projects.map((p) => {
-    const projectRuns = runs.filter((r) => r.projectId === p.id);
-    const latest = projectRuns[0] ?? null;
-    const isCli = latest?.executionMode === 'local_cli' || /localhost|127\.0\.0\.1/i.test(p.targetUrl);
-    return { ...p, projectRuns, latest, isCli };
-  });
+  const enriched = useMemo(() => {
+    return projects.map((p) => {
+      const projectRuns = runs.filter((r) => r.projectId === p.id);
+      const scored = projectRuns.filter((r) => r.overallScore !== null);
+      const latest = projectRuns[0] ?? null;
+      const latestScore = scored[0]?.overallScore ?? null;
+      const prevScore = scored[1]?.overallScore ?? null;
+      const trend = latestScore !== null && prevScore !== null ? latestScore - prevScore : null;
+      const isCli =
+        latest?.executionMode === 'local_cli' || /localhost|127\.0\.0\.1/i.test(p.targetUrl);
+      const failedCount = projectRuns.filter((r) => r.status === 'failed').length;
+      return { ...p, projectRuns, latest, latestScore, trend, isCli, failedCount };
+    });
+  }, [projects, runs]);
 
-  const visible = enriched.filter((p) => {
-    if (scope === 'cli' && !p.isCli) return false;
-    if (scope === 'cloud' && p.isCli) return false;
-    if (query.trim() && !`${p.name} ${p.targetUrl}`.toLowerCase().includes(query.trim().toLowerCase())) return false;
-    return true;
-  });
+  const visible = useMemo(() => {
+    return enriched.filter((p) => {
+      if (scope === 'cli' && !p.isCli) return false;
+      if (scope === 'cloud' && p.isCli) return false;
+      if (query.trim() && !`${p.name} ${p.targetUrl}`.toLowerCase().includes(query.trim().toLowerCase())) return false;
+      return true;
+    });
+  }, [enriched, scope, query]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
-      {/* Header row (r2 Screenshots 10441–10442 exact cadence) */}
+    <div className="space-y-6">
+      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Sites &amp; Projects</h1>
+          <h2 className="text-[22px] font-semibold tracking-tight text-foreground">Sites &amp; Projects</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Every audited web app or localhost target saved in Neon PostgreSQL.
+            Tracked web apps and localhost repositories persisted in Neon PostgreSQL.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-full border border-border bg-surface p-0.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
             {(
               [
-                { id: 'all', label: 'All sites' },
-                { id: 'cloud', label: 'Cloud' },
+                { id: 'all', label: 'All' },
+                { id: 'cloud', label: 'Safe Cloud' },
                 { id: 'cli', label: 'Local CLI' },
               ] as const
             ).map((tab) => (
@@ -81,8 +94,8 @@ export default function ProjectsPage() {
                 type="button"
                 onClick={() => setScope(tab.id)}
                 className={cn(
-                  'cursor-pointer rounded-full px-3 py-1 transition-colors',
-                  scope === tab.id ? 'bg-background font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+                  'cursor-pointer rounded-md px-3 py-1 transition-colors',
+                  scope === tab.id ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
                 )}
               >
                 {tab.label}
@@ -92,43 +105,44 @@ export default function ProjectsPage() {
 
           <Link
             href="/app/new-scan"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90"
           >
-            <Plus className="size-3.5" /> New audit
+            <Plus className="size-3.5" /> New Scan
           </Link>
         </div>
       </div>
 
-      {/* Filter & View Switcher Bar */}
+      {/* Filter & View Mode Bar */}
       <div className="flex items-center gap-2">
-        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs sm:max-w-xs">
+        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-card px-3 text-xs sm:max-w-xs">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter sites..."
+            placeholder="Search projects or URLs..."
             className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
           />
         </div>
-        <div className="ml-auto inline-flex rounded-full border border-border bg-surface p-0.5">
+
+        <div className="ml-auto inline-flex rounded-lg border border-border bg-secondary p-0.5">
           <button
             type="button"
             onClick={() => setView('cards')}
-            aria-label="Card grid"
+            aria-label="Card view"
             className={cn(
-              'flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors',
-              view === 'cards' ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              'flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors',
+              view === 'cards' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
             )}
           >
             <LayoutGrid className="size-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setView('list')}
-            aria-label="List view"
+            onClick={() => setView('table')}
+            aria-label="Table view"
             className={cn(
-              'flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors',
-              view === 'list' ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              'flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors',
+              view === 'table' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
             )}
           >
             <List className="size-3.5" />
@@ -136,148 +150,197 @@ export default function ProjectsPage() {
         </div>
       </div>
 
-      {/* Content */}
       {loading ? (
-        <div className="py-20 text-center text-xs text-muted-foreground">Loading sites from Neon PostgreSQL...</div>
+        <div className="py-20 text-center text-xs text-muted-foreground">Loading projects from Neon PostgreSQL...</div>
       ) : visible.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-20 text-center">
-          <div className="flex size-11 items-center justify-center rounded-2xl border border-border bg-background shadow-soft">
-            <FolderKanban className="size-5 text-muted-foreground" />
-          </div>
-          <h2 className="mt-4 text-sm font-semibold">
-            {projects.length === 0 ? 'No sites audited yet' : 'No sites match this filter'}
-          </h2>
-          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center space-y-3">
+          <FolderKanban className="mx-auto size-8 text-muted-foreground" />
+          <h3 className="text-sm font-semibold text-foreground">
+            {projects.length === 0 ? 'No projects tracked yet' : 'No projects match this filter'}
+          </h3>
+          <p className="mx-auto max-w-sm text-xs text-muted-foreground">
             {projects.length === 0
-              ? 'Paste any public URL or run npx @probe/cli on localhost to save your first site here.'
-              : 'Clear your search query or switch back to All sites.'}
+              ? 'Run your first Safe Cloud inspection or upload a Localhost CLI scan to populate monitored projects here.'
+              : 'Clear your filter search or switch back to All.'}
           </p>
-          <div className="mt-5 flex items-center gap-2">
-            {projects.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setScope('all');
-                }}
-                className="cursor-pointer rounded-full border border-border bg-background px-4 py-1.5 text-xs font-medium hover:bg-surface"
-              >
-                Reset filters
-              </button>
-            ) : (
-              <Link
-                href="/app/new-scan"
-                className="inline-flex items-center gap-1.5 rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background hover:opacity-90"
-              >
-                <Plus className="size-3.5" /> Audit a URL
-              </Link>
-            )}
-          </div>
+          {projects.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setScope('all');
+              }}
+              className="inline-flex h-8 cursor-pointer items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary"
+            >
+              Reset Filters
+            </button>
+          ) : (
+            <Link
+              href="/app/new-scan"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground"
+            >
+              <Plus className="size-3.5" /> Inspect First URL
+            </Link>
+          )}
         </div>
       ) : view === 'cards' ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {visible.map((p) => {
-            const score = p.latest?.overallScore ?? null;
-            const reportHref = p.latest ? `/app/reports/${encodeURIComponent(p.latest.id)}` : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`;
+            const reportHref = p.latest
+              ? `/app/reports/${encodeURIComponent(p.latest.id)}`
+              : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`;
             return (
               <div
                 key={p.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-soft transition-colors hover:border-foreground/25"
+                className="flex flex-col justify-between rounded-xl border border-border bg-card p-5 shadow-soft hover:border-primary/40 transition-colors"
               >
-                {/* Clean r2 Screenshot-Style Viewport Header (Screenshot 10441) */}
-                <Link href={reportHref} className="relative flex h-32 items-center justify-center border-b border-border bg-surface p-4">
-                  <div className="flex h-full w-full flex-col justify-between rounded-xl border border-border bg-background p-3 shadow-soft">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-                        {p.isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
-                        {p.isCli ? 'CLI' : 'Safe Cloud'}
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-foreground">
+                        {p.isCli ? <Terminal className="size-4" /> : <ProbeMark size={16} accentDot />}
                       </span>
-                      <span
-                        className={cn(
-                          'rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold',
-                          score === null
-                            ? 'bg-muted text-muted-foreground'
-                            : score >= 85
-                              ? 'bg-success/15 text-success'
-                              : 'bg-warning/15 text-warning'
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-foreground">{p.name}</h3>
+                        <a
+                          href={p.targetUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex max-w-full items-center gap-1 truncate font-mono text-[11px] text-muted-foreground hover:text-primary"
+                        >
+                          <span className="truncate">{stripScheme(p.targetUrl)}</span>
+                          <ExternalLink className="size-3 shrink-0" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <span
+                      className={cn(
+                        'tabular shrink-0 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold',
+                        p.latestScore === null
+                          ? 'border-border bg-secondary text-muted-foreground'
+                          : p.latestScore >= 85
+                            ? 'border-success/30 bg-success/10 text-success'
+                            : p.latestScore >= 65
+                              ? 'border-warning/30 bg-warning/10 text-warning'
+                              : 'border-destructive/30 bg-destructive/10 text-destructive'
+                      )}
+                    >
+                      {p.latestScore === null ? (p.latest?.status ?? 'Pending') : `${p.latestScore}/100`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-secondary/50 p-2.5 text-center font-mono text-[11px]">
+                    <div>
+                      <p className="text-foreground font-semibold">{p.projectRuns.length}</p>
+                      <p className="text-muted-foreground">Runs</p>
+                    </div>
+                    <div>
+                      <p className="flex items-center justify-center gap-0.5 font-semibold">
+                        {p.trend === null ? (
+                          <span className="text-muted-foreground">Baseline</span>
+                        ) : p.trend > 0 ? (
+                          <span className="text-success inline-flex items-center">
+                            <ArrowUpRight className="size-3" />+{p.trend}
+                          </span>
+                        ) : p.trend < 0 ? (
+                          <span className="text-destructive inline-flex items-center">
+                            <ArrowDownRight className="size-3" />{p.trend}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground inline-flex items-center">
+                            <Minus className="size-3" /> 0
+                          </span>
                         )}
-                      >
-                        {score === null ? (p.latest?.status ?? 'Queued') : `${score}/100`}
-                      </span>
+                      </p>
+                      <p className="text-muted-foreground">Trend</p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <ProbeMark size={18} className="text-foreground/75" />
-                      <span className="truncate font-mono text-xs text-foreground">{stripScheme(p.targetUrl)}</span>
+                    <div>
+                      <p className="text-foreground font-semibold">{formatDate(p.latest?.startedAt ?? p.createdAt)}</p>
+                      <p className="text-muted-foreground">Last Run</p>
                     </div>
                   </div>
-                </Link>
+                </div>
 
-                <div className="flex flex-1 flex-col justify-between p-4">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="truncate text-sm font-semibold">{p.name}</h2>
-                      <a
-                        href={p.targetUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open ${p.targetUrl}`}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLink className="size-3.5" />
-                      </a>
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {p.projectRuns.length} {p.projectRuns.length === 1 ? 'run' : 'runs'} ·{' '}
-                      {p.latest ? formatDate(p.latest.startedAt) : formatDate(p.createdAt)}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-2">
-                    <Link
-                      href={`/app/history?project=${encodeURIComponent(p.id)}`}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-xs font-medium text-background hover:opacity-90"
-                    >
-                      History <ArrowRight className="size-3" />
-                    </Link>
-                    <Link
-                      href={p.isCli ? '/app/cli' : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
-                      className="inline-flex items-center justify-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-surface"
-                    >
-                      <RefreshCw className="size-3" /> Re-scan
-                    </Link>
-                  </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <Link
+                    href={reportHref}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-md border border-border bg-background text-xs font-medium hover:bg-secondary"
+                  >
+                    Latest Report <ArrowRight className="size-3" />
+                  </Link>
+                  <Link
+                    href={`/app/history?project=${encodeURIComponent(p.id)}`}
+                    className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-secondary"
+                  >
+                    History
+                  </Link>
+                  <Link
+                    href={p.isCli ? '/app/cli' : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    <RefreshCw className="size-3" /> Re-scan
+                  </Link>
                 </div>
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
-          {visible.map((p) => {
-            const score = p.latest?.overallScore ?? null;
-            return (
-              <div key={p.id} className="flex items-center justify-between gap-4 px-5 py-3.5 text-sm hover:bg-surface/60 transition-colors">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{p.name}</p>
-                  <p className="truncate font-mono text-xs text-muted-foreground">{stripScheme(p.targetUrl)}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-4">
-                  <span className="hidden text-xs text-muted-foreground sm:inline">
-                    {p.projectRuns.length} runs · {p.latest ? formatDate(p.latest.startedAt) : formatDate(p.createdAt)}
-                  </span>
-                  <span className={cn('font-mono text-xs font-semibold', score !== null && score >= 85 ? 'text-success' : 'text-foreground')}>
-                    {score === null ? (p.latest?.status ?? '—') : `${score}/100`}
-                  </span>
-                  <Link
-                    href={p.latest ? `/app/reports/${encodeURIComponent(p.latest.id)}` : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
-                    className="rounded-full border border-border px-3 py-1 text-xs font-medium hover:bg-surface"
-                  >
-                    Open
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
+        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-soft">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-border bg-secondary/50 text-muted-foreground">
+              <tr>
+                <th className="px-4 py-3 font-medium">Project</th>
+                <th className="px-4 py-3 font-medium">Mode</th>
+                <th className="px-4 py-3 font-medium">Latest Score</th>
+                <th className="px-4 py-3 font-medium">Trend</th>
+                <th className="px-4 py-3 font-medium">Runs</th>
+                <th className="px-4 py-3 font-medium">Last Audited</th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {visible.map((p) => (
+                <tr key={p.id} className="hover:bg-secondary/40 transition-colors">
+                  <td className="px-4 py-3">
+                    <p className="font-semibold text-foreground">{p.name}</p>
+                    <p className="font-mono text-[11px] text-muted-foreground">{stripScheme(p.targetUrl)}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+                      {p.isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
+                      {p.isCli ? 'Local CLI' : 'Safe Cloud'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 tabular font-mono font-semibold">
+                    {p.latestScore === null ? '—' : `${p.latestScore}/100`}
+                  </td>
+                  <td className="px-4 py-3 tabular font-mono">
+                    {p.trend === null ? 'Baseline' : p.trend > 0 ? `+${p.trend}` : p.trend}
+                  </td>
+                  <td className="px-4 py-3 tabular font-mono">{p.projectRuns.length}</td>
+                  <td className="px-4 py-3 text-muted-foreground">
+                    {formatDate(p.latest?.startedAt ?? p.createdAt)}
+                  </td>
+                  <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                    <Link
+                      href={`/app/history?project=${encodeURIComponent(p.id)}`}
+                      className="font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      History
+                    </Link>
+                    <Link
+                      href={p.isCli ? '/app/cli' : `/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Re-scan
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

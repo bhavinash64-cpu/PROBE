@@ -27,15 +27,15 @@
 - [x] Issue normalization & cross-module duplicate consolidation (`packages/scoring`)
 - [x] Severity classification (`critical`, `warning`, `polish`) + weighted `30/25/20/15/10` scoring engine + `estimateAuditCostUsd` COGS helper
 - [x] Hard penalty cap (`59`) & explicit `not_tested` integrity rule + 8 Vitest scoring tests passing
-- [x] Gemini integration (`@probe/ai` via `@google/genai`) with Zod-validated structured output & `0.75` confidence gate
+- [x] Gemini replacement completed: `@probe/ai` powered strictly by **NVIDIA NIM + OpenRouter** with Zod-validated structured output & `0.75` confidence gate
 - [x] Performance (`LCP`, `CLS`, measured `INP` click-to-paint latency, `TTFB`) & passive security/privacy collectors
 
 ## Phase 3 — Web Application & Backend Wiring (Done for Engine; UI Redesign Owned Separately)
 - [x] 13 REST + SSE API routes wired to Neon PostgreSQL (`POST /api/runs`, `GET /api/runs`, `DELETE /api/runs/[id]`, `/report`, `/events`, `/cancel`, `/retry`, `/artifacts/[artifactId]`, `/compare`, `/projects`, `/api/cli/session`, `/api/cli/telemetry`, `/api/health`)
 - [x] Legacy `demo-data.ts` / `lovable` prototype tags removed from `/app/*` routes
 - [x] Marketing landing page (`/`) + trust pages (`/privacy`, `/terms`, `/bot`) built
-- [ ] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — owned independently by founder UI track
-- [x] Real background Playwright + Gemini (`gemini-3.5-flash-lite` + OpenRouter fallback) dispatch via `POST /api/runs` → SSE live stream & persisted Neon screenshot artifacts (`/api/runs/[id]/artifacts/[artifactId]`)
+- [x] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — complete replacement of `r2-shell` chat clone with original Light-first + Dark `PrecisionShell` (`248px`/`72px` collapsible sidebar, `Cmd/Ctrl+K` command palette, mobile Sheet drawer), Overview Command Deck, 4-section New Scan, Live Multi-Agent Browser Workstation (up to 7 isolated SSE sessions), 3-tab Split-Panel Report & Inspector, Projects Card/Table views, History Before/After Delta Comparator, CLI Pairing Workbench, and 6-tab Settings
+- [x] Real background Playwright + OpenRouter / NVIDIA vision critique dispatch via `POST /api/runs` → SSE live stream & persisted Neon screenshot artifacts (`/api/runs/[id]/artifacts/[artifactId]`)
 
 ## Phase 4 — Probe CLI (Engine & Pairing Complete; Registry Publish Pending)
 - [x] `packages/cli` (`@probe/cli`) runnable against `localhost` with zero tunnel (`96 → 100/100` live self-audit + `npm pack --dry-run` verified)
@@ -63,7 +63,7 @@
 - [x] Per-run token/compute logging into Neon `usage` table + `estimatedCostUsd` telemetry on `/api/health`
 
 ## Phase 7 — Private Beta (Upcoming)
-- [ ] Complete PROBE PRECISION SYSTEM 1.0 (Stages B–E) & verify Desktop / Tablet / Mobile + Light / Dark screenshots
+- [x] Complete PROBE PRECISION SYSTEM 1.0 (Stages B–E) & verify Desktop / Tablet / Mobile + Light / Dark screenshots
 - [ ] Recruit 20–30 invited beta testers & run 100+ authorized audits
 - [ ] Manually review findings to hit `>= 90%` precision target
 - [ ] Record 45s before/after launch demo video & execute `docs/LAUNCH_KIT_DEC26.md`

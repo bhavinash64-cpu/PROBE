@@ -19,6 +19,10 @@ const CreateRunBodySchema = z.object({
   executionMode: ExecutionModeSchema.optional().default('safe_cloud'),
   maxActions: z.number().int().min(1).max(40).optional(),
   maxPages: z.number().int().min(1).max(8).optional(),
+  viewports: z.array(z.enum(['desktop', 'tablet', 'mobile'])).min(1).optional(),
+  skipAi: z.boolean().optional(),
+  aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional(),
+  agentRole: z.string().max(64).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -63,6 +67,10 @@ export async function POST(req: NextRequest) {
   dispatchCloudRun(run, {
     maxActions: parsed.data.maxActions,
     maxPages: parsed.data.maxPages,
+    viewports: parsed.data.viewports,
+    skipAi: parsed.data.skipAi,
+    aiProvider: parsed.data.aiProvider,
+    agentRole: parsed.data.agentRole,
   });
 
   return NextResponse.json(
