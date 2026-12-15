@@ -181,3 +181,12 @@
   - `npm.cmd run build --workspace=@probe/web` → exit 0 (**22/22 routes** compiled cleanly).
   - `npm.cmd run pack:win --workspace=@probe/desktop` & `npm.cmd run dist:win --workspace=@probe/desktop` → produced verified binaries `apps/desktop/dist-win/win-unpacked/Probe.exe` (`201,233,408` bytes) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`88,958,202` bytes).
   - Live runtime verification: `node packages/cli/dist/index.js review packages/reviewer --json` (`10ms`, `2` files, `682` lines), `POST /api/code-review` (`200` on snippet & `200` on `apps/web/src/components/probe` directory: `12` files / `2,501` lines), and headless browser check on `http://localhost:3000/app/code-review` + all sidebar routes (`0` console errors, `0` HTTP `>= 400` errors, sample `59/100` + 5 findings + Copy Fix Prompt verified).
+
+### Visual Screenshot Diff Slider, Standalone Desktop Runner & Reviewer Precision Upgrade (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Visual Screenshot Diff Slider (`/api/runs/compare` + `/app/history`):** Attached matched per-viewport artifact URL pairs (`desktop`, `tablet`, `mobile`) to `GET /api/runs/compare` and built an interactive draggable Before/After overlay slider with viewport switcher inside `/app/history` Comparison Dialog (closing Phase 5 checklist).
+- **Standalone Windows Desktop UX (`apps/desktop`, `precision-shell.tsx`, `/app/new-scan`):**
+  - Removed CJS `import.meta.url` warning in `apps/desktop/src/main.ts`, persisted configurable server endpoint (`probe-desktop.json`, `probe:get-server-url` / `probe:set-server-url`), and added an interactive Workspace Connection screen when offline.
+  - Added shared `apps/web/src/lib/probe/desktop-bridge.ts`, `Desktop v0.1.0` topbar badge in `PrecisionShell`, and direct native `window.probeDesktop.runLocalScan()` execution inside `/app/new-scan` for `Local` & `Local Stress` modes (persisting telemetry automatically into Neon PostgreSQL).
+- **Code Reviewer Expansion (`@probe/reviewer` & `probe review --changed`):**
+  - Added 6 high-signal static rules (`sec-unvalidated-redirect`, `sec-unsafe-target-blank` with unified diff, `rel-unawaited-fetch-json`, `rel-react-index-key`, `a11y-clickable-div`, `maint-console-leak`), `onlyFiles` filtering, and false-positive hardening skipping `*.test.*` specs and string literals.
+  - Added `--changed` / `--diff` flag to `probe review` in `@probe/cli` using `git status --porcelain` so developers can audit only uncommitted work pre-commit.

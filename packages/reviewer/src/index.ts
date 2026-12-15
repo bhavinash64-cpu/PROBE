@@ -66,6 +66,7 @@ export interface ReviewOptions {
   nvidiaApiKey?: string;
   openRouterApiKey?: string;
   maxFiles?: number;
+  onlyFiles?: string[];
 }
 
 const AiFindingSchema = z.object({
@@ -121,6 +122,7 @@ export function reviewSingleFileContent(relPath: string, content: string): CodeR
   const norm = relPath.replace(/\\/g, '/');
   const isClientComponent = /^['"]use client['"]/.test(content.trimStart());
   const isTestFile = /\.(test|spec)\.[jt]sx?$/i.test(norm);
+  if (isTestFile) return [];
 
   const push = (
     ruleId: string,
@@ -211,7 +213,10 @@ export function reviewSingleFileContent(relPath: string, content: string): CodeR
     }
 
     // 3. Dangerous DOM injection or dynamic eval
-    if (/\bdangerouslySetInnerHTML\b|\beval\s*\(|new\s+Function\s*\(/.test(raw)) {
+    if (
+      (/(?:<[^>]*\bdangerouslySetInnerHTML\s*=|\beval\s*\(|new\s+Function\s*\()/.test(raw)) &&
+      !/['"`]\s*(?:dangerouslySetInnerHTML|dynamic eval)/.test(raw)
+    ) {
       push(
         'sec-unsafe-html',
         'security',
@@ -266,8 +271,8 @@ export function reviewSingleFileContent(relPath: string, content: string): CodeR
       );
     }
 
-    // 7. Dead placeholder onClick={() => {}} handler
-    if (/onClick=\{\s*\(\s*\)\s*=>\s*\{\s*\}\s*\}/.test(raw)) {
+    // 7. Dead placeholder onClick={() => {}} handler (avoid matching doc/description strings)
+    if (/<[^>]*\bonClick=\{\s*\(\s*\)\s*=>\s*\{\s*\}\s*\}/.test(raw)) {
       push(
         'rel-noop-handler',
         'reliability',
@@ -315,13 +320,130 @@ export function reviewSingleFileContent(relPath: string, content: string): CodeR
         0.82
       );
     }
+
+    // 10. Unvalidated open redirect from query/searchParams
+    if (
+      !isTestFile &&
+      /(?:NextResponse\.redirect|window\.location\.href\s*=)\s*.*(?:searchParams\.get|req\.nextUrl\.searchParams|query\.)/.test(raw)
+    ) {
+      push(
+        'sec-unvalidated-redirect',
+        'security',
+        'critical',
+        lineNum,
+        'Unvalidated redirect from URL query parameter',
+        'Redirecting directly using user-controlled query parameters enables open-redirect phishing attacks.',
+        'Validate redirect targets against an explicit relative path prefix (`/`) or allowlisted origin before redirecting.',
+        0.93
+      );
+    }
+
+    // 11. External target="_blank" without rel="noopener noreferrer"
+    if (
+      /<a\b[^>]*\btarget\s*=\s*["']_blank["'][^>]*>/i.test(raw) &&
+      !/\brel\s*=\s*["'][^"']*noopener/i.test(raw)
+    ) {
+      const fixed = raw.replace(/\btarget\s*=\s*(["'])_blank\1/i, 'target="_blank" rel="noopener noreferrer"');
+      const diff = `--- a/${norm}\n+++ b/${norm}\n@@ -${lineNum},1 +${lineNum},1 @@\n-${raw}\n+${fixed}`;
+      push(
+        'sec-unsafe-target-blank',
+        'security',
+        'polish',
+        lineNum,
+        'External target="_blank" link missing rel="noopener noreferrer"',
+        'Links opening a new tab without `rel="noopener noreferrer"` expose `window.opener` tabnabbing risks.',
+        'Add `rel="noopener noreferrer"` alongside `target="_blank"`.',
+        0.95,
+        diff
+      );
+    }
+
+    // 12. Synchronous res.json() / response.json() missing await
+    if (
+      !isTestFile &&
+      /(?:const|let)\s+[A-Za-z_$][\w$]*\s*=\s*(?:res|response|resp)\.json\s*\(\s*\)/.test(raw)
+    ) {
+      push(
+        'rel-unawaited-fetch-json',
+        'reliability',
+        'warning',
+        lineNum,
+        'Response.json() called without await',
+        '`res.json()` returns a Promise; assigning it without `await` treats a Promise object as parsed payload.',
+        'Await `res.json()` before reading payload fields and verify `res.ok` first.',
+        0.91
+      );
+    }
+
+    // 13. Non-semantic clickable <div> or <span> without ARIA role
+    if (
+      /<(?:div|span)\b[^>]*\bonClick\s*=/.test(raw) &&
+      !/\brole\s*=/.test(raw)
+    ) {
+      push(
+        'a11y-clickable-div',
+        'accessibility',
+        'warning',
+        lineNum,
+        'Non-semantic clickable <div>/<span> lacks ARIA role',
+        'Interactive handlers on `<div>` or `<span>` are unreachable via keyboard Tab/Enter and invisible to screen readers.',
+        'Use a semantic `<button type="button">` element instead of `<div onClick>`, or add `role="button"`, `tabIndex={0}`, and keyboard handler.',
+        0.92
+      );
+    }
+
+    // 14. React array index key in .map() JSX render
+    if (
+      /\.(tsx|jsx)$/.test(norm) &&
+      /\.map\s*\(\s*\([^,)]+,\s*(idx|index|i)\s*\)\s*=>/.test(raw) &&
+      /key=\{\s*(?:idx|index|i)\s*\}/.test(raw)
+    ) {
+      push(
+        'rel-react-index-key',
+        'reliability',
+        'polish',
+        lineNum,
+        'Array index used as React key in dynamic list',
+        'Using array indices as React `key` props causes state mismatches and rendering bugs when items reorder or delete.',
+        'Use a stable unique entity ID (`item.id`) as the `key` prop instead of the array index.',
+        0.88
+      );
+    }
+
+    // 15. Leftover console.log / console.debug in UI component code
+    if (
+      /\.(tsx|jsx)$/.test(norm) &&
+      !isTestFile &&
+      (isClientComponent || /(?:components|app)\//.test(norm)) &&
+      !/\bapi\//.test(norm) &&
+      /\bconsole\.(?:log|debug)\s*\(/.test(raw)
+    ) {
+      push(
+        'maint-console-leak',
+        'maintainability',
+        'polish',
+        lineNum,
+        'Debug console.log left in UI component',
+        'Debug `console.log`/`console.debug` statements add browser console noise and can expose internal state.',
+        'Remove leftover debug logging or gate behind structured telemetry.',
+        0.87
+      );
+    }
   }
 
   return out;
 }
 
-async function collectDirectoryFiles(rootDir: string, limit = MAX_FILES): Promise<Array<{ relPath: string; content: string; lines: number }>> {
+async function collectDirectoryFiles(
+  rootDir: string,
+  limit = MAX_FILES,
+  onlyFiles?: string[]
+): Promise<Array<{ relPath: string; content: string; lines: number }>> {
   const collected: Array<{ relPath: string; content: string; lines: number }> = [];
+  const allowSet =
+    onlyFiles && onlyFiles.length > 0
+      ? new Set(onlyFiles.map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')))
+      : null;
 
   async function walk(dir: string): Promise<void> {
     if (collected.length >= limit) return;
@@ -335,12 +457,14 @@ async function collectDirectoryFiles(rootDir: string, limit = MAX_FILES): Promis
       } else if (ent.isFile()) {
         if (isSensitiveFilename(rel)) continue;
         if (!CODE_EXT.has(path.extname(ent.name).toLowerCase())) continue;
+        const normRel = rel.replace(/\\/g, '/');
+        if (allowSet && !allowSet.has(normRel)) continue;
         const stat = await fs.stat(full).catch(() => null);
         if (!stat || stat.size > MAX_FILE_BYTES) continue;
         const content = await fs.readFile(full, 'utf8').catch(() => '');
         if (content) {
           collected.push({
-            relPath: rel.replace(/\\/g, '/'),
+            relPath: normRel,
             content,
             lines: content.split(/\r?\n/).length,
           });
@@ -521,7 +645,7 @@ export async function reviewSourceDirectory(
   options?: ReviewOptions
 ): Promise<CodeReviewReport> {
   const startedAt = Date.now();
-  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES);
+  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES, options?.onlyFiles);
   const allFindings: CodeReviewFinding[] = [];
   let linesScanned = 0;
 

@@ -2,16 +2,45 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } f
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { reviewSourceDirectory } from '@probe/reviewer';
 import { runProbeScan } from '@probe/runner';
 import { normalizeAndScore } from '@probe/scoring';
 import { validateTargetUrl } from '@probe/schemas';
 
 const _dirname =
-  typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+  typeof __dirname !== 'undefined' ? __dirname : path.resolve(process.cwd(), 'dist');
 const ASSETS_DIR = path.resolve(_dirname, '..', 'assets');
-const APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'http://localhost:3000/app';
+const DEFAULT_APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'http://localhost:3000/app';
+
+function getDesktopConfigPath(): string {
+  return path.join(app.getPath('userData'), 'probe-desktop.json');
+}
+
+function getConfiguredAppUrl(): string {
+  if (process.env.PROBE_DESKTOP_URL?.trim()) return process.env.PROBE_DESKTOP_URL.trim();
+  try {
+    const raw = fs.readFileSync(getDesktopConfigPath(), 'utf8');
+    const parsed = JSON.parse(raw) as { serverUrl?: string };
+    if (parsed.serverUrl && /^https?:\/\//i.test(parsed.serverUrl)) {
+      return parsed.serverUrl;
+    }
+  } catch {
+    // Use default localhost workspace URL
+  }
+  return DEFAULT_APP_URL;
+}
+
+function saveConfiguredAppUrl(nextUrl: string): string {
+  const normalized = new URL(nextUrl);
+  if (normalized.protocol !== 'http:' && normalized.protocol !== 'https:') {
+    throw new Error('Only http:// or https:// URLs are supported.');
+  }
+  const clean = normalized.toString().replace(/\/$/, '');
+  const target = clean.endsWith('/app') ? clean : `${clean}/app`;
+  fs.mkdirSync(path.dirname(getDesktopConfigPath()), { recursive: true });
+  fs.writeFileSync(getDesktopConfigPath(), JSON.stringify({ serverUrl: target }, null, 2), 'utf8');
+  return target;
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -108,14 +137,29 @@ function createWindow(): void {
   win.once('ready-to-show', reveal);
   setTimeout(reveal, 10_000);
 
-  win.webContents.on('did-fail-load', async () => {
+  win.webContents.on('did-fail-load', async (_e, _code, _desc, validatedURL) => {
+    if (!validatedURL.startsWith('http')) return;
+    const currentUrl = getConfiguredAppUrl();
+    const safeEscaped = currentUrl.replace(/["'<>]/g, '');
     await win.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(`
-        <body style="font-family:system-ui;background:#F7F8FA;color:#171B25;display:grid;place-items:center;height:100vh;margin:0;">
-          <div style="background:#fff;border:1px solid #E4E7EC;border-radius:12px;padding:28px;max-width:440px;text-align:center;">
-            <h2 style="margin:0 0 8px;">Probe Web Engine Offline</h2>
-            <p style="font-size:13px;color:#667085;margin:0 0 18px;">Start Probe server at ${APP_URL} or set PROBE_DESKTOP_URL, then click Retry.</p>
-            <button onclick="location.href='${APP_URL}'" style="background:#4E5BFF;color:#fff;border:0;border-radius:8px;padding:9px 18px;font-weight:600;cursor:pointer;">Retry Connection</button>
+        <body style="font-family:system-ui,-apple-system,sans-serif;background:#F7F8FA;color:#171B25;display:grid;place-items:center;height:100vh;margin:0;">
+          <div style="background:#fff;border:1px solid #E4E7EC;border-radius:14px;padding:30px;width:440px;max-width:90vw;box-shadow:0 8px 24px rgba(16,24,40,0.06);">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+              <div style="width:32px;height:32px;border-radius:8px;background:#4E5BFF;color:#fff;display:grid;place-items:center;font-weight:700;">P</div>
+              <div>
+                <h2 style="margin:0;font-size:16px;">Probe Workspace Offline</h2>
+                <p style="margin:0;font-size:11px;color:#667085;">Desktop v${app.getVersion()} · Electron ${process.versions.electron}</p>
+              </div>
+            </div>
+            <p style="font-size:13px;color:#667085;line-height:1.5;margin:0 0 14px;">
+              Could not reach <strong>${safeEscaped}</strong>. Start your local Probe server or connect to a hosted Probe Cloud workspace URL.
+            </p>
+            <input id="srv" value="${safeEscaped}" style="width:100%;box-sizing:border-box;height:38px;border:1px solid #D0D5DD;border-radius:8px;padding:0 10px;font-family:monospace;font-size:12px;margin-bottom:12px;" />
+            <div style="display:flex;gap:8px;">
+              <button onclick="(async()=>{const u=document.getElementById('srv').value.trim();const saved=await window.probeDesktop.setServerUrl(u);location.href=saved;})()" style="flex:1;height:38px;background:#4E5BFF;color:#fff;border:0;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">Connect Workspace</button>
+              <button onclick="location.href='${safeEscaped}'" style="height:38px;background:#F1F3F6;color:#171B25;border:1px solid #E4E7EC;border-radius:8px;padding:0 14px;font-size:12px;font-weight:600;cursor:pointer;">Retry</button>
+            </div>
           </div>
         </body>
       `)}`
@@ -123,7 +167,7 @@ function createWindow(): void {
     reveal();
   });
 
-  void win.loadURL(APP_URL);
+  void win.loadURL(getConfiguredAppUrl());
 }
 
 function registerIpcHandlers(): void {
@@ -133,6 +177,13 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     electronVersion: process.versions.electron,
   }));
+
+  ipcMain.handle('probe:get-server-url', () => getConfiguredAppUrl());
+
+  ipcMain.handle('probe:set-server-url', (_event, nextUrl: string) => {
+    const saved = saveConfiguredAppUrl(nextUrl);
+    return saved;
+  });
 
   ipcMain.handle('probe:pick-folder', async () => {
     const res = await dialog.showOpenDialog({
@@ -218,7 +269,7 @@ function setupTray(): void {
         label: 'Code Review',
         click: () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
-            void mainWindow.loadURL(`${new URL(APP_URL).origin}/app/code-review`);
+            void mainWindow.loadURL(`${new URL(getConfiguredAppUrl()).origin}/app/code-review`);
             mainWindow.show();
           }
         },
@@ -239,7 +290,8 @@ app.setAsDefaultProtocolClient('probe');
 
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(new URL(APP_URL).origin)) {
+    const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
+    if (/^https?:\/\//i.test(url) && !url.startsWith(configuredOrigin)) {
       void shell.openExternal(url);
       return { action: 'deny' };
     }

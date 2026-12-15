@@ -13,6 +13,8 @@ import {
   Cloud,
   Flame,
   Globe,
+  Laptop,
+  Loader2,
   Monitor,
   ShieldCheck,
   Smartphone,
@@ -28,7 +30,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { CATEGORIES, CATEGORY_LABEL } from '@/lib/probe/constants';
+import '@/lib/probe/desktop-bridge';
 import { usePreferences } from '@/lib/probe/preferences';
+import { useWorkspaceInvalidate } from '@/lib/probe/queries';
 import type { CategoryKey, Device } from '@/lib/probe/types';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
@@ -73,6 +77,13 @@ function NewScanInner() {
   const [maxActions, setMaxActions] = useState(18);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [desktopScanning, setDesktopScanning] = useState(false);
+  const invalidateWorkspace = useWorkspaceInvalidate();
+
+  useEffect(() => {
+    setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
+  }, []);
 
   useEffect(() => {
     setViewports(prefs.defaultDevices.length > 0 ? prefs.defaultDevices : ['desktop', 'tablet', 'mobile']);
@@ -114,7 +125,7 @@ function NewScanInner() {
     return `npx @probe/cli scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
   }, [urlCheck, mode, aiCritic, maxPages, maxActions]);
 
-  function handleStartInspection(e: FormEvent) {
+  async function handleStartInspection(e: FormEvent) {
     e.preventDefault();
     if (!urlCheck.ok) {
       setError(urlCheck.error);
@@ -126,6 +137,30 @@ function NewScanInner() {
     }
 
     if (mode !== 'safe_cloud') {
+      if (isDesktopApp && window.probeDesktop?.runLocalScan) {
+        setDesktopScanning(true);
+        try {
+          const report = await window.probeDesktop.runLocalScan({
+            url: urlCheck.url,
+            stress: mode === 'local_stress',
+            maxPages,
+            maxActions,
+          });
+          await fetch('/api/cli/telemetry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ report }),
+          }).catch(() => null);
+          await invalidateWorkspace();
+          toast.success(`Desktop scan finished (${report.overallScore ?? 'N/A'}/100)`);
+          router.push(`/app/reports/${encodeURIComponent(report.runId)}`);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Local desktop scan failed.');
+        } finally {
+          setDesktopScanning(false);
+        }
+        return;
+      }
       void navigator.clipboard.writeText(cliCommand);
       toast.success('Copied exact CLI command', {
         description: 'Run this command in your project terminal to stream findings back into Probe.',
@@ -443,26 +478,41 @@ function NewScanInner() {
               {aiCritic ? `AI ${aiProvider}` : 'Deterministic only'}
             </p>
             {mode !== 'safe_cloud' && (
-              <code className="block truncate rounded bg-secondary px-2 py-1 font-mono text-[11px] text-foreground">
-                {cliCommand}
-              </code>
+              isDesktopApp ? (
+                <div className="inline-flex items-center gap-2 rounded bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
+                  <Laptop className="size-3.5 shrink-0" />
+                  Probe Desktop Native Runner ready — runs local Playwright directly with zero CLI setup.
+                </div>
+              ) : (
+                <code className="block truncate rounded bg-secondary px-2 py-1 font-mono text-[11px] text-foreground">
+                  {cliCommand}
+                </code>
+              )
             )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {mode !== 'safe_cloud' && (
+            {mode !== 'safe_cloud' && !isDesktopApp && (
               <Button variant="outline" type="button" asChild>
                 <Link href="/app/cli">Pairing Guide</Link>
               </Button>
             )}
             <Button
               type="submit"
-              disabled={Boolean(configError)}
+              disabled={Boolean(configError) || desktopScanning}
               className="h-10 bg-primary px-6 text-primary-foreground hover:opacity-90"
             >
-              {mode === 'safe_cloud' ? (
+              {desktopScanning ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" /> Running Desktop Scan...
+                </>
+              ) : mode === 'safe_cloud' ? (
                 <>
                   Start Inspection <ArrowRight className="size-4" />
+                </>
+              ) : isDesktopApp ? (
+                <>
+                  <Laptop className="size-4" /> Run in Desktop App
                 </>
               ) : (
                 <>

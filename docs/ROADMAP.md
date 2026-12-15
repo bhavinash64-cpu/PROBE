@@ -54,7 +54,7 @@
 - [x] Local repository source mapping (`--repo <dir>` read-only correlation + `.env` exclusion)
 - [x] CLI `--patch-out <file.patch>` unified diff export & developer-approved `--apply` (`applyProposalsWithApproval` requiring explicit TTY `[y/N]` confirmation)
 - [x] Per-issue resolved vs regressed diff (`GET /api/runs/compare` + `/app/history` Compare dialog)
-- [ ] Side-by-side screenshot diff comparison slider in UI
+- [x] Side-by-side screenshot diff comparison slider in UI (`GET /api/runs/compare` `screenshotPairs` + draggable Desktop/Tablet/Mobile diff slider in `/app/history`)
 
 ## Phase 6 — Hardening & Operations (Application Hardening Complete; External Infra Pending)
 - [x] Worker service (`apps/worker`) with `BoundedWorkerPool` concurrency limiting, `SIGINT`/`SIGTERM` shutdown, `estimateAuditCostUsd`, 3 Vitest tests, & `Dockerfile.worker`

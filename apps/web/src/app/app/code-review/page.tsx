@@ -20,23 +20,9 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import '@/lib/probe/desktop-bridge';
 import { scoreTone } from '@/lib/probe/format';
 import { cn } from '@/lib/utils';
-
-declare global {
-  interface Window {
-    probeDesktop?: {
-      isDesktop: true;
-      getInfo: () => Promise<{ version: string; platform: string; arch: string; electronVersion: string }>;
-      pickFolder: () => Promise<string | null>;
-      runCodeReview: (
-        folderPath: string,
-        options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' }
-      ) => Promise<CodeReviewReport>;
-      setTheme: (theme: 'light' | 'dark') => Promise<void>;
-    };
-  }
-}
 
 const SAMPLE_SNIPPET = `'use client';
 import { useState } from 'react';

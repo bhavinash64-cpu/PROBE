@@ -29,5 +29,20 @@ export async function GET(req: NextRequest) {
   }
 
   const comparison = compareAuditReports(beforeRun.report, afterRun.report);
-  return NextResponse.json({ comparison });
+
+  const viewports = ['desktop', 'tablet', 'mobile'] as const;
+  const screenshotPairs = viewports
+    .map((vp) => {
+      const bArt = beforeRun.report?.artifacts.find((a) => a.type === 'screenshot_webp' && a.viewport === vp);
+      const aArt = afterRun.report?.artifacts.find((a) => a.type === 'screenshot_webp' && a.viewport === vp);
+      if (!bArt && !aArt) return null;
+      return {
+        viewport: vp,
+        beforeUrl: bArt ? `/api/runs/${encodeURIComponent(beforeId)}/artifacts/${encodeURIComponent(bArt.id)}` : null,
+        afterUrl: aArt ? `/api/runs/${encodeURIComponent(afterId)}/artifacts/${encodeURIComponent(aArt.id)}` : null,
+      };
+    })
+    .filter((pair): pair is NonNullable<typeof pair> => pair !== null);
+
+  return NextResponse.json({ comparison, screenshotPairs });
 }

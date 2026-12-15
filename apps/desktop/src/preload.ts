@@ -8,6 +8,8 @@ export interface DesktopBridge {
     arch: string;
     electronVersion: string;
   }>;
+  getServerUrl: () => Promise<string>;
+  setServerUrl: (url: string) => Promise<string>;
   pickFolder: () => Promise<string | null>;
   runCodeReview: (
     folderPath: string,
@@ -26,6 +28,8 @@ export interface DesktopBridge {
 const api: DesktopBridge = {
   isDesktop: true,
   getInfo: () => ipcRenderer.invoke('probe:get-info'),
+  getServerUrl: () => ipcRenderer.invoke('probe:get-server-url'),
+  setServerUrl: (url) => ipcRenderer.invoke('probe:set-server-url', url),
   pickFolder: () => ipcRenderer.invoke('probe:pick-folder'),
   runCodeReview: (folderPath, options) =>
     ipcRenderer.invoke('probe:code-review', { folderPath, options }),

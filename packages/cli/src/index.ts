@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,7 @@ interface CliArgs {
   apply: boolean;
   approveLocal: boolean;
   aiReview: boolean;
+  changedOnly: boolean;
   jsonOut: boolean;
   patchOut?: string;
   storageState?: string;
@@ -43,6 +45,7 @@ function parseArgs(argv: string[]): CliArgs {
       apply: false,
       approveLocal: false,
       aiReview: false,
+      changedOnly: false,
       jsonOut: false,
       failOn: 'none',
       maxActions: 18,
@@ -72,6 +75,7 @@ function parseArgs(argv: string[]): CliArgs {
   let apply = false;
   let approveLocal = false;
   let aiReview = false;
+  let changedOnly = false;
   let jsonOut = false;
   let patchOut: string | undefined;
   let storageState: string | undefined;
@@ -97,6 +101,8 @@ function parseArgs(argv: string[]): CliArgs {
       approveLocal = true;
     } else if (a === '--ai') {
       aiReview = true;
+    } else if (a === '--changed' || a === '--diff') {
+      changedOnly = true;
     } else if (a === '--json') {
       jsonOut = true;
     } else if (a === '--patch-out' && args[i + 1]) {
@@ -123,7 +129,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { command, url, localOnly, noAi, stress, apply, approveLocal, aiReview, jsonOut, patchOut, storageState, repo, output, upload, failOn, maxActions, maxPages };
+  return { command, url, localOnly, noAi, stress, apply, approveLocal, aiReview, changedOnly, jsonOut, patchOut, storageState, repo, output, upload, failOn, maxActions, maxPages };
 }
 
 function printHelp(): void {
@@ -132,7 +138,7 @@ Probe CLI — Find what breaks before your users do.
 
 Usage:
   probe scan <url> [options]
-  probe review [dir] [--ai] [--json]
+  probe review [dir] [--changed] [--ai] [--json]
   probe login [apiBaseUrl] [--approve-local]
   probe logout
 
@@ -227,7 +233,43 @@ async function main(): Promise<void> {
   }
   if (parsed.command === 'review') {
     const targetDir = path.resolve(process.cwd(), parsed.url ?? '.');
-    const rev = await reviewSourceDirectory(targetDir, { aiReview: parsed.aiReview });
+    let onlyFiles: string[] | undefined;
+    if (parsed.changedOnly) {
+      try {
+        const rawStatus = execFileSync('git', ['status', '--porcelain', '-u'], {
+          cwd: targetDir,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const changed = rawStatus
+          .split(/\r?\n/)
+          .map((line) => line.slice(3).trim().replace(/^"(.*)"$/, '$1'))
+          .map((entry) => (entry.includes(' -> ') ? entry.split(' -> ')[1] ?? entry : entry))
+          .filter(Boolean);
+        onlyFiles = changed;
+      } catch {
+        onlyFiles = undefined;
+      }
+      if (onlyFiles && onlyFiles.length === 0) {
+        const emptyReport = {
+          id: 'rev_clean_tree',
+          targetName: path.basename(targetDir),
+          reviewedAt: new Date().toISOString(),
+          durationMs: 0,
+          filesScanned: 0,
+          linesScanned: 0,
+          overallScore: 100,
+          categoryScores: [],
+          summary: 'No uncommitted changes detected by git.',
+          aiProviderUsed: 'skipped',
+          aiTokens: 0,
+          findings: [],
+        };
+        console.log(parsed.jsonOut ? JSON.stringify(emptyReport, null, 2) : 'Probe Code Review: working tree is clean (0 changed files).');
+        return;
+      }
+    }
+    const rev = await reviewSourceDirectory(targetDir, { aiReview: parsed.aiReview, onlyFiles });
     if (parsed.jsonOut) {
       console.log(JSON.stringify(rev, null, 2));
     } else {
