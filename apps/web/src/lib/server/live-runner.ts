@@ -117,7 +117,14 @@ export function cancelCloudRun(runId: string): boolean {
 
 export function dispatchCloudRun(
   run: StoredRun,
-  options?: { maxActions?: number; maxPages?: number }
+  options?: {
+    maxActions?: number;
+    maxPages?: number;
+    viewports?: Array<'desktop' | 'tablet' | 'mobile'>;
+    skipAi?: boolean;
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+    agentRole?: string;
+  }
 ): void {
   const hub = getHub();
   if (hub.has(run.id)) return;
@@ -154,6 +161,10 @@ export function dispatchCloudRun(
         executionMode: run.executionMode,
         maxActions: options?.maxActions ?? 18,
         maxPages: options?.maxPages ?? 3,
+        viewports: options?.viewports,
+        skipAi: options?.skipAi,
+        aiProvider: options?.aiProvider,
+        agentRole: options?.agentRole,
         captureLiveFrames: true,
         signal: controller.signal,
         onProgress: (ev) => {

@@ -4,33 +4,36 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  CheckCircle2,
   Download,
-  Gauge,
+  KeyRound,
   Laptop,
   Monitor,
   Moon,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
   Sun,
-  Terminal,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
-import type { R2Project, R2Run } from '@/components/probe/r2-shell';
 import { useTheme, type Theme } from '@/components/theme-provider';
+import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { DEFAULT_PREFERENCES, usePreferences } from '@/lib/probe/preferences';
+import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
-type TabId = 'workspace' | 'devices' | 'ai' | 'usage' | 'appearance' | 'privacy';
+type TabId = 'workspace' | 'ai' | 'appearance' | 'privacy' | 'account' | 'export';
 
-const TABS: Array<{ id: TabId; label: string; icon: typeof Laptop }> = [
-  { id: 'workspace', label: 'This workspace', icon: Laptop },
-  { id: 'devices', label: 'CLI & Devices', icon: Terminal },
-  { id: 'ai', label: 'AI engines', icon: Sparkles },
-  { id: 'usage', label: 'Usage & spend', icon: Gauge },
-  { id: 'appearance', label: 'Appearance', icon: Monitor },
-  { id: 'privacy', label: 'Privacy', icon: ShieldCheck },
+const TABS: Array<{ id: TabId; label: string; desc: string; icon: typeof Laptop }> = [
+  { id: 'workspace', label: 'Workspace & Health', desc: 'Database status and saved workspace state.', icon: Laptop },
+  { id: 'ai', label: 'AI Engines', desc: 'NVIDIA NIM & OpenRouter visual critique routing.', icon: Sparkles },
+  { id: 'appearance', label: 'Appearance', desc: 'Light-first and obsidian dark color themes.', icon: Monitor },
+  { id: 'privacy', label: 'Privacy & Safe Mode', desc: 'Read-only guards, redaction, and retention controls.', icon: ShieldCheck },
+  { id: 'account', label: 'Account & Tokens', desc: 'Operator session, usage COGS, and env key readiness.', icon: KeyRound },
+  { id: 'export', label: 'Export', desc: 'Download portable JSON & CSV audit bundles.', icon: Download },
 ];
 
 function SettingsInner() {
@@ -39,268 +42,388 @@ function SettingsInner() {
   const { theme, setTheme } = useTheme();
   const [prefs, setPrefs] = usePreferences();
 
-  const rawTab = (searchParams?.get('tab') ?? 'appearance') as TabId;
-  const activeTab: TabId = TABS.some((t) => t.id === rawTab) ? rawTab : 'appearance';
+  const rawTab = (searchParams?.get('tab') ?? 'workspace') as TabId;
+  const activeTab: TabId = TABS.some((t) => t.id === rawTab) ? rawTab : 'workspace';
+  const tabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0]!;
 
   const [query, setQuery] = useState('');
-  const [projects, setProjects] = useState<R2Project[]>([]);
-  const [runs, setRuns] = useState<R2Run[]>([]);
-  const [health, setHealth] = useState<{ db: string; gemini: boolean; openRouter: boolean }>({
-    db: 'checking',
-    gemini: false,
-    openRouter: false,
-  });
+  const [loading, setLoading] = useState(true);
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
+  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
+  const [health, setHealth] = useState<WorkspaceHealth | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    fetch('/api/projects')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { projects?: R2Project[] } | null) => {
-        if (d?.projects) setProjects(d.projects);
+    let active = true;
+    Promise.all([
+      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/health').then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([pData, rData, hData]) => {
+        if (!active) return;
+        if (pData?.projects) setProjects(pData.projects);
+        if (rData?.runs) setRuns(rData.runs);
+        if (hData) setHealth(hData);
       })
-      .catch(() => {});
-    fetch('/api/runs')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { runs?: R2Run[] } | null) => {
-        if (d?.runs) setRuns(d.runs);
-      })
-      .catch(() => {});
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { database?: string; ai?: { geminiConfigured?: boolean; openRouterConfigured?: boolean } } | null) => {
-        if (d) {
-          setHealth({
-            db: d.database ?? 'unknown',
-            gemini: Boolean(d.ai?.geminiConfigured),
-            openRouter: Boolean(d.ai?.openRouterConfigured),
-          });
-        }
-      })
-      .catch(() => {});
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const visibleTabs = TABS.filter(
-    (t) => !query.trim() || t.label.toLowerCase().includes(query.trim().toLowerCase())
+    (t) => !query.trim() || `${t.label} ${t.desc}`.toLowerCase().includes(query.trim().toLowerCase())
   );
 
   function selectTab(next: TabId) {
-    router.replace(next === 'appearance' ? '/app/settings' : `/app/settings?tab=${next}`);
+    router.replace(next === 'workspace' ? '/app/settings' : `/app/settings?tab=${next}`);
+  }
+
+  function updatePref<K extends keyof typeof prefs>(key: K, value: (typeof prefs)[K], msg: string) {
+    setPrefs({ [key]: value });
+    toast.success(msg);
+  }
+
+  function resetAllPreferences() {
+    setPrefs(DEFAULT_PREFERENCES);
+    setTheme('light');
+    toast.success('Restored Probe default preferences');
+  }
+
+  function exportJson() {
+    setExporting(true);
+    try {
+      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), projects, runs }, null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `probe-workspace-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(href);
+      toast.success(`Exported ${runs.length} run(s) as JSON`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function exportCsv() {
+    setExporting(true);
+    try {
+      const header = ['id', 'targetUrl', 'executionMode', 'status', 'overallScore', 'startedAt'].join(',');
+      const rows = runs.map((r) =>
+        [
+          r.id,
+          `"${r.targetUrl.replace(/"/g, '""')}"`,
+          r.executionMode,
+          r.status,
+          r.overallScore ?? '',
+          r.startedAt,
+        ].join(',')
+      );
+      const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `probe-runs-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(href);
+      toast.success(`Exported ${runs.length} run(s) as CSV`);
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
-    <div className="mx-auto max-w-4xl p-6 sm:p-8">
-      <div className="mb-5">
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Workspace configuration, AI engines, theme, and privacy guarantees.
+    <div className="mx-auto max-w-5xl space-y-5">
+      <div>
+        <h2 className="text-[22px] font-semibold tracking-tight text-foreground">Settings</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Configure workspace preferences, AI provider routing, Safe Mode rules, and data exports.
         </p>
       </div>
 
-      {/* r2 Two-Pane Searchable Settings Surface (Screenshots 10460–10470, 10481) */}
-      <div className="grid min-h-[460px] overflow-hidden rounded-2xl border border-border bg-card shadow-soft sm:grid-cols-[210px_minmax(0,1fr)]">
-        <nav className="border-b border-border bg-sidebar p-3 space-y-3 sm:border-r sm:border-b-0">
-          <div className="flex h-8 items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-xs text-muted-foreground">
-            <Search className="size-3.5 shrink-0" />
+      <div className="grid min-h-[480px] overflow-hidden rounded-xl border border-border bg-card shadow-soft sm:grid-cols-[230px_minmax(0,1fr)]">
+        {/* Left Sub-Navigation */}
+        <nav className="border-b border-border bg-secondary/35 p-3 space-y-3 sm:border-r sm:border-b-0">
+          <div className="flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2.5 text-xs">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search settings"
+              placeholder="Find setting..."
               className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
             />
           </div>
-          <div className="space-y-0.5">
+
+          <div className="space-y-1">
             {visibleTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => selectTab(t.id)}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors',
+                  'flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-xs transition-colors',
                   activeTab === t.id
-                    ? 'bg-sidebar-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
+                    ? 'bg-card font-semibold text-foreground shadow-soft'
+                    : 'text-muted-foreground hover:bg-card/60 hover:text-foreground'
                 )}
               >
-                <t.icon className="size-4 shrink-0" />
+                <t.icon className={cn('size-4 shrink-0', activeTab === t.id && 'text-primary')} />
                 <span>{t.label}</span>
               </button>
             ))}
           </div>
         </nav>
 
+        {/* Right Detail Panel */}
         <div className="p-6 space-y-5">
+          <div className="border-b border-border pb-3">
+            <h3 className="text-base font-semibold text-foreground">{tabMeta.label}</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">{tabMeta.desc}</p>
+          </div>
+
           {activeTab === 'workspace' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">This workspace</h2>
-                <p className="text-xs text-muted-foreground">Live storage &amp; database health.</p>
-              </div>
-              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background text-sm">
-                <div className="flex items-center justify-between px-4 py-3.5">
-                  <span>PostgreSQL</span>
-                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className={cn('size-1.5 rounded-full', health.db === 'connected' ? 'bg-success' : 'bg-warning')} />
-                    {health.db === 'connected' ? 'Neon PG connected' : health.db}
+            <div className="space-y-4">
+              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background text-sm">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-foreground">Database Engine</span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        'size-2 rounded-full',
+                        health?.database === 'connected' ? 'bg-success' : 'bg-warning'
+                      )}
+                    />
+                    {loading ? 'Checking...' : health?.database === 'connected' ? 'Neon PostgreSQL Connected' : health?.database ?? 'Unknown'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between px-4 py-3.5">
-                  <span>Saved sites</span>
-                  <span className="font-mono text-xs text-muted-foreground">{projects.length}</span>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-foreground">Tracked Projects</span>
+                  <span className="tabular font-mono text-xs font-semibold text-foreground">{projects.length}</span>
                 </div>
-                <div className="flex items-center justify-between px-4 py-3.5">
-                  <span>Persisted runs</span>
-                  <span className="font-mono text-xs text-muted-foreground">{runs.length}</span>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-foreground">Stored Runs</span>
+                  <span className="tabular font-mono text-xs font-semibold text-foreground">{runs.length}</span>
                 </div>
               </div>
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium">Reset local UI preferences</p>
-                  <p className="text-xs text-muted-foreground">Restore default scan depth, device flags, and theme.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPrefs(DEFAULT_PREFERENCES)}
-                  className="cursor-pointer rounded-full border border-border px-3.5 py-1.5 text-xs font-medium hover:bg-surface"
-                >
-                  Reset
-                </button>
-              </div>
-            </>
-          )}
 
-          {activeTab === 'devices' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">CLI &amp; Devices</h2>
-                <p className="text-xs text-muted-foreground">Run Playwright locally against localhost without tunnels.</p>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Reset All UI Preferences</p>
+                  <p className="text-xs text-muted-foreground">Restores default viewports, AI toggle, Safe Mode options, and Light theme.</p>
+                </div>
+                <Button type="button" variant="outline" onClick={resetAllPreferences} className="h-8 text-xs">
+                  <RotateCcw className="size-3.5" /> Reset Defaults
+                </Button>
               </div>
-              <div className="rounded-2xl border border-border bg-background p-4 space-y-3 text-sm">
-                <p className="font-medium">Probe CLI</p>
-                <code className="block rounded-xl bg-surface px-3 py-2 font-mono text-xs text-foreground">
-                  npx @probe/cli scan http://localhost:3000 --upload
-                </code>
-                <Link href="/app/cli" className="inline-block text-xs font-medium underline underline-offset-4">
-                  Open full CLI instructions →
-                </Link>
-              </div>
-            </>
+            </div>
           )}
 
           {activeTab === 'ai' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">AI engines</h2>
-                <p className="text-xs text-muted-foreground">Grounded visual &amp; diagnostic reasoning providers.</p>
-              </div>
-              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background text-sm">
+            <div className="space-y-4">
+              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background text-sm">
                 <div className="flex items-center justify-between px-4 py-3.5">
                   <div>
-                    <p className="font-medium">Google Gemini</p>
-                    <p className="text-xs text-muted-foreground">gemini-2.5-flash · Vision Critic</p>
+                    <p className="font-medium text-foreground">NVIDIA NIM Vision</p>
+                    <p className="text-xs text-muted-foreground">integrate.api.nvidia.com (NVIDIA_API_KEY)</p>
                   </div>
-                  <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', health.gemini ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground')}>
-                    {health.gemini ? 'Ready' : 'Not set'}
+                  <span
+                    className={cn(
+                      'rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold',
+                      health?.ai.nvidiaConfigured
+                        ? 'border-success/30 bg-success/10 text-success'
+                        : 'border-border bg-secondary text-muted-foreground'
+                    )}
+                  >
+                    {health?.ai.nvidiaConfigured ? 'Configured' : 'Key Not Set'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between px-4 py-3.5">
-                  <div>
-                    <p className="font-medium">OpenRouter</p>
-                    <p className="text-xs text-muted-foreground">Secondary multi-model route</p>
-                  </div>
-                  <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', health.openRouter ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground')}>
-                    {health.openRouter ? 'Ready' : 'Not set'}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium">Include AI visual suggestions by default</p>
-                  <p className="text-xs text-muted-foreground">Always anchored to screenshots or DOM evidence.</p>
-                </div>
-                <Switch checked={prefs.aiSuggestions} onCheckedChange={(v) => setPrefs({ aiSuggestions: v })} />
-              </div>
-            </>
-          )}
 
-          {activeTab === 'usage' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Usage &amp; spend</h2>
-                <p className="text-xs text-muted-foreground">Estimated COGS across persisted runs.</p>
+                <div className="flex items-center justify-between px-4 py-3.5">
+                  <div>
+                    <p className="font-medium text-foreground">OpenRouter Vision</p>
+                    <p className="text-xs text-muted-foreground">NVIDIA Nemotron VL &amp; Qwen VL route (OPENROUTER_API_KEY)</p>
+                  </div>
+                  <span
+                    className={cn(
+                      'rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold',
+                      health?.ai.openRouterConfigured
+                        ? 'border-success/30 bg-success/10 text-success'
+                        : 'border-border bg-secondary text-muted-foreground'
+                    )}
+                  >
+                    {health?.ai.openRouterConfigured ? 'Configured' : 'Key Not Set'}
+                  </span>
+                </div>
               </div>
-              <div className="rounded-2xl border border-border bg-background p-5">
-                <p className="text-xs text-muted-foreground">Estimated run spend</p>
-                <p className="mt-1 text-4xl font-semibold tracking-tight tabular">${(runs.length * 0.015).toFixed(2)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{runs.length} runs stored in Neon PostgreSQL</p>
+
+              <div className="rounded-lg border border-border bg-background p-4 space-y-2">
+                <label htmlFor="pref-provider" className="block text-xs font-semibold text-foreground">
+                  Preferred Vision Provider Route
+                </label>
+                <select
+                  id="pref-provider"
+                  value={prefs.preferredAiProvider}
+                  onChange={(e) =>
+                    updatePref(
+                      'preferredAiProvider',
+                      e.target.value as 'auto' | 'openrouter' | 'nvidia',
+                      'Saved AI provider preference'
+                    )
+                  }
+                  className="h-9 w-full max-w-xs rounded-md border border-input bg-card px-3 text-xs text-foreground"
+                >
+                  <option value="auto">Auto (NVIDIA NIM → OpenRouter)</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="nvidia">NVIDIA NIM</option>
+                </select>
               </div>
-            </>
+
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Enable AI Visual Critic by default</p>
+                  <p className="text-xs text-muted-foreground">All observations require screenshot evidence and confidence &gt;= 75%.</p>
+                </div>
+                <Switch
+                  checked={prefs.aiSuggestions}
+                  onCheckedChange={(v) => updatePref('aiSuggestions', v, 'Updated default AI critic toggle')}
+                />
+              </div>
+            </div>
           )}
 
           {activeTab === 'appearance' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Appearance</h2>
-                <p className="text-xs text-muted-foreground">Calm warm-stone light and obsidian dark themes.</p>
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                {(
+                  [
+                    { id: 'light', label: 'Light', hint: 'Precision #F7F8FA daylight workspace', icon: Sun },
+                    { id: 'dark', label: 'Dark', hint: 'Obsidian #0B0F17 low-glare theme', icon: Moon },
+                    { id: 'system', label: 'System', hint: 'Match OS appearance automatically', icon: Monitor },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setTheme(opt.id as Theme);
+                      toast.success(`Theme switched to ${opt.label}`);
+                    }}
+                    className={cn(
+                      'flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3.5 text-left transition-colors',
+                      theme === opt.id ? 'border-primary bg-primary/5' : 'border-border bg-background hover:bg-secondary/50'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <opt.icon className={cn('size-4', theme === opt.id && 'text-primary')} />
+                      {theme === opt.id && <CheckCircle2 className="size-4 text-primary" />}
+                    </div>
+                    <p className="text-sm font-medium text-foreground">{opt.label}</p>
+                    <p className="text-xs text-muted-foreground">{opt.hint}</p>
+                  </button>
+                ))}
               </div>
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3.5">
-                <span className="text-sm font-medium">Theme</span>
-                <div className="inline-flex rounded-full border border-border bg-surface p-0.5">
-                  {(['system', 'light', 'dark'] as Theme[]).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setTheme(m)}
-                      className={cn(
-                        'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs capitalize transition-colors',
-                        theme === m ? 'bg-background font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {m === 'light' ? <Sun className="size-3" /> : m === 'dark' ? <Moon className="size-3" /> : <Monitor className="size-3" />}
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3.5">
-                <div>
-                  <p className="text-sm font-medium">Automatic secret redaction</p>
-                  <p className="text-xs text-muted-foreground">Scrub sensitive keys &amp; auth headers before persisting artifacts.</p>
-                </div>
-                <Switch checked={prefs.redactSecrets} onCheckedChange={(v) => setPrefs({ redactSecrets: v })} />
-              </div>
-            </>
+            </div>
           )}
 
           {activeTab === 'privacy' && (
-            <>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Privacy &amp; Safe Mode</h2>
-                <p className="text-xs text-muted-foreground">Core safety boundaries.</p>
+            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Strict Safe Mode on Public URLs</p>
+                  <p className="text-xs text-muted-foreground">Blocks DELETE/PUT/PATCH mutations, payments, logouts, and private DNS ranges.</p>
+                </div>
+                <Switch
+                  checked={prefs.strictSafeMode}
+                  onCheckedChange={(v) => updatePref('strictSafeMode', v, 'Updated Safe Mode guard')}
+                />
               </div>
-              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background text-xs text-muted-foreground">
-                <div className="px-4 py-3">✓ Cloud scans block private IPv4/IPv6, loopback, and cloud metadata SSRF ranges.</div>
-                <div className="px-4 py-3">✓ Safe Mode avoids destructive actions and external form submissions.</div>
-                <div className="px-4 py-3">✓ Localhost audits via CLI never expose local ports to the public internet.</div>
-                <div className="px-4 py-3">✓ Source code is never uploaded in bulk; `--local-only` skips uploads entirely.</div>
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Automatic Secret Redaction</p>
+                  <p className="text-xs text-muted-foreground">Masks matched tokens/keys and excludes .env files during CLI repo scans.</p>
+                </div>
+                <Switch
+                  checked={prefs.redactSecrets}
+                  onCheckedChange={(v) => updatePref('redactSecrets', v, 'Updated secret redaction')}
+                />
               </div>
-              <div className="flex items-center justify-between rounded-2xl border border-border bg-background px-4 py-3.5">
-                <span className="text-xs font-medium">Export Neon workspace snapshot</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), projects, runs }, null, 2)], { type: 'application/json' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `probe-export-${new Date().toISOString().slice(0, 10)}.json`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border px-3 py-1 text-xs font-medium hover:bg-surface"
-                >
-                  <Download className="size-3.5" /> Download JSON
-                </button>
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Persist Screenshot Artifacts (30-day TTL)</p>
+                  <p className="text-xs text-muted-foreground">Expired artifacts are automatically purged from Neon PostgreSQL.</p>
+                </div>
+                <Switch
+                  checked={prefs.storeScreenshots}
+                  onCheckedChange={(v) => updatePref('storeScreenshots', v, 'Updated screenshot retention')}
+                />
               </div>
-            </>
+            </div>
+          )}
+
+          {activeTab === 'account' && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-border bg-background p-4 space-y-2 text-xs">
+                <p className="text-sm font-semibold text-foreground">Operator Session &amp; API Credentials</p>
+                <p className="text-muted-foreground">
+                  Provider credentials (<code className="font-mono text-[11px]">DATABASE_URL</code>, <code className="font-mono text-[11px]">NVIDIA_API_KEY</code>, <code className="font-mono text-[11px]">OPENROUTER_API_KEY</code>) stay strictly server-side in <code className="font-mono text-[11px]">.env.local</code> and are never exposed to client JS.
+                </p>
+                <div className="pt-2">
+                  <Link href="/app/cli" className="font-medium text-primary hover:underline">
+                    Manage CLI Device Pairing (PROBE-XXXX) →
+                  </Link>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <p className="text-xs text-muted-foreground">Logged Worker Runs</p>
+                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-foreground">
+                    {health?.usage?.totalRunsLogged ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <p className="text-xs text-muted-foreground">Total AI Tokens</p>
+                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-foreground">
+                    {(health?.usage?.totalInputTokens ?? 0) + (health?.usage?.totalOutputTokens ?? 0)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <p className="text-xs text-muted-foreground">Estimated COGS (USD)</p>
+                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-primary">
+                    ${(health?.estimatedCostUsd ?? 0).toFixed(4)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'export' && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-border bg-background p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Full Workspace JSON Bundle</p>
+                  <p className="text-xs text-muted-foreground">Includes all {projects.length} project(s) and {runs.length} audit run summaries.</p>
+                </div>
+                <Button type="button" onClick={exportJson} disabled={exporting} className="h-9 bg-primary text-xs text-primary-foreground">
+                  <Download className="size-3.5" /> Export JSON
+                </Button>
+              </div>
+
+              <div className="rounded-lg border border-border bg-background p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Audit History Spreadsheet (CSV)</p>
+                  <p className="text-xs text-muted-foreground">Tabular CSV export of run IDs, URLs, modes, statuses, scores, and timestamps.</p>
+                </div>
+                <Button type="button" variant="outline" onClick={exportCsv} disabled={exporting} className="h-9 text-xs">
+                  <Download className="size-3.5" /> Export CSV
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       </div>

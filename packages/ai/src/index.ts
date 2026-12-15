@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { SeveritySchema } from '@probe/schemas';
 
@@ -17,27 +16,38 @@ export const VisualCritiqueResponseSchema = z.object({
 });
 
 export type VisualCritiqueResponse = z.infer<typeof VisualCritiqueResponseSchema>;
+export type AiProviderChoice = 'auto' | 'openrouter' | 'nvidia';
 
 export interface AiAnalysisResult {
   critique: VisualCritiqueResponse | null;
-  provider?: 'gemini' | 'openrouter';
+  provider?: 'nvidia' | 'openrouter';
   modelUsed?: string;
   inputTokens: number;
   outputTokens: number;
   skippedReason?: string;
 }
 
+function extractFirstJsonObject(text: string): string {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    return text.slice(start, end + 1);
+  }
+  return text;
+}
+
 function parseModelJson(rawText: string): VisualCritiqueResponse | null {
-  const cleaned = rawText
+  const stripped = rawText
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
-  if (!cleaned) return null;
+  const candidate = extractFirstJsonObject(stripped);
+  if (!candidate) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(cleaned);
+    parsed = JSON.parse(candidate);
   } catch {
     return null;
   }
@@ -47,46 +57,73 @@ function parseModelJson(rawText: string): VisualCritiqueResponse | null {
   return validated.data;
 }
 
-async function callOpenRouterVision(params: {
+async function callOpenAiCompatibleVision(params: {
+  provider: 'nvidia' | 'openrouter';
+  endpoint: string;
+  apiKey: string;
+  model: string;
   prompt: string;
   screenshotBase64: string;
-  apiKey: string;
-  model?: string;
+  useResponseFormat: boolean;
+  extraHeaders?: Record<string, string>;
 }): Promise<AiAnalysisResult> {
-  const model = params.model ?? process.env.OPENROUTER_VISION_MODEL ?? 'google/gemini-2.5-flash-lite';
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${params.apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: params.prompt },
-            {
-              type: 'image_url',
-              image_url: { url: `data:image/jpeg;base64,${params.screenshotBase64}` },
-            },
-          ],
-        },
-      ],
-    }),
-  });
+  const bodyPayload: Record<string, unknown> = {
+    model: params.model,
+    temperature: 0.1,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: params.prompt },
+          {
+            type: 'image_url',
+            image_url: { url: `data:image/jpeg;base64,${params.screenshotBase64}` },
+          },
+        ],
+      },
+    ],
+  };
+  if (params.useResponseFormat) {
+    bodyPayload.response_format = { type: 'json_object' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  let res: Response;
+  try {
+    res = await fetch(params.endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.apiKey}`,
+        ...(params.extraHeaders ?? {}),
+      },
+      body: JSON.stringify(bodyPayload),
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      critique: null,
+      provider: params.provider,
+      modelUsed: params.model,
+      inputTokens: 0,
+      outputTokens: 0,
+      skippedReason: `${params.provider} request failed: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     return {
       critique: null,
-      provider: 'openrouter',
-      modelUsed: model,
+      provider: params.provider,
+      modelUsed: params.model,
       inputTokens: 0,
       outputTokens: 0,
-      skippedReason: `OpenRouter HTTP ${res.status}: ${body.slice(0, 120)}`,
+      skippedReason: `${params.provider} HTTP ${res.status}: ${body.slice(0, 120)}`,
     };
   }
 
@@ -98,36 +135,38 @@ async function callOpenRouterVision(params: {
   const critique = parseModelJson(content);
   return {
     critique,
-    provider: 'openrouter',
-    modelUsed: model,
+    provider: params.provider,
+    modelUsed: params.model,
     inputTokens: data.usage?.prompt_tokens ?? 0,
     outputTokens: data.usage?.completion_tokens ?? 0,
-    ...(critique ? {} : { skippedReason: 'OpenRouter returned invalid or non-schema JSON.' }),
+    ...(critique ? {} : { skippedReason: `${params.provider} (${params.model}) returned non-schema JSON.` }),
   };
 }
 
 /**
- * Grounded visual UI critique via official @google/genai SDK (gemini-3.5-flash-lite default)
- * with automatic OpenRouter fallback when configured. Never fabricates findings.
+ * Grounded visual UI critique via NVIDIA NIM & OpenRouter (never calls Google Gemini API).
+ * Anchored strictly on measured DOM facts and enforces confidence >= 0.75.
  */
-export async function analyzeScreenshotWithGemini(params: {
+export async function analyzeScreenshotWithVision(params: {
   url: string;
   viewport: string;
   domFacts: { overflowX: number; brokenImages: number; smallTapTargets: number };
   screenshotBase64: string;
-  apiKey?: string;
+  nvidiaApiKey?: string;
   openRouterApiKey?: string;
+  provider?: AiProviderChoice;
   model?: string;
 }): Promise<AiAnalysisResult> {
-  const geminiKey = params.apiKey ?? process.env.GEMINI_API_KEY;
+  const nvidiaKey = params.nvidiaApiKey ?? process.env.NVIDIA_API_KEY;
   const openRouterKey = params.openRouterApiKey ?? process.env.OPENROUTER_API_KEY;
+  const preferred = params.provider ?? 'auto';
 
-  if (!geminiKey && !openRouterKey) {
+  if (!nvidiaKey && !openRouterKey) {
     return {
       critique: null,
       inputTokens: 0,
       outputTokens: 0,
-      skippedReason: 'Neither GEMINI_API_KEY nor OPENROUTER_API_KEY is configured.',
+      skippedReason: 'Neither NVIDIA_API_KEY nor OPENROUTER_API_KEY is configured.',
     };
   }
 
@@ -140,74 +179,80 @@ export async function analyzeScreenshotWithGemini(params: {
     `1. Do NOT report horizontal overflow or broken images contradicted by the DOM facts.`,
     `2. Only report concrete, visible UI/UX defects (alignment, truncation, overlap, unreadable contrast, hierarchy).`,
     `3. Drop subjective design preferences. If the UI looks clean and legible, return "issues": [].`,
-    `4. Assign confidence 0.0–1.0. Return ONLY valid JSON matching: { "summary": string, "issues": [{ "title": string, "description": string, "severity": "critical"|"warning"|"polish", "confidence": number, "evidenceSummary": string, "suggestedFix": string }] }.`,
+    `4. Assign confidence 0.0-1.0. Return ONLY valid JSON matching: { "summary": string, "issues": [{ "title": string, "description": string, "severity": "critical"|"warning"|"polish", "confidence": number, "evidenceSummary": string, "suggestedFix": string }] }.`,
   ].join('\n');
 
-  let geminiErrorReason: string | undefined;
+  const errors: string[] = [];
 
-  if (geminiKey) {
-    const model = params.model ?? 'gemini-3.5-flash-lite';
-    try {
-      const ai = new GoogleGenAI({ apiKey: geminiKey });
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: 'image/jpeg',
-                  data: params.screenshotBase64,
-                },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseMimeType: 'application/json',
-        },
-      });
-
-      const critique = parseModelJson(response.text ?? '');
-      const inputTokens = response.usageMetadata?.promptTokenCount ?? 0;
-      const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
-      if (critique) {
-        return {
-          critique,
-          provider: 'gemini',
-          modelUsed: model,
-          inputTokens,
-          outputTokens,
-        };
-      }
-      geminiErrorReason = 'Gemini returned invalid JSON or failed schema validation.';
-    } catch (err) {
-      geminiErrorReason = err instanceof Error ? err.message.slice(0, 140) : String(err);
-    }
-  }
-
-  if (openRouterKey) {
-    const fallback = await callOpenRouterVision({
+  const runNvidia = async () => {
+    if (!nvidiaKey) return null;
+    const model = params.model ?? process.env.NVIDIA_VISION_MODEL ?? 'meta/llama-3.2-90b-vision-instruct';
+    const result = await callOpenAiCompatibleVision({
+      provider: 'nvidia',
+      endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      apiKey: nvidiaKey,
+      model,
       prompt,
       screenshotBase64: params.screenshotBase64,
-      apiKey: openRouterKey,
+      useResponseFormat: false,
     });
-    if (fallback.critique || !geminiErrorReason) {
-      return fallback;
+    if (result.critique) return result;
+    if (result.skippedReason) errors.push(result.skippedReason);
+    return null;
+  };
+
+  const runOpenRouter = async () => {
+    if (!openRouterKey) return null;
+    const candidates = params.model
+      ? [params.model]
+      : process.env.OPENROUTER_VISION_MODEL
+        ? [process.env.OPENROUTER_VISION_MODEL]
+        : ['nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'];
+    for (const model of candidates) {
+      const result = await callOpenAiCompatibleVision({
+        provider: 'openrouter',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: openRouterKey,
+        model,
+        prompt,
+        screenshotBase64: params.screenshotBase64,
+        useResponseFormat: true,
+        extraHeaders: {
+          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+          'X-Title': 'Probe QA',
+        },
+      });
+      if (result.critique) return result;
+      if (result.skippedReason) errors.push(result.skippedReason);
     }
-    return {
-      ...fallback,
-      skippedReason: `Gemini (${geminiErrorReason}); OpenRouter (${fallback.skippedReason ?? 'failed'})`,
-    };
+    return null;
+  };
+
+  if (preferred === 'nvidia') {
+    const r = await runNvidia();
+    if (r) return r;
+  } else if (preferred === 'openrouter') {
+    const r = await runOpenRouter();
+    if (r) return r;
+  } else {
+    if (nvidiaKey) {
+      const r = await runNvidia();
+      if (r) return r;
+    }
+    if (openRouterKey) {
+      const r = await runOpenRouter();
+      if (r) return r;
+    }
   }
 
   return {
     critique: null,
-    provider: 'gemini',
+    provider: nvidiaKey ? 'nvidia' : 'openrouter',
     inputTokens: 0,
     outputTokens: 0,
-    skippedReason: geminiErrorReason ?? 'AI critique skipped.',
+    skippedReason: errors.join('; ') || 'AI visual critique skipped.',
   };
 }
+
+/** @deprecated Use analyzeScreenshotWithVision (NVIDIA NIM + OpenRouter). */
+export const analyzeScreenshotWithGemini = analyzeScreenshotWithVision;

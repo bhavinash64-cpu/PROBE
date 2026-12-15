@@ -45,7 +45,7 @@
 ## Implementation Stages (Checklist)
 
 - [x] **Stage A — Design Audit** (Repository, typography, colors, routes, copied-chrome findings documented)
-- [ ] **Stage B — Design Foundation** (`styles/design-tokens.css`, `Geist` Sans & Mono in `layout.tsx`, locked logo decision, `components/ui/*` standardized heights/radii, Light & Dark theme perfection)
-- [ ] **Stage C — Application Shell** (`AppShell`: `248px`/`72px` collapsible `Sidebar`, `64px` `Topbar` with quick scan & theme switch, `1440px` main stage, mobile sheet navigation)
-- [ ] **Stage D — Product Pages** (1. Overview -> 2. New Scan -> 3. Live Scan -> 4. Scan Report -> 5. Issue Inspector -> 6. Projects -> 7. Scan History -> 8. CLI -> 9. Settings -> 10. Marketing Landing)
-- [ ] **Stage E — QA & Sign-Off** (`tsc`, `next build`, `vitest`, 0 console/network errors across Desktop 1440, Tablet 768, Mobile 390 in both Light & Dark themes + real verification screenshots)
+- [x] **Stage B — Design Foundation** (`globals.css` `PROBE PRECISION SYSTEM 1.0` tokens, `Geist` Sans & Mono in `layout.tsx`, crisp `ProbeMark` SVG, light-first + first-class dark theme)
+- [x] **Stage C — Application Shell** (`PrecisionShell`: `248px`/`72px` collapsible sidebar with collapsed tooltips, `64px` topbar with breadcrumbs, `Cmd/Ctrl+K` Command Palette, real active-scan indicator, theme selector, `150ms` mobile Sheet drawer)
+- [x] **Stage D — Product Pages** (1. Overview Command Centre -> 2. New Scan 4-section configurator -> 3. Live Bot Multi-Agent Workstation -> 4. Split-Panel Scan Report & Issue Inspector -> 5. Projects -> 6. Scan History + Before/After Comparison -> 7. CLI & Code Fixer + Device Pairing -> 8. 6-Tab Settings)
+- [x] **Stage E — QA & Sign-Off** (`tsc`, `next build`, 30/30 Vitest tests, 61-action Playwright multi-viewport QA matrix across `1440×900`, `768×1024`, `390×844` in Light & Dark themes, 0 console/HTTP/overflow/clipping errors, and verified UI bug fixes)

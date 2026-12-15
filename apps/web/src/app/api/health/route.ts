@@ -31,8 +31,13 @@ export async function GET() {
       usage,
       estimatedCostUsd,
       ai: {
-        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
         openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
+        primaryProvider: process.env.NVIDIA_API_KEY
+          ? 'nvidia'
+          : process.env.OPENROUTER_API_KEY
+            ? 'openrouter'
+            : 'none',
       },
       timestamp: new Date().toISOString(),
     },

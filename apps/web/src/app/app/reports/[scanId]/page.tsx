@@ -5,15 +5,20 @@ import type { AuditReport, Category, Issue, Severity } from '@probe/schemas';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
   Check,
-  ChevronRight,
   ClipboardCopy,
   Download,
   ExternalLink,
+  FileCode2,
+  FileText,
+  Layers,
   RefreshCw,
   Search,
   SearchX,
   Share2,
+  ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -26,16 +31,47 @@ const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, warning: 1, poli
 const SEVERITY_BADGE: Record<Severity, string> = {
   critical: 'border-destructive/30 bg-destructive/10 text-destructive',
   warning: 'border-warning/30 bg-warning/10 text-warning',
-  polish: 'border-border bg-surface text-muted-foreground',
+  polish: 'border-border bg-secondary text-muted-foreground',
 };
 
-const CATEGORY_TITLES: Record<Category, string> = {
-  reliability: 'Reliability',
-  ui_ux: 'UI / UX',
-  performance: 'Performance',
-  security: 'Security',
-  seo_a11y: 'SEO & A11y',
+const CATEGORY_META: Record<Category, { label: string; weight: string }> = {
+  reliability: { label: 'Reliability', weight: '30%' },
+  ui_ux: { label: 'UI / UX', weight: '25%' },
+  performance: { label: 'Performance', weight: '20%' },
+  security: { label: 'Security', weight: '15%' },
+  seo_a11y: { label: 'SEO & A11y', weight: '10%' },
 };
+
+type FindingsTab = 'confirmed' | 'ai' | 'coverage';
+
+function buildMarkdownReport(report: AuditReport): string {
+  const lines: string[] = [
+    `# Probe Audit Report — ${report.targetUrl}`,
+    ``,
+    `- **Run ID:** ${report.runId}`,
+    `- **Mode:** ${report.executionMode}`,
+    `- **Started:** ${report.startedAt}`,
+    `- **Overall Score:** ${report.overallScore !== null ? `${report.overallScore}/100` : 'Not Tested'}`,
+  ];
+  if (report.scoreCapApplied) {
+    lines.push(`- **Score Cap Warning:** ${report.scoreCapApplied}`);
+  }
+  lines.push('', '## Category Breakdown', '');
+  for (const c of report.categoryScores) {
+    lines.push(`- **${CATEGORY_META[c.category].label} (${CATEGORY_META[c.category].weight}):** ${c.score === null ? 'Not Tested' : `${c.score}/100`} (${c.status})`);
+  }
+  lines.push('', `## Findings (${report.issues.length})`, '');
+  for (const iss of report.issues) {
+    lines.push(`### [${iss.severity.toUpperCase()}] ${iss.title}`);
+    lines.push(`- **Category:** ${iss.category} · **Source:** ${iss.source} · **Confidence:** ${Math.round(iss.confidence * 100)}%`);
+    lines.push(`- **Description:** ${iss.description}`);
+    if (iss.sourceLocation) {
+      lines.push(`- **Source Hint:** ${iss.sourceLocation.filePath}:${iss.sourceLocation.startLine ?? 1}`);
+    }
+    lines.push(`- **Suggested Fix:** ${iss.suggestedFix}`, '');
+  }
+  return lines.join('\n');
+}
 
 function ReportInner() {
   const params = useParams<{ scanId: string }>();
@@ -47,6 +83,7 @@ function ReportInner() {
   const [runStatus, setRunStatus] = useState<string | null>(null);
   const [runTarget, setRunTarget] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<FindingsTab>('confirmed');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const q = searchParams?.get('q') ?? '';
@@ -96,53 +133,62 @@ function ReportInner() {
     );
   };
 
-  const filteredIssues = useMemo(() => {
-    if (!report) return [];
+  const confirmedCount = useMemo(
+    () => report?.issues.filter((i) => i.source === 'deterministic').length ?? 0,
+    [report]
+  );
+  const aiCount = useMemo(
+    () => report?.issues.filter((i) => i.source === 'ai_grounded').length ?? 0,
+    [report]
+  );
+
+  const tabIssues = useMemo(() => {
+    if (!report || tab === 'coverage') return [];
+    const targetSource = tab === 'confirmed' ? 'deterministic' : 'ai_grounded';
     const needle = q.trim().toLowerCase();
     return [...report.issues]
       .filter((i) => {
+        if (i.source !== targetSource) return false;
         if (sev && i.severity !== sev) return false;
         if (cat && i.category !== cat) return false;
         if (needle && !`${i.title} ${i.description} ${i.url}`.toLowerCase().includes(needle)) return false;
         return true;
       })
       .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-  }, [report, q, sev, cat]);
+  }, [report, tab, q, sev, cat]);
 
   const selectedIssue: Issue | null =
-    filteredIssues.find((i) => i.id === selectedId) ?? filteredIssues[0] ?? null;
+    tabIssues.find((i) => i.id === selectedId) ?? tabIssues[0] ?? null;
 
   if (loading) {
-    return <div className="py-24 text-center text-xs text-muted-foreground">Loading report from Neon PostgreSQL...</div>;
+    return <div className="py-24 text-center text-sm text-muted-foreground">Loading audit diagnostics from Neon PostgreSQL...</div>;
   }
 
   if (!report) {
     return (
-      <div className="mx-auto max-w-xl p-6 sm:p-10">
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-16 text-center">
-          <div className="flex size-11 items-center justify-center rounded-2xl border border-border bg-background shadow-soft">
-            <SearchX className="size-5 text-muted-foreground" />
-          </div>
-          <h1 className="mt-4 text-base font-semibold">
-            {runStatus ? `Run is currently ${runStatus}` : 'Report not found'}
-          </h1>
-          <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+      <div className="mx-auto max-w-xl py-10">
+        <div className="rounded-xl border border-dashed border-border bg-card px-6 py-14 text-center shadow-soft space-y-3">
+          <SearchX className="mx-auto size-8 text-muted-foreground" />
+          <h2 className="text-base font-semibold">
+            {runStatus ? `Run status: ${runStatus}` : 'Audit Report Not Found'}
+          </h2>
+          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
             {runTarget
               ? `No finished report artifact exists yet for ${stripScheme(runTarget)}.`
-              : 'No matching report exists in Neon PostgreSQL for this run ID.'}
+              : 'This scan ID does not match a persisted report in Neon PostgreSQL.'}
           </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
             <Link
               href="/app/history"
-              className="rounded-full border border-border bg-background px-4 py-1.5 text-xs font-medium hover:bg-surface"
+              className="inline-flex h-9 items-center rounded-md border border-border bg-background px-4 text-xs font-medium hover:bg-secondary"
             >
-              Back to history
+              Back to Scan History
             </Link>
             <Link
               href="/app/new-scan"
-              className="rounded-full bg-foreground px-4 py-1.5 text-xs font-medium text-background hover:opacity-90"
+              className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground"
             >
-              Start new audit
+              Configure New Scan
             </Link>
           </div>
         </div>
@@ -150,81 +196,107 @@ function ReportInner() {
     );
   }
 
-  function downloadJson() {
-    if (!report) return;
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  function downloadFile(filename: string, mime: string, body: string) {
+    const blob = new Blob([body], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `probe-report-${report.runId}.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6 sm:p-8">
-      {/* Breadcrumb */}
-      <nav className="flex items-center gap-1.5 text-xs text-muted-foreground" aria-label="Breadcrumb">
-        <Link href="/app/history" className="hover:text-foreground">Run history</Link>
-        <ChevronRight className="size-3" />
-        <span className="truncate font-mono text-foreground">{report.runId}</span>
-      </nav>
+  function matchingArtifactForIssue(iss: Issue) {
+    if (!report?.artifacts.length) return null;
+    if (iss.viewport) {
+      const exact = report.artifacts.find((a) => a.viewport === iss.viewport);
+      if (exact) return exact;
+    }
+    return report.artifacts[0] ?? null;
+  }
 
-      {/* Score Summary Card (r2 clean geometry) */}
-      <Panel className="rounded-2xl p-6">
-        <div className="flex flex-col gap-6 md:flex-row md:items-center">
+  const selectedArtifact = selectedIssue ? matchingArtifactForIssue(selectedIssue) : null;
+
+  return (
+    <div className="space-y-6">
+      {/* Critical Score Cap Banner */}
+      {report.scoreCapApplied && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+        >
+          <ShieldAlert className="size-4 shrink-0" />
+          <span>
+            <strong className="font-semibold">Score Cap Triggered:</strong> {report.scoreCapApplied}
+          </span>
+        </div>
+      )}
+
+      {/* Report Summary Header Card */}
+      <Panel className="rounded-xl p-5 sm:p-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center">
           <ScoreRing score={report.overallScore} />
+
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium capitalize">
+              <span className="rounded-md border border-border bg-secondary px-2 py-0.5 font-mono text-[11px] font-medium capitalize text-foreground">
                 {report.executionMode.replace('_', ' ')}
               </span>
-              <span className="rounded-full border border-border px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <span className="rounded-md border border-border px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {report.runId}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">
                 {formatDateTime(report.startedAt)}
               </span>
-              {report.scoreCapApplied ? (
-                <span className="rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-0.5 text-[11px] text-destructive">
-                  {report.scoreCapApplied}
-                </span>
-              ) : null}
             </div>
 
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-2xl font-semibold tracking-tight">{stripScheme(report.targetUrl)}</h1>
+              <h2 className="truncate text-[22px] font-semibold tracking-tight text-foreground">
+                {stripScheme(report.targetUrl)}
+              </h2>
               <a
                 href={report.targetUrl}
                 target="_blank"
                 rel="noreferrer"
+                aria-label="Open inspected URL"
                 className="text-muted-foreground hover:text-foreground"
-                aria-label="Open target URL"
               >
                 <ExternalLink className="size-4" />
               </a>
             </div>
-            <p className="text-sm text-muted-foreground">{report.summary ?? 'Verified Probe audit report.'}</p>
+            <p className="text-sm text-muted-foreground">
+              {report.summary ?? `${confirmedCount} confirmed deterministic finding(s) · ${aiCount} AI visual critique item(s)`}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 void navigator.clipboard.writeText(window.location.href);
-                toast.success('Report URL copied');
+                toast.success('Shareable report URL copied');
               }}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-3.5 text-xs font-medium hover:bg-surface"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
             >
               <Share2 className="size-3.5" /> Share
             </button>
             <button
               type="button"
-              onClick={downloadJson}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background px-3.5 text-xs font-medium hover:bg-surface"
+              onClick={() => downloadFile(`probe-report-${report.runId}.json`, 'application/json', JSON.stringify(report, null, 2))}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
             >
               <Download className="size-3.5" /> JSON
             </button>
+            <button
+              type="button"
+              onClick={() => downloadFile(`probe-report-${report.runId}.md`, 'text/markdown', buildMarkdownReport(report))}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
+            >
+              <FileText className="size-3.5" /> Markdown
+            </button>
             <Link
               href={`/app/new-scan?url=${encodeURIComponent(report.targetUrl)}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background hover:opacity-90"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90"
             >
               <RefreshCw className="size-3.5" /> Re-scan
             </Link>
@@ -232,192 +304,331 @@ function ReportInner() {
         </div>
       </Panel>
 
-      {/* 5 Category Breakdown Tiles */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      {/* 5 Weighted Category Score Cards (Never shows unmeasured as 0) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {report.categoryScores.map((c) => {
+          const meta = CATEGORY_META[c.category];
           const active = cat === c.category;
+          const isUntested = c.score === null || c.status === 'not_tested';
           return (
             <button
               key={c.category}
               type="button"
               onClick={() => setFilter({ cat: active ? '' : c.category })}
               className={cn(
-                'cursor-pointer rounded-2xl border p-4 text-left transition-colors',
-                active ? 'border-foreground bg-accent' : 'border-border bg-card hover:bg-surface'
+                'cursor-pointer rounded-xl border p-4 text-left transition-colors',
+                active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
               )}
             >
-              <p className="text-xs font-medium text-muted-foreground">{CATEGORY_TITLES[c.category]}</p>
-              <p className={cn('tabular mt-2 text-2xl font-semibold', c.score === null ? 'text-muted-foreground' : TONE_TEXT[scoreTone(c.score)])}>
-                {c.score === null ? 'Not tested' : c.score}
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-foreground">{meta.label}</span>
+                <span className="font-mono text-[11px] text-muted-foreground">{meta.weight}</span>
+              </div>
+              <p
+                className={cn(
+                  'tabular mt-2 text-2xl font-semibold',
+                  isUntested ? 'text-muted-foreground text-lg' : TONE_TEXT[scoreTone(c.score)]
+                )}
+              >
+                {isUntested ? 'Not Tested' : `${c.score}/100`}
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">{c.status}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground capitalize">
+                {isUntested ? 'No signal collected' : c.status}
+              </p>
             </button>
           );
         })}
       </div>
 
-      {/* Captured Viewport Screenshots Gallery (from Neon Artifacts) */}
-      {report.artifacts.length > 0 ? (
-        <div className="space-y-2.5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Captured Viewport Evidence
-          </p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {report.artifacts.map((art) => (
-              <div key={art.id} className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
-                <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-xs">
-                  <span className="font-medium capitalize">{art.viewport ?? 'viewport'}</span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">{art.id.slice(0, 16)}</span>
-                </div>
-                <a href={art.storageKey} target="_blank" rel="noreferrer" className="block bg-surface/40 p-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={art.storageKey}
-                    alt={`${art.viewport ?? 'Viewport'} capture for ${report.targetUrl}`}
-                    className="h-44 w-full rounded-lg border border-border object-cover object-top"
-                  />
-                </a>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Filters Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs sm:max-w-xs">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <input
-            value={q}
-            onChange={(e) => setFilter({ q: e.target.value })}
-            placeholder="Filter findings..."
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
-          />
-        </div>
-
-        <div className="inline-flex rounded-full border border-border bg-surface p-0.5 text-xs">
-          {(['', 'critical', 'warning', 'polish'] as const).map((s) => (
-            <button
-              key={s || 'all'}
-              type="button"
-              onClick={() => setFilter({ sev: s })}
-              className={cn(
-                'cursor-pointer rounded-full px-3 py-1 capitalize transition-colors',
-                sev === s ? 'bg-background font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {s || 'All severities'}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Two-Column Split Evidence & Issue Inspector */}
-      {report.issues.length === 0 ? (
-        <Panel className="rounded-2xl p-10 text-center">
-          <Check className="mx-auto size-8 text-success" />
-          <h2 className="mt-3 text-base font-semibold">Zero issues detected</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Every tested Playwright and security check passed cleanly.</p>
-        </Panel>
-      ) : filteredIssues.length === 0 ? (
-        <Panel className="rounded-2xl p-10 text-center">
-          <SearchX className="mx-auto size-7 text-muted-foreground" />
-          <h2 className="mt-3 text-sm font-semibold">No findings match these filters</h2>
+      {/* Findings Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div role="tablist" aria-label="Report views" className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
           <button
             type="button"
-            onClick={() => setFilter({ q: '', sev: '', cat: '' })}
-            className="mt-4 cursor-pointer rounded-full border border-border px-4 py-1.5 text-xs font-medium hover:bg-surface"
+            role="tab"
+            aria-selected={tab === 'confirmed'}
+            onClick={() => setTab('confirmed')}
+            className={cn(
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+              tab === 'confirmed' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+            )}
           >
-            Clear filters
+            <AlertTriangle className="size-3.5 text-warning" />
+            Confirmed Glitches ({confirmedCount})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'ai'}
+            onClick={() => setTab('ai')}
+            className={cn(
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+              tab === 'ai' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Sparkles className="size-3.5 text-primary" />
+            AI Visual Critique ({aiCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'coverage'}
+            onClick={() => setTab('coverage')}
+            className={cn(
+              'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+              tab === 'coverage' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Layers className="size-3.5" />
+            Coverage Matrix ({report.artifacts.length} viewports)
+          </button>
+        </div>
+
+        {tab !== 'coverage' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex h-8 w-56 items-center gap-2 rounded-md border border-input bg-card px-2.5 text-xs">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
+                value={q}
+                onChange={(e) => setFilter({ q: e.target.value })}
+                placeholder="Search findings..."
+                className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
+              />
+            </div>
+
+            <div className="inline-flex rounded-md border border-border bg-secondary p-0.5 text-xs">
+              {(['', 'critical', 'warning', 'polish'] as const).map((s) => (
+                <button
+                  key={s || 'all'}
+                  type="button"
+                  onClick={() => setFilter({ sev: s })}
+                  className={cn(
+                    'cursor-pointer rounded px-2.5 py-1 capitalize transition-colors',
+                    sev === s ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {s || 'All'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* TAB CONTENT: COVERAGE MATRIX OR SPLIT-PANEL INSPECTOR */}
+      {tab === 'coverage' ? (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div className="border-b border-border px-5 py-3">
+              <h3 className="text-sm font-semibold text-foreground">Category Coverage Matrix</h3>
+            </div>
+            <div className="divide-y divide-border text-xs">
+              {report.categoryScores.map((c) => (
+                <div key={c.category} className="grid grid-cols-1 gap-2 px-5 py-3.5 sm:grid-cols-4 sm:items-center">
+                  <span className="font-medium text-foreground">{CATEGORY_META[c.category].label}</span>
+                  <span className="font-mono text-muted-foreground">Weight {CATEGORY_META[c.category].weight}</span>
+                  <span className="font-mono capitalize text-foreground">{c.score === null ? 'Not Tested' : c.status}</span>
+                  <span className="text-muted-foreground">
+                    {c.notes ?? (c.score === null ? 'Signal unavailable during run.' : 'Verified from runtime evidence.')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {report.artifacts.length > 0 ? (
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-foreground">Captured Viewport Artifacts</h3>
+              <div className="grid gap-4 sm:grid-cols-3">
+                {report.artifacts.map((art) => (
+                  <div key={art.id} className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+                    <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-3.5 py-2 text-xs">
+                      <span className="font-medium capitalize">{art.viewport ?? 'viewport'}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">{art.id.slice(0, 14)}</span>
+                    </div>
+                    <a href={art.storageKey} target="_blank" rel="noreferrer" className="block bg-secondary/30 p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={art.storageKey}
+                        alt={`${art.viewport ?? 'Viewport'} screenshot evidence`}
+                        className="h-44 w-full rounded border border-border object-cover object-top"
+                      />
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-border bg-card p-6 text-center text-xs text-muted-foreground">
+              No viewport screenshot artifacts were uploaded for this audit.
+            </div>
+          )}
+        </div>
+      ) : tabIssues.length === 0 ? (
+        <Panel className="rounded-xl p-10 text-center">
+          <Check className="mx-auto size-7 text-success" />
+          <h3 className="mt-3 text-base font-semibold text-foreground">
+            {tab === 'ai' ? 'No AI visual critique items' : 'Zero confirmed glitches matching filters'}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground max-w-md mx-auto">
+            {tab === 'ai'
+              ? 'Either AI visual critique found no legible defects >= 75% confidence, or AI critique was disabled for this run.'
+              : 'All deterministic assertions in this view passed, or clear your search/severity filters to inspect other findings.'}
+          </p>
+          {(q || sev || cat) && (
+            <button
+              type="button"
+              onClick={() => setFilter({ q: '', sev: '', cat: '' })}
+              className="mt-4 cursor-pointer rounded-md border border-border px-3.5 py-1.5 text-xs font-medium hover:bg-secondary"
+            >
+              Clear Filters
+            </button>
+          )}
         </Panel>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-          {/* Issue List */}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
+          {/* LEFT: Findings List with Screenshot Thumbnails */}
           <div className="space-y-2">
-            {filteredIssues.map((iss) => {
+            {tabIssues.map((iss) => {
               const active = selectedIssue?.id === iss.id;
+              const thumb = matchingArtifactForIssue(iss);
               return (
                 <button
                   key={iss.id}
                   type="button"
                   onClick={() => setSelectedId(iss.id)}
                   className={cn(
-                    'w-full cursor-pointer rounded-2xl border p-4 text-left transition-colors',
-                    active ? 'border-foreground bg-accent/50' : 'border-border bg-card hover:bg-surface'
+                    'flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors',
+                    active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={cn('rounded-full border px-2 py-0.5 text-[10.5px] font-medium uppercase', SEVERITY_BADGE[iss.severity])}>
-                        {iss.severity}
+                  {thumb ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={thumb.storageKey}
+                      alt=""
+                      className="hidden sm:block size-14 shrink-0 rounded-md border border-border object-cover object-top bg-secondary"
+                    />
+                  ) : null}
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEVERITY_BADGE[iss.severity])}>
+                          {iss.severity}
+                        </span>
+                        <span className="text-xs text-muted-foreground">{CATEGORY_META[iss.category].label}</span>
+                        {iss.viewport && (
+                          <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] capitalize text-muted-foreground">
+                            {iss.viewport}
+                          </span>
+                        )}
+                      </div>
+                      <span className="tabular font-mono text-[11px] text-muted-foreground">
+                        {Math.round(iss.confidence * 100)}% conf
                       </span>
-                      <span className="text-xs text-muted-foreground">{CATEGORY_TITLES[iss.category]}</span>
                     </div>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {Math.round(iss.confidence * 100)}% conf
-                    </span>
+                    <h3 className="text-sm font-semibold text-foreground leading-snug">{iss.title}</h3>
+                    <p className="line-clamp-2 text-xs text-muted-foreground">{iss.description}</p>
                   </div>
-                  <h3 className="mt-2.5 text-sm font-semibold leading-snug">{iss.title}</h3>
-                  <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{iss.description}</p>
                 </button>
               );
             })}
           </div>
 
-          {/* Right Split Evidence Inspector */}
+          {/* RIGHT: Selected Finding Split Evidence Inspector */}
           {selectedIssue ? (
-            <aside className="h-fit space-y-4 rounded-2xl border border-border bg-card p-5 shadow-soft lg:sticky lg:top-6">
+            <aside className="h-fit space-y-4 rounded-xl border border-border bg-card p-5 shadow-soft lg:sticky lg:top-6">
               <div className="flex items-center justify-between gap-2">
-                <span className={cn('rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium uppercase', SEVERITY_BADGE[selectedIssue.severity])}>
-                  {selectedIssue.severity}
-                </span>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {selectedIssue.source === 'deterministic' ? 'Deterministic' : 'AI grounded'}
+                <div className="flex items-center gap-2">
+                  <span className={cn('rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEVERITY_BADGE[selectedIssue.severity])}>
+                    {selectedIssue.severity}
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {Math.round(selectedIssue.confidence * 100)}% confidence
+                  </span>
+                </div>
+                <span className="rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[10.5px] text-foreground">
+                  {selectedIssue.source === 'deterministic' ? 'Confirmed Deterministic' : 'AI Visual Critique'}
                 </span>
               </div>
 
               <div>
-                <h2 className="text-base font-semibold">{selectedIssue.title}</h2>
+                <h2 className="text-base font-semibold text-foreground">{selectedIssue.title}</h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{selectedIssue.description}</p>
               </div>
 
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Evidence</p>
-                <div className="space-y-2">
-                  {selectedIssue.evidence.map((ev, idx) => (
-                    <div key={idx} className="rounded-xl border border-border bg-surface p-3 font-mono text-[11px] leading-relaxed">
-                      <p className="font-semibold text-foreground">{ev.type}</p>
-                      <p className="mt-0.5 text-muted-foreground break-words">{ev.summary}</p>
-                      {ev.selector ? <p className="mt-1 text-foreground">Selector: {ev.selector}</p> : null}
-                      {ev.requestUrl ? <p className="mt-1 text-muted-foreground break-all">URL: {ev.requestUrl}</p> : null}
-                    </div>
-                  ))}
+              {selectedArtifact && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Screenshot Evidence ({selectedArtifact.viewport ?? 'capture'})
+                  </p>
+                  <a href={selectedArtifact.storageKey} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={selectedArtifact.storageKey}
+                      alt="Screenshot evidence"
+                      className="max-h-44 w-full object-cover object-top"
+                    />
+                  </a>
                 </div>
+              )}
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Technical Evidence</p>
+                {selectedIssue.evidence.map((ev, idx) => (
+                  <div key={idx} className="space-y-1.5 rounded-lg border border-border bg-secondary/50 p-3 font-mono text-[11px]">
+                    <p className="font-semibold text-foreground uppercase">{ev.type}</p>
+                    <p className="text-muted-foreground break-words">{ev.summary}</p>
+                    {ev.selector && (
+                      <div className="rounded bg-background px-2 py-1 text-foreground">
+                        <span className="text-muted-foreground">Selector: </span>
+                        {ev.selector}
+                      </div>
+                    )}
+                    {ev.requestUrl && (
+                      <div className="rounded bg-background px-2 py-1 text-muted-foreground break-all">
+                        <span className="text-foreground">Request URL: </span>
+                        {ev.requestUrl}
+                      </div>
+                    )}
+                    {ev.statusCode !== undefined && (
+                      <div className="rounded bg-background px-2 py-1 text-foreground">
+                        <span className="text-muted-foreground">HTTP Status: </span>
+                        {ev.statusCode}
+                      </div>
+                    )}
+                    {ev.stackTrace && (
+                      <pre className="overflow-x-auto rounded bg-terminal p-2 text-[10.5px] text-terminal-foreground">
+                        {ev.stackTrace}
+                      </pre>
+                    )}
+                  </div>
+                ))}
               </div>
+
+              {selectedIssue.sourceLocation && (
+                <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/60 px-3 py-2 font-mono text-[11px]">
+                  <FileCode2 className="size-3.5 shrink-0 text-primary" />
+                  <span className="truncate text-foreground">
+                    {selectedIssue.sourceLocation.filePath}
+                    {selectedIssue.sourceLocation.startLine ? `:${selectedIssue.sourceLocation.startLine}` : ''}
+                  </span>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Suggested Fix</p>
                 <p className="text-xs leading-relaxed text-foreground">{selectedIssue.suggestedFix}</p>
               </div>
 
-              {selectedIssue.sourceLocation ? (
-                <div className="rounded-xl border border-border bg-surface px-3 py-2 font-mono text-[11px]">
-                  <span className="text-muted-foreground">Source hint: </span>
-                  <span className="text-foreground">
-                    {selectedIssue.sourceLocation.filePath}
-                    {selectedIssue.sourceLocation.startLine ? `:${selectedIssue.sourceLocation.startLine}` : ''}
-                  </span>
-                </div>
-              ) : null}
-
               <button
                 type="button"
                 onClick={() => {
                   void navigator.clipboard.writeText(selectedIssue.copyFixPrompt);
-                  toast.success('Fix prompt copied for Cursor / Claude / Antigravity');
+                  toast.success('Copied Copy-Fix Prompt for Cursor / Claude / Antigravity');
                 }}
-                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-foreground py-2 text-xs font-medium text-background hover:opacity-90"
+                className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
               >
                 <ClipboardCopy className="size-3.5" /> Copy Fix Prompt
               </button>
@@ -431,7 +642,7 @@ function ReportInner() {
 
 export default function ReportPage() {
   return (
-    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading report...</div>}>
+    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading audit report...</div>}>
       <ReportInner />
     </Suspense>
   );

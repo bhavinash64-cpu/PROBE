@@ -1,33 +1,58 @@
 'use client';
 
-import { Suspense, useEffect, useState, type FormEvent } from 'react';
+import React, { Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertCircle, ArrowRight, Globe, Info, Monitor, Smartphone, Terminal } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCopy,
+  Cloud,
+  Flame,
+  Globe,
+  Monitor,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Tablet,
+  Terminal,
+} from 'lucide-react';
+import { toast } from 'sonner';
 
-import { PageHeader, Panel } from '@/components/probe/primitives';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { CATEGORIES, CATEGORY_FLAG, CATEGORY_LABEL, DEPTHS } from '@/lib/probe/constants';
+import { CATEGORIES, CATEGORY_LABEL } from '@/lib/probe/constants';
 import { usePreferences } from '@/lib/probe/preferences';
-import type { CategoryKey, Device, ScanDepth } from '@/lib/probe/types';
+import type { CategoryKey, Device } from '@/lib/probe/types';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
 
-const DEVICES: { value: Device; label: string; hint: string; icon: typeof Monitor }[] = [
-  { value: 'desktop', label: 'Desktop', hint: '1440 × 900 viewport', icon: Monitor },
-  { value: 'mobile', label: 'Mobile', hint: '390 × 844, touch, throttled network', icon: Smartphone },
+type ExecutionChoice = 'safe_cloud' | 'local_dev' | 'local_stress';
+
+const VIEWPORT_OPTIONS: Array<{
+  value: Device;
+  label: string;
+  size: string;
+  hint: string;
+  icon: typeof Monitor;
+}> = [
+  { value: 'desktop', label: 'Desktop', size: '1440 × 900', hint: 'Primary layout, desktop nav & CWV', icon: Monitor },
+  { value: 'tablet', label: 'Tablet', size: '768 × 1024', hint: 'Responsive breakpoint & wrapping', icon: Tablet },
+  { value: 'mobile', label: 'Mobile', size: '390 × 844', hint: 'Overflow, clipping & 44px touch targets', icon: Smartphone },
 ];
 
-const CATEGORY_HINT: Record<CategoryKey, string> = {
-  reliability: 'Console errors, failed requests, broken links',
-  uiux: 'Layout, overflow, contrast at each viewport',
-  performance: 'Core Web Vitals and heavy assets',
-  security: 'Exposed secrets and missing headers',
-  seo_a11y: 'Meta tags, alt text, structure',
+const MODULE_DESCRIPTIONS: Record<CategoryKey, string> = {
+  reliability: 'Uncaught JS errors, React hydration mismatches, HTTP 4xx/5xx, and dead buttons.',
+  uiux: 'Horizontal overflow, clipped text, overlapping interactive controls, and mobile tap size.',
+  performance: 'LCP, CLS, measured click-to-paint INP latency, TTFB, and heavy static assets.',
+  security: 'Client-exposed secrets, missing response headers, cookie flags, source maps, SSRF blocks.',
+  seo_a11y: 'Document titles, descriptions, canonical links, heading hierarchy, and image alt attributes.',
 };
 
 function NewScanInner() {
@@ -35,175 +60,418 @@ function NewScanInner() {
   const searchParams = useSearchParams();
   const [prefs] = usePreferences();
 
-  const [url, setUrl] = useState(searchParams?.get('url') ?? '');
+  const initialUrl = searchParams?.get('url') ?? '';
+  const [url, setUrl] = useState(initialUrl);
+  const [mode, setMode] = useState<ExecutionChoice>(
+    /localhost|127\.0\.0\.1/i.test(initialUrl) ? 'local_dev' : 'safe_cloud'
+  );
+  const [viewports, setViewports] = useState<Device[]>(['desktop', 'tablet', 'mobile']);
+  const [modules, setModules] = useState<CategoryKey[]>(CATEGORIES);
+  const [aiCritic, setAiCritic] = useState(true);
+  const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
+  const [maxPages, setMaxPages] = useState(3);
+  const [maxActions, setMaxActions] = useState(18);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [devices, setDevices] = useState<Device[]>(['desktop', 'mobile']);
-  const [depth, setDepth] = useState<ScanDepth>('standard');
-  const [categories, setCategories] = useState<CategoryKey[]>(CATEGORIES);
-  const [ai, setAi] = useState(true);
 
   useEffect(() => {
-    setDevices(prefs.defaultDevices);
-    setDepth(prefs.defaultDepth);
-    setAi(prefs.aiSuggestions);
+    setViewports(prefs.defaultDevices.length > 0 ? prefs.defaultDevices : ['desktop', 'tablet', 'mobile']);
+    setAiCritic(prefs.aiSuggestions);
+    setAiProvider(prefs.preferredAiProvider);
   }, [prefs]);
 
-  const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
-  const configError =
-    devices.length === 0 ? 'Choose at least one device to inspect.' : categories.length === 0 ? 'Choose at least one area to test.' : null;
+  const urlCheck = useMemo(() => {
+    if (mode !== 'safe_cloud') {
+      const trimmed = url.trim();
+      if (!trimmed) return { ok: false as const, error: 'Enter your local development URL (e.g. http://localhost:3000).' };
+      if (!/^https?:\/\//i.test(trimmed)) return { ok: true as const, url: `http://${trimmed}`, host: trimmed };
+      return { ok: true as const, url: trimmed, host: trimmed };
+    }
+    return validateScanUrl(url);
+  }, [url, mode]);
 
-  const submit = (e: FormEvent) => {
+  const configError = useMemo(() => {
+    if (!url.trim()) return 'Enter a target URL above.';
+    if (!urlCheck.ok) return urlCheck.error;
+    if (viewports.length === 0) return 'Select at least one viewport to inspect.';
+    if (modules.length === 0) return 'Enable at least one inspection module.';
+    return null;
+  }, [url, urlCheck, viewports, modules]);
+
+  function toggleViewport(v: Device) {
+    setViewports((cur) => (cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]));
+  }
+
+  function toggleModule(m: CategoryKey) {
+    setModules((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m]));
+  }
+
+  const cliCommand = useMemo(() => {
+    const target = urlCheck.ok ? urlCheck.url : 'http://localhost:3000';
+    const stressFlag = mode === 'local_stress' ? ' --stress' : '';
+    const aiFlag = aiCritic ? '' : ' --no-ai';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    return `npx @probe/cli scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
+  }, [urlCheck, mode, aiCritic, maxPages, maxActions]);
+
+  function handleStartInspection(e: FormEvent) {
     e.preventDefault();
-    const result = validateScanUrl(url);
-    if (!result.ok) {
-      setError(result.error);
-      document.getElementById('scan-url')?.focus();
+    if (!urlCheck.ok) {
+      setError(urlCheck.error);
       return;
     }
-    if (configError) return;
-    const flags =
-      (devices.includes('desktop') ? 'd' : '') +
-      (devices.includes('mobile') ? 'm' : '') +
-      CATEGORIES.filter((c) => categories.includes(c)).map((c) => CATEGORY_FLAG[c]).join('');
-    router.push(`/app/live?url=${encodeURIComponent(result.url)}&flags=${encodeURIComponent(flags)}&depth=${encodeURIComponent(depth)}`);
-  };
+    if (configError) {
+      setError(configError);
+      return;
+    }
 
-  const isLocal = /localhost|127\.0\.0\.1/i.test(url);
+    if (mode !== 'safe_cloud') {
+      void navigator.clipboard.writeText(cliCommand);
+      toast.success('Copied exact CLI command', {
+        description: 'Run this command in your project terminal to stream findings back into Probe.',
+      });
+      return;
+    }
+
+    const qs = new URLSearchParams({
+      url: urlCheck.url,
+      viewports: viewports.join(','),
+      maxPages: String(maxPages),
+      maxActions: String(maxActions),
+      skipAi: aiCritic ? '0' : '1',
+      aiProvider,
+    });
+    router.push(`/app/live?${qs.toString()}`);
+  }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6 sm:p-8">
-      <PageHeader title="New scan" description="Point Probe at a site. It opens the pages in a real browser, records what breaks and writes up the fixes." />
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
+          Configure Browser Inspection
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Define target access mode, responsive viewports, deterministic modules, and execution bounds before dispatching Playwright.
+        </p>
+      </div>
 
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <Panel className="p-5 sm:p-6">
-          <Label htmlFor="scan-url" className="text-sm font-medium">Website address</Label>
-          <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <form onSubmit={handleStartInspection} noValidate className="space-y-5">
+        {/* SECTION A: TARGET & MODE */}
+        <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
+                Section A · Target
+              </span>
+              <h3 className="text-[15px] font-semibold text-foreground">Target URL &amp; Execution Mode</h3>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+              <ShieldCheck className="size-3.5 text-success" />
+              {mode === 'safe_cloud' ? 'SSRF + Write Guard Active' : 'Local Machine Context'}
+            </span>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            {(
+              [
+                {
+                  id: 'safe_cloud',
+                  label: 'Safe Cloud',
+                  desc: 'Public URLs · Read-only Safe Mode',
+                  icon: Cloud,
+                },
+                {
+                  id: 'local_dev',
+                  label: 'Local CLI',
+                  desc: 'localhost without public tunnels',
+                  icon: Terminal,
+                },
+                {
+                  id: 'local_stress',
+                  label: 'Local Stress',
+                  desc: 'Double-click & input edge probes',
+                  icon: Flame,
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setMode(opt.id);
+                  setError(null);
+                }}
+                className={cn(
+                  'flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-left transition-colors',
+                  mode === opt.id
+                    ? 'border-primary bg-primary/5 text-foreground'
+                    : 'border-border bg-background text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                )}
+              >
+                <opt.icon className={cn('mt-0.5 size-4 shrink-0', mode === opt.id && 'text-primary')} />
+                <span>
+                  <span className="block text-xs font-semibold text-foreground">{opt.label}</span>
+                  <span className="block text-[11px] text-muted-foreground">{opt.desc}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="target-url-input" className="text-xs font-medium">
+              Application URL
+            </Label>
             <div className="relative">
               <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                id="scan-url"
+                id="target-url-input"
                 type="url"
-                inputMode="url"
-                autoComplete="url"
-                autoFocus
-                spellCheck={false}
-                placeholder="https://your-app.com"
                 value={url}
-                onChange={(e) => { setUrl(e.target.value); if (error) setError(null); }}
-                aria-invalid={error !== null}
-                aria-describedby={error ? 'scan-url-error' : 'scan-url-hint'}
-                className={cn('h-11 pl-9 font-mono text-sm', error && 'border-destructive focus-visible:ring-destructive')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setUrl(val);
+                  if (/localhost|127\.0\.0\.1/i.test(val) && mode === 'safe_cloud') {
+                    setMode('local_dev');
+                  }
+                  if (error) setError(null);
+                }}
+                placeholder={mode === 'safe_cloud' ? 'https://your-app.com' : 'http://localhost:3000'}
+                spellCheck={false}
+                className={cn(
+                  'h-10 pl-9 font-mono text-sm',
+                  error && 'border-destructive focus-visible:ring-destructive'
+                )}
               />
             </div>
-            <Button type="submit" size="lg" className="h-11 px-5" disabled={configError !== null}>
-              Start scan <ArrowRight />
-            </Button>
+            {error ? (
+              <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
+                <AlertCircle className="size-3.5 shrink-0" />
+                <span>{error}</span>
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {mode === 'safe_cloud'
+                  ? 'Hosted workers enforce DNS rebinding & SSRF blocking, halt cleanly on CAPTCHAs, and never submit payments or destructive requests.'
+                  : 'Local CLI executes Chromium inside your machine with zero external tunnels. Sensitive .env files are excluded automatically.'}
+              </p>
+            )}
           </div>
-          {error ? (
-            <p id="scan-url-error" role="alert" className="mt-2 flex items-start gap-1.5 text-sm text-destructive">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>
-                {error}{' '}
-                {isLocal ? <Link href="/app/cli" className="font-medium underline underline-offset-4">Open CLI setup</Link> : null}
-              </span>
-            </p>
-          ) : (
-            <p id="scan-url-hint" className="mt-2 text-xs text-muted-foreground">
-              Use a public address. Probe starts here and follows links on the same domain.
-            </p>
-          )}
-        </Panel>
+        </section>
 
-        <Panel className="divide-y divide-border">
-          <fieldset className="p-5 sm:p-6">
-            <legend className="float-left text-sm font-medium">Devices</legend>
-            <p className="clear-both pt-1 text-xs text-muted-foreground">Each device runs separately. Anything you leave out is reported as not tested.</p>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {DEVICES.map((d) => {
-                const on = devices.includes(d.value);
-                return (
-                  <button
-                    key={d.value}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    onClick={() => setDevices(toggle(devices, d.value))}
-                    className={cn(
-                      'flex cursor-pointer items-center gap-3 rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
-                      on ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'
-                    )}
-                  >
-                    <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-md border', on ? 'border-primary/30 bg-background text-primary' : 'border-border text-muted-foreground')}>
-                      <d.icon className="size-4" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium">{d.label}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{d.hint}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
+        {/* SECTION B: VIEWPORTS */}
+        <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-3">
+          <div>
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Section B · Viewports
+            </span>
+            <h3 className="text-[15px] font-semibold text-foreground">Selectable Screen Sizes</h3>
+            <p className="text-xs text-muted-foreground">
+              Each viewport captures an isolated layout measurement and visual evidence frame.
+            </p>
+          </div>
 
-          <fieldset className="p-5 sm:p-6">
-            <legend className="float-left text-sm font-medium">Depth</legend>
-            <p className="clear-both pt-1 text-xs text-muted-foreground">How many pages Probe explores from the starting address.</p>
-            <div role="radiogroup" aria-label="Scan depth" className="mt-3 grid gap-3 sm:grid-cols-3">
-              {DEPTHS.map((d) => (
+          <div className="grid gap-3 sm:grid-cols-3">
+            {VIEWPORT_OPTIONS.map((vp) => {
+              const selected = viewports.includes(vp.value);
+              return (
                 <button
-                  key={d.value}
+                  key={vp.value}
                   type="button"
-                  role="radio"
-                  aria-checked={depth === d.value}
-                  onClick={() => setDepth(d.value)}
+                  role="checkbox"
+                  aria-checked={selected}
+                  onClick={() => toggleViewport(vp.value)}
                   className={cn(
-                    'cursor-pointer rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
-                    depth === d.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'
+                    'flex cursor-pointer flex-col gap-2 rounded-lg border p-3.5 text-left transition-colors',
+                    selected
+                      ? 'border-primary bg-primary/5'
+                      : 'border-border bg-background hover:bg-secondary/60'
                   )}
                 >
-                  <span className="block text-sm font-medium">{d.label}</span>
-                  <span className="block text-xs text-muted-foreground">{d.hint}</span>
+                  <div className="flex w-full items-center justify-between">
+                    <vp.icon className={cn('size-4', selected ? 'text-primary' : 'text-muted-foreground')} />
+                    <span
+                      className={cn(
+                        'flex size-4 items-center justify-center rounded border text-[10px]',
+                        selected
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-input bg-background'
+                      )}
+                    >
+                      {selected ? <Check className="size-3" /> : null}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{vp.label}</p>
+                    <p className="font-mono text-[11px] text-primary">{vp.size}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">{vp.hint}</p>
+                  </div>
                 </button>
-              ))}
-            </div>
-          </fieldset>
+              );
+            })}
+          </div>
+        </section>
 
-          <fieldset className="p-5 sm:p-6">
-            <legend className="float-left text-sm font-medium">What to test</legend>
-            <p className="clear-both pt-1 text-xs text-muted-foreground">All areas are on by default.</p>
-            <div className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-              {CATEGORIES.map((c) => (
-                <label key={c} className="flex cursor-pointer items-start gap-3">
-                  <Checkbox className="mt-0.5" checked={categories.includes(c)} onCheckedChange={() => setCategories(toggle(categories, c))} />
-                  <span>
-                    <span className="block text-sm font-medium">{CATEGORY_LABEL[c]}</span>
-                    <span className="block text-xs text-muted-foreground">{CATEGORY_HINT[c]}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+        {/* SECTION C: INSPECTION MODULES */}
+        <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-4">
+          <div>
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Section C · Inspection Modules
+            </span>
+            <h3 className="text-[15px] font-semibold text-foreground">Signal Collectors &amp; AI Critic</h3>
+          </div>
 
-          <div className="flex items-start justify-between gap-4 p-5 sm:p-6">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {CATEGORIES.map((cat) => (
+              <label
+                key={cat}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3 hover:bg-secondary/40 transition-colors"
+              >
+                <Checkbox
+                  className="mt-0.5"
+                  checked={modules.includes(cat)}
+                  onCheckedChange={() => toggleModule(cat)}
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium text-foreground">{CATEGORY_LABEL[cat]}</span>
+                  <span className="block text-xs text-muted-foreground">{MODULE_DESCRIPTIONS[cat]}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-secondary/40 p-3.5">
+            <div className="space-y-0.5">
+              <Label htmlFor="ai-critic-switch" className="flex items-center gap-1.5 text-sm font-medium">
+                <Sparkles className="size-3.5 text-primary" />
+                AI Visual Critic (NVIDIA / OpenRouter)
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Evaluates desktop &amp; mobile screenshots anchored strictly in DOM facts. Suggestions below 75% confidence are discarded.
+              </p>
+            </div>
+            <Switch id="ai-critic-switch" checked={aiCritic} onCheckedChange={setAiCritic} />
+          </div>
+        </section>
+
+        {/* SECTION D: EXECUTION SETTINGS (Progressive Disclosure) */}
+        <section className="rounded-xl border border-border bg-card shadow-soft overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            aria-expanded={advancedOpen}
+            className="flex w-full cursor-pointer items-center justify-between px-5 py-4 text-left hover:bg-secondary/40 transition-colors"
+          >
             <div>
-              <Label htmlFor="ai-suggestions" className="text-sm font-medium">Include AI suggestions</Label>
-              <p className="mt-1 text-xs text-muted-foreground">Extra ideas Probe infers but did not verify. They are always listed separately from confirmed findings.</p>
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
+                Section D · Execution Limits
+              </span>
+              <h3 className="text-[15px] font-semibold text-foreground">
+                Bounds &amp; AI Routing ({maxPages} pages · {maxActions} bot clicks · {aiProvider})
+              </h3>
             </div>
-            <Switch id="ai-suggestions" checked={ai} onCheckedChange={setAi} />
-          </div>
-        </Panel>
+            {advancedOpen ? (
+              <ChevronUp className="size-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-4 text-muted-foreground" />
+            )}
+          </button>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex gap-3 rounded-lg border border-border bg-surface p-4 text-sm">
-            <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <p className="text-muted-foreground"><span className="font-medium text-foreground">Read-only by design.</span> Probe loads pages and observes them. It does not submit forms or change data.</p>
+          {advancedOpen && (
+            <div className="border-t border-border p-5 grid gap-5 sm:grid-cols-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <Label htmlFor="max-pages-range">Max Pages</Label>
+                  <span className="tabular font-mono text-primary">{maxPages}</span>
+                </div>
+                <input
+                  id="max-pages-range"
+                  type="range"
+                  min={1}
+                  max={8}
+                  value={maxPages}
+                  onChange={(e) => setMaxPages(Number(e.target.value))}
+                  className="w-full accent-primary cursor-pointer"
+                />
+                <p className="text-[11px] text-muted-foreground">Same-origin routes explored (1–8).</p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <Label htmlFor="max-actions-range">Max Bot Clicks</Label>
+                  <span className="tabular font-mono text-primary">{maxActions}</span>
+                </div>
+                <input
+                  id="max-actions-range"
+                  type="range"
+                  min={4}
+                  max={40}
+                  step={2}
+                  value={maxActions}
+                  onChange={(e) => setMaxActions(Number(e.target.value))}
+                  className="w-full accent-primary cursor-pointer"
+                />
+                <p className="text-[11px] text-muted-foreground">Interactive controls tested (4–40).</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="ai-provider-select" className="text-xs font-medium">
+                  AI Provider Route
+                </Label>
+                <select
+                  id="ai-provider-select"
+                  value={aiProvider}
+                  onChange={(e) => setAiProvider(e.target.value as 'auto' | 'openrouter' | 'nvidia')}
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-hidden focus:border-ring"
+                >
+                  <option value="auto">Auto (NVIDIA NIM → OpenRouter)</option>
+                  <option value="openrouter">OpenRouter only</option>
+                  <option value="nvidia">NVIDIA NIM only</option>
+                </select>
+                <p className="text-[11px] text-muted-foreground">Used only when AI Visual Critic is enabled.</p>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Configuration Confirmation Summary & CTA */}
+        <section className="rounded-xl border border-border bg-card p-5 shadow-soft flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs font-semibold text-foreground">Configuration Summary</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {urlCheck.ok ? urlCheck.url : 'No valid URL'} · {viewports.length} viewport(s) ·{' '}
+              {modules.length} module(s) · up to {maxPages} page(s) &amp; {maxActions} click(s) ·{' '}
+              {aiCritic ? `AI ${aiProvider}` : 'Deterministic only'}
+            </p>
+            {mode !== 'safe_cloud' && (
+              <code className="block truncate rounded bg-secondary px-2 py-1 font-mono text-[11px] text-foreground">
+                {cliCommand}
+              </code>
+            )}
           </div>
-          <div className="flex gap-3 rounded-lg border border-border bg-surface p-4 text-sm">
-            <Terminal className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <p className="text-muted-foreground"><span className="font-medium text-foreground">Working on localhost?</span> Hosted scans can&apos;t reach your machine. <Link href="/app/cli" className="font-medium text-foreground underline underline-offset-4">Use the CLI</Link> instead.</p>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {mode !== 'safe_cloud' && (
+              <Button variant="outline" type="button" asChild>
+                <Link href="/app/cli">Pairing Guide</Link>
+              </Button>
+            )}
+            <Button
+              type="submit"
+              disabled={Boolean(configError)}
+              className="h-10 bg-primary px-6 text-primary-foreground hover:opacity-90"
+            >
+              {mode === 'safe_cloud' ? (
+                <>
+                  Start Inspection <ArrowRight className="size-4" />
+                </>
+              ) : (
+                <>
+                  <ClipboardCopy className="size-4" /> Copy CLI Command
+                </>
+              )}
+            </Button>
           </div>
-        </div>
+        </section>
       </form>
     </div>
   );
@@ -211,7 +479,7 @@ function NewScanInner() {
 
 export default function NewScanPage() {
   return (
-    <Suspense fallback={<div className="py-12 text-center text-sm text-muted-foreground">Loading scanner…</div>}>
+    <Suspense fallback={<div className="py-12 text-center text-sm text-muted-foreground">Loading configuration...</div>}>
       <NewScanInner />
     </Suspense>
   );

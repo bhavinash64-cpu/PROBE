@@ -7,7 +7,7 @@ export type Severity = "critical" | "high" | "medium" | "low" | "info";
 export type CategoryKey = "reliability" | "uiux" | "performance" | "security" | "seo_a11y";
 export type FindingKind = "confirmed" | "suggestion";
 export type ScanStatus = "completed" | "partial" | "failed";
-export type Device = "desktop" | "mobile";
+export type Device = "desktop" | "tablet" | "mobile";
 export type ScanDepth = "quick" | "standard" | "deep";
 export type CheckStatus = "passed" | "issues" | "review" | "not_tested";
 

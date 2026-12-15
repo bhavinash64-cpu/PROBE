@@ -7,7 +7,7 @@ import readline from 'node:readline/promises';
 import { validateTargetUrl, type ExecutionMode, type Issue } from '@probe/schemas';
 import { runProbeScan } from '@probe/runner';
 import { buildCopyFixPrompt, normalizeAndScore } from '@probe/scoring';
-import { analyzeScreenshotWithGemini } from '@probe/ai';
+import { analyzeScreenshotWithVision } from '@probe/ai';
 import { clearCliCredentials, loadCliCredentials, saveCliCredentials } from './credentials.js';
 import { applyProposalsWithApproval, formatPatchBundle, mapIssuesToLocalRepo } from './repo-fixer.js';
 
@@ -128,7 +128,7 @@ Options:
   --repo <dir>              Map detected issues to local source files/lines + unified diff hints (read-only)
   --patch-out <file.patch>  Write proposed unified diffs to a .patch file without modifying source
   --apply                   Interactively prompt [y/N] to apply deterministic fixes in --repo (requires TTY)
-  --no-ai                   Skip Gemini/OpenRouter visual critique
+  --no-ai                   Skip NVIDIA/OpenRouter visual critique
   --output <file.json>      Write full JSON report to disk
   --upload <apiBaseUrl>     Upload report & screenshots to Probe dashboard
   --max-actions <n>         Max live bot mouse clicks/probes (default: 18)
@@ -257,11 +257,11 @@ async function main(): Promise<void> {
   const aiIssues: Issue[] = [];
   let aiTokens = 0;
 
-  if (!parsed.noAi && !parsed.localOnly && (process.env.GEMINI_API_KEY || process.env.OPENROUTER_API_KEY)) {
-    console.log('  [ 95%] Running grounded AI Visual Critic...');
+  if (!parsed.noAi && !parsed.localOnly && (process.env.NVIDIA_API_KEY || process.env.OPENROUTER_API_KEY)) {
+    console.log('  [ 95%] Running grounded AI Visual Critic (OpenRouter / NVIDIA)...');
     for (const vp of evidence.viewportMetrics) {
       if (!vp.screenshotBase64 || (vp.viewport !== 'desktop' && vp.viewport !== 'mobile')) continue;
-      const ai = await analyzeScreenshotWithGemini({
+      const ai = await analyzeScreenshotWithVision({
         url: evidence.targetUrl,
         viewport: `${vp.viewport} (${vp.width}×${vp.height})`,
         domFacts: {
