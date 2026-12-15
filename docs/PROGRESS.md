@@ -249,4 +249,13 @@
 - **Interactive Tracker Sync (`docs/tracker.html`):** Synced Days 1–9 (`probe_dec26_tracker_v3`) to match verified shipped milestones across Web, Engine, CLI, Code Reviewer, Windows Desktop (`Probe-Setup-0.1.0.exe`), Shareable Scorecard + Badges, Visual Diff Slider, and `@probe/worker` Cloud Run microservice; Days 10–12 track remaining PR merge, cloud deployment, `@probe/cli` npm publish, beta testing, and Launch Day actions. Verified inline JS syntax compiles cleanly with `vm.Script`.
 - **Live External Safe Mode Beta Audits (`@probe/cli`):**
   - `https://example.com` (`--no-ai`): **95 / 100** (`reliability 100, ui_ux 100, performance 100, security 71, seo_a11y 94`), `10.3s`, `7` verified findings (`100%` precision against raw HTML + response headers).
-  - `https://portfoliobhavinash.vercel.app/` (`--no-ai`): **79 / 100** (`reliability 50, ui_ux 87, performance 100, security 81, seo_a11y 100`), `32.3s`, `5` pages crawled, `18` bot actions, `11` findings (including `+6px` mobile horizontal overflow, `22` small mobile tap targets, missing CSP/security headers, and `5` unresponsive section/tab buttons on repeat/section clicks).
+  - `https://portfoliobhavinash.vercel.app/` (`--no-ai`): **79 / 100** (`reliability 50, ui_ux 87, performance 100, security 81, seo_a11y 100`), `32.3s` initially flagged `7` dead buttons due to scroll-shifted control signatures and navbar links navigating mid-page.
+
+### Explorer Precision Fix & Re-Verification (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Root Cause & Fix (`packages/runner/src/scanner.ts`, `packages/runner/src/scanner.e2e.test.ts`):**
+  - Replaced volatile pixel-coordinate click signatures (`r.top / 10`) with normalized `(pathname|tag|label|nth)` signatures so layout shifts and scrolls never trigger duplicate re-clicks on the same control.
+  - Added scroll deltas (`window.scrollY`/`scrollX` + inner scroll container `scrollTop` sum), `innerText` FNV-1a `textHash`, stateful `classHash` (`className`, `aria-*`, `data-state`, `hidden`, `open`), and `alreadyActive` guards so smooth-scroll buttons, CSS class toggles, text swaps, and already-selected tabs are not falsely flagged as dead controls.
+  - Prioritized in-page interactive controls (`button`, `[role="button"]`, `[role="tab"]`, `summary`) ahead of internal `<a>` links and deduplicated `visitedNavTargets` so shared navbar brand links do not yank the bot off sub-routes.
+- **Verified Green:**
+  - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed (`@probe/runner` E2E explicitly verified `Active Tab`, `Toggle Style`, and `Jump Down` scroll button are not falsely flagged while `Broken Save Button` is still caught).
+  - Re-running `node packages/cli/dist/index.js scan https://portfoliobhavinash.vercel.app --no-ai` jumped cleanly from `79/100` (`7` dead-button false positives) to **88 / 100** (`reliability 80`, `30.9s`, zero duplicate section/navbar clicks).

@@ -13,14 +13,24 @@ const HOME_HTML = `<!doctype html>
     <h1>Buggy App Home</h1>
     <button id="dead-btn" type="button" style="min-height:44px;min-width:120px;">Broken Save Button</button>
     <button id="crash-btn" type="button" style="min-height:44px;min-width:120px;">Trigger Crash</button>
+    <button id="active-tab" type="button" role="tab" aria-selected="true" style="min-height:44px;min-width:120px;">Active Tab</button>
+    <button id="class-toggle-btn" type="button" style="min-height:44px;min-width:120px;">Toggle Style</button>
+    <button id="scroll-btn" type="button" style="min-height:44px;min-width:120px;">Jump Down</button>
     <p id="clipped-copy" style="width:90px;overflow:hidden;white-space:nowrap;">This long label overflows its container and is clipped horizontally</p>
     <a href="/pricing" style="display:inline-block;padding:12px;">Pricing Page</a>
     <img src="/does-not-exist.png" alt="missing" width="120" height="80" />
     <img src="http://169.254.169.254/latest/meta-data" alt="ssrf-probe" width="10" height="10" />
+    <div style="height:1000px;">Spacer for scroll verification</div>
   </main>
   <script>
     document.getElementById('crash-btn').addEventListener('click', () => {
       setTimeout(() => { throw new Error('Exploded on button click'); }, 0);
+    });
+    document.getElementById('class-toggle-btn').addEventListener('click', (e) => {
+      e.currentTarget.classList.toggle('is-active');
+    });
+    document.getElementById('scroll-btn').addEventListener('click', () => {
+      window.scrollTo(0, 320);
     });
   </script>
 </body>
@@ -72,7 +82,7 @@ describe('Playwright mouse-clicking bot E2E on buggy fixture app', () => {
         executionMode: 'local_dev',
         captureScreenshots: true,
         captureLiveFrames: true,
-        maxActions: 8,
+        maxActions: 12,
         maxPages: 2,
         onProgress: (e) => {
           if (e.action) liveActions.push(e.action);
@@ -86,6 +96,9 @@ describe('Playwright mouse-clicking bot E2E on buggy fixture app', () => {
       expect(sawLiveFrame).toBe(true);
       expect(ev.actionsExecuted.length).toBeGreaterThanOrEqual(2);
       expect(ev.deadControls.some((d) => d.label.includes('Broken Save Button'))).toBe(true);
+      expect(ev.deadControls.some((d) => d.label.includes('Active Tab'))).toBe(false);
+      expect(ev.deadControls.some((d) => d.label.includes('Toggle Style'))).toBe(false);
+      expect(ev.deadControls.some((d) => d.label.includes('Jump Down'))).toBe(false);
       expect(ev.pageErrors.some((p) => p.message.includes('Exploded on button click'))).toBe(true);
       expect(ev.networkRecords.some((n) => n.url.includes('/does-not-exist.png') && n.status === 404)).toBe(true);
       expect(ev.pagesVisited.some((u) => u.includes('/pricing'))).toBe(true);

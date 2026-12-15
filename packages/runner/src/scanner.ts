@@ -658,8 +658,76 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
+    // Track clicked controls by normalized route + element order (not fragile pixel Y) so scrolling never re-clicks/double-flags
     const clickedSignatures = new Set<string>();
     const deadSeen = new Set<string>();
+    const toNavKey = (raw: string, base?: string): string | null => {
+      try {
+        const u = base ? new URL(raw, base) : new URL(raw);
+        return `${u.origin}${u.pathname}${u.search}`;
+      } catch {
+        return null;
+      }
+    };
+    const visitedNavTargets = new Set<string>(
+      [toNavKey(validation.url)].filter((v): v is string => v !== null)
+    );
+
+    const captureInteractionState = async () =>
+      page
+        .evaluate(() => {
+          const text = document.body?.innerText ?? '';
+          let textHash = 2166136261;
+          for (let i = 0; i < text.length; i++) {
+            textHash = (textHash ^ text.charCodeAt(i)) * 16777619;
+          }
+
+          let classHash = 2166136261;
+          const statefulEls = document.querySelectorAll(
+            'button, [role="button"], [role="tab"], [role="tabpanel"], section, dialog, [aria-expanded], [aria-selected], [aria-pressed], [aria-current], [data-state], details'
+          );
+          for (let i = 0; i < statefulEls.length && i < 120; i++) {
+            const el = statefulEls[i]!;
+            const sigStr = `${el.className ?? ''}|${el.getAttribute('aria-expanded') ?? ''}|${el.getAttribute('aria-selected') ?? ''}|${el.getAttribute('aria-pressed') ?? ''}|${el.getAttribute('aria-current') ?? ''}|${el.getAttribute('data-state') ?? ''}|${el.hasAttribute('hidden')}|${el.hasAttribute('open')}`;
+            for (let j = 0; j < sigStr.length; j++) {
+              classHash = (classHash ^ sigStr.charCodeAt(j)) * 16777619;
+            }
+          }
+
+          let scrollSum = Math.round(window.scrollY) + Math.round(window.scrollX);
+          const allContainers = document.querySelectorAll('main, section, div');
+          for (let i = 0; i < allContainers.length && i < 60; i++) {
+            const c = allContainers[i]!;
+            if (c.scrollHeight > c.clientHeight + 4) {
+              scrollSum += Math.round(c.scrollTop);
+            }
+          }
+
+          return {
+            url: location.href,
+            childCount: document.body?.querySelectorAll('*').length ?? 0,
+            textLen: text.length,
+            textHash: textHash >>> 0,
+            classHash: classHash >>> 0,
+            scrollY: Math.round(window.scrollY),
+            scrollX: Math.round(window.scrollX),
+            scrollSum,
+            openStates: document.querySelectorAll(
+              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
+            ).length,
+          };
+        })
+        .catch(() => ({
+          url: page.url(),
+          childCount: 0,
+          textLen: 0,
+          textHash: 0,
+          classHash: 0,
+          scrollY: 0,
+          scrollX: 0,
+          scrollSum: 0,
+          openStates: 0,
+        }));
 
     for (let rIdx = 0; rIdx < routesQueue.length && actionsExecuted.length < maxActions; rIdx++) {
       checkAborted(runController.signal);
@@ -675,6 +743,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           .goto(routeUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
           .catch(() => null);
         await waitForDomStability(page, 350, 1_500);
+        const navKey = toNavKey(page.url());
+        if (navKey) visitedNavTargets.add(navKey);
         if (!pagesVisited.includes(page.url())) {
           pagesVisited.push(page.url());
         }
@@ -747,6 +817,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             const list = Array.from(
               document.querySelectorAll('button, [role="button"], [role="tab"], summary, a[href]')
             );
+            const sigCounts = new Map<string, number>();
+            const pathKey = location.pathname || '/';
             return list
               .map((el) => {
                 const style = window.getComputedStyle(el);
@@ -767,13 +839,25 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                 const aria = (el.getAttribute('aria-label') ?? '').trim().slice(0, 60);
                 const href = (el.getAttribute('href') ?? '').trim();
                 const label = text || aria || href;
+                const baseKey = `${tag}|${label}`;
+                const nth = sigCounts.get(baseKey) ?? 0;
+                sigCounts.set(baseKey, nth + 1);
+                const alreadyActive =
+                  el.getAttribute('aria-selected') === 'true' ||
+                  el.getAttribute('aria-pressed') === 'true' ||
+                  el.getAttribute('aria-expanded') === 'true' ||
+                  el.getAttribute('aria-current') === 'page' ||
+                  el.getAttribute('aria-current') === 'true' ||
+                  el.getAttribute('data-state') === 'active' ||
+                  el.getAttribute('data-state') === 'open';
                 return {
-                  sig: `${tag}|${label}|${Math.round(r.left / 10)}|${Math.round(r.top / 10)}`,
+                  sig: `${pathKey}|${baseKey}|${nth}`,
                   tag,
                   typeAttr: el.getAttribute('type') ?? '',
                   roleAttr: el.getAttribute('role') ?? '',
                   label,
                   href,
+                  alreadyActive,
                   x: r.left + r.width / 2,
                   y: r.top + r.height / 2,
                 };
@@ -783,27 +867,26 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           })
           .catch(() => []);
 
-        const nextTarget = targets.find((t) => {
+        const eligibleTargets = targets.filter((t) => {
           if (!t.label || clickedSignatures.has(t.sig)) return false;
           if (isDestructiveLabel(`${t.label} ${t.href}`)) return false;
-          if (t.tag === 'a' && /^https?:\/\//i.test(t.href) && !t.href.startsWith(origin)) return false;
-          if (t.tag === 'a' && /^(mailto|tel|javascript):/i.test(t.href)) return false;
+          if (t.tag === 'a') {
+            if (/^https?:\/\//i.test(t.href) && !t.href.startsWith(origin)) return false;
+            if (/^(mailto|tel|javascript):/i.test(t.href)) return false;
+            const navKey = toNavKey(t.href, page.url());
+            if (!navKey || !navKey.startsWith(origin) || visitedNavTargets.has(navKey)) return false;
+          }
           return true;
         });
+
+        // Interact with in-page controls (buttons, tabs, summaries) before navigating via links
+        const nextTarget =
+          eligibleTargets.find((t) => t.tag !== 'a') ?? eligibleTargets[0];
 
         if (!nextTarget) break;
         clickedSignatures.add(nextTarget.sig);
 
-        const beforeState = await page
-          .evaluate(() => ({
-            url: location.href,
-            childCount: document.body?.querySelectorAll('*').length ?? 0,
-            textLen: document.body?.innerText?.length ?? 0,
-            openStates: document.querySelectorAll(
-              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
-            ).length,
-          }))
-          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+        const beforeState = await captureInteractionState();
         const errsBefore = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
         const reqBefore = totalRequestsObserved;
 
@@ -825,30 +908,28 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           worstInpMs = sampledInp;
         }
 
-        const afterState = await page
-          .evaluate(() => ({
-            url: location.href,
-            childCount: document.body?.querySelectorAll('*').length ?? 0,
-            textLen: document.body?.innerText?.length ?? 0,
-            openStates: document.querySelectorAll(
-              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
-            ).length,
-          }))
-          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+        const afterState = await captureInteractionState();
 
         const errsAfter = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
         const reqAfter = totalRequestsObserved;
 
         const isButtonLike = nextTarget.tag === 'button' || nextTarget.roleAttr === 'button';
+        const hadScrollChange =
+          Math.abs(afterState.scrollY - beforeState.scrollY) > 12 ||
+          Math.abs(afterState.scrollX - beforeState.scrollX) > 12 ||
+          Math.abs(afterState.scrollSum - beforeState.scrollSum) > 12;
         const hadNoEffect =
           afterState.url === beforeState.url &&
           afterState.childCount === beforeState.childCount &&
           Math.abs(afterState.textLen - beforeState.textLen) < 2 &&
+          afterState.textHash === beforeState.textHash &&
+          afterState.classHash === beforeState.classHash &&
           afterState.openStates === beforeState.openStates &&
+          !hadScrollChange &&
           errsAfter === errsBefore &&
           reqAfter === reqBefore;
 
-        if (isButtonLike && hadNoEffect && !deadSeen.has(nextTarget.sig)) {
+        if (isButtonLike && hadNoEffect && !nextTarget.alreadyActive && !deadSeen.has(nextTarget.sig)) {
           deadSeen.add(nextTarget.sig);
           deadControls.push({
             label: nextTarget.label,
@@ -861,17 +942,21 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         const statusNote =
           errsAfter > errsBefore
             ? ' [error triggered]'
-            : isButtonLike && hadNoEffect
+            : isButtonLike && hadNoEffect && !nextTarget.alreadyActive
               ? ' [no visible response]'
               : '';
         const actionDesc = `Clicked ${nextTarget.tag} "${nextTarget.label.slice(0, 34)}"${statusNote}`;
         actionsExecuted.push(actionDesc);
 
-        if (afterState.url !== beforeClickUrl && !pagesVisited.includes(afterState.url)) {
-          if (afterState.url.startsWith(origin)) {
-            pagesVisited.push(afterState.url);
-          } else {
-            await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+        if (afterState.url !== beforeClickUrl) {
+          const navKey = toNavKey(afterState.url);
+          if (navKey) visitedNavTargets.add(navKey);
+          if (!pagesVisited.includes(afterState.url)) {
+            if (afterState.url.startsWith(origin)) {
+              pagesVisited.push(afterState.url);
+            } else {
+              await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+            }
           }
         }
 
