@@ -1,0 +1,26 @@
+appId: com.probeqa.desktop
+productName: Probe
+copyright: Copyright © 2026 Probe QA
+electronVersion: "35.7.5"
+npmRebuild: false
+directories:
+  output: dist-win
+  buildResources: assets
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+win:
+  icon: assets/icon.ico
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Probe-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Probe

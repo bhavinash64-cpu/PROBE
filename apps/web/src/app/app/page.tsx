@@ -26,8 +26,13 @@ import {
 import { toast } from 'sonner';
 
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
+import {
+  useWorkspaceHealth,
+  useWorkspaceProjects,
+  useWorkspaceRuns,
+} from '@/lib/probe/queries';
 import { validateScanUrl } from '@/lib/probe/url';
-import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
+import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
 interface FeedFinding {
@@ -48,66 +53,57 @@ export default function OverviewPage() {
   const [launchMode, setLaunchMode] = useState<'cloud' | 'cli'>('cloud');
   const [urlError, setUrlError] = useState<string | null>(null);
 
-  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
-  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
-  const [health, setHealth] = useState<WorkspaceHealth | null>(null);
+  const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
+  const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
+  const { data: health = null } = useWorkspaceHealth();
+  const loading = pLoading || rLoading;
   const [recentFindings, setRecentFindings] = useState<FeedFinding[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
+  const completedIdsKey = useMemo(
+    () =>
+      completedRuns
+        .slice(0, 5)
+        .map((r) => r.id)
+        .join(','),
+    [completedRuns]
+  );
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/health').then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(
-        async ([pData, rData, hData]: [
-          { projects?: WorkspaceProject[] } | null,
-          { runs?: WorkspaceRun[] } | null,
-          WorkspaceHealth | null,
-        ]) => {
-          if (!active) return;
-          const loadedProjects = pData?.projects ?? [];
-          const loadedRuns = rData?.runs ?? [];
-          setProjects(loadedProjects);
-          setRuns(loadedRuns);
-          if (hData) setHealth(hData);
-          setLoading(false);
-
-          // Load real issues from the latest 5 completed reports (zero fabrication)
-          const completedIds = loadedRuns.filter((r) => r.status === 'completed').slice(0, 5);
-          const reports = await Promise.all(
-            completedIds.map(async (r) => {
-              const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/report`).catch(() => null);
-              if (!res?.ok) return null;
-              const payload = (await res.json()) as { report?: AuditReport };
-              return payload.report ?? null;
-            })
-          );
-          if (!active) return;
-          const items: FeedFinding[] = [];
-          for (const rep of reports) {
-            if (!rep) continue;
-            for (const iss of rep.issues) {
-              items.push({ runId: rep.runId, targetUrl: rep.targetUrl, issue: iss });
-            }
+    const ids = completedIdsKey ? completedIdsKey.split(',') : [];
+    if (ids.length === 0) {
+      setRecentFindings([]);
+      return;
+    }
+    Promise.all(
+      ids.map(async (id) => {
+        const res = await fetch(`/api/runs/${encodeURIComponent(id)}/report`).catch(() => null);
+        if (!res?.ok) return null;
+        const payload = (await res.json()) as { report?: AuditReport };
+        return payload.report ?? null;
+      })
+    )
+      .then((reports) => {
+        if (!active) return;
+        const items: FeedFinding[] = [];
+        for (const rep of reports) {
+          if (!rep) continue;
+          for (const iss of rep.issues) {
+            items.push({ runId: rep.runId, targetUrl: rep.targetUrl, issue: iss });
           }
-          const order = { critical: 0, warning: 1, polish: 2 } as const;
-          items.sort((a, b) => order[a.issue.severity] - order[b.issue.severity]);
-          setRecentFindings(items);
         }
-      )
-      .catch(() => {
-        if (active) setLoading(false);
-      });
+        const order = { critical: 0, warning: 1, polish: 2 } as const;
+        items.sort((a, b) => order[a.issue.severity] - order[b.issue.severity]);
+        setRecentFindings(items);
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [completedIdsKey]);
 
-  const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -22,7 +22,11 @@ import { useTheme, type Theme } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { DEFAULT_PREFERENCES, usePreferences } from '@/lib/probe/preferences';
-import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
+import {
+  useWorkspaceHealth,
+  useWorkspaceProjects,
+  useWorkspaceRuns,
+} from '@/lib/probe/queries';
 import { cn } from '@/lib/utils';
 
 type TabId = 'workspace' | 'ai' | 'appearance' | 'privacy' | 'account' | 'export';
@@ -47,32 +51,11 @@ function SettingsInner() {
   const tabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0]!;
 
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
-  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
-  const [health, setHealth] = useState<WorkspaceHealth | null>(null);
+  const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
+  const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
+  const { data: health = null } = useWorkspaceHealth();
+  const loading = pLoading || rLoading;
   const [exporting, setExporting] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/health').then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([pData, rData, hData]) => {
-        if (!active) return;
-        if (pData?.projects) setProjects(pData.projects);
-        if (rData?.runs) setRuns(rData.runs);
-        if (hData) setHealth(hData);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const visibleTabs = TABS.filter(
     (t) => !query.trim() || `${t.label} ${t.desc}`.toLowerCase().includes(query.trim().toLowerCase())

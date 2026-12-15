@@ -8,17 +8,20 @@ import { validateTargetUrl, type ExecutionMode, type Issue } from '@probe/schema
 import { runProbeScan } from '@probe/runner';
 import { buildCopyFixPrompt, normalizeAndScore } from '@probe/scoring';
 import { analyzeScreenshotWithVision } from '@probe/ai';
+import { reviewSourceDirectory } from '@probe/reviewer';
 import { clearCliCredentials, loadCliCredentials, saveCliCredentials } from './credentials.js';
 import { applyProposalsWithApproval, formatPatchBundle, mapIssuesToLocalRepo } from './repo-fixer.js';
 
 interface CliArgs {
-  command: 'scan' | 'login' | 'logout' | 'help';
+  command: 'scan' | 'review' | 'login' | 'logout' | 'help';
   url?: string;
   localOnly: boolean;
   noAi: boolean;
   stress: boolean;
   apply: boolean;
   approveLocal: boolean;
+  aiReview: boolean;
+  jsonOut: boolean;
   patchOut?: string;
   storageState?: string;
   repo?: string;
@@ -39,6 +42,8 @@ function parseArgs(argv: string[]): CliArgs {
       stress: false,
       apply: false,
       approveLocal: false,
+      aiReview: false,
+      jsonOut: false,
       failOn: 'none',
       maxActions: 18,
       maxPages: 3,
@@ -53,6 +58,9 @@ function parseArgs(argv: string[]): CliArgs {
   } else if (args[0] === 'logout') {
     command = 'logout';
     start = 1;
+  } else if (args[0] === 'review') {
+    command = 'review';
+    start = 1;
   } else if (args[0] === 'scan') {
     start = 1;
   }
@@ -63,6 +71,8 @@ function parseArgs(argv: string[]): CliArgs {
   let stress = false;
   let apply = false;
   let approveLocal = false;
+  let aiReview = false;
+  let jsonOut = false;
   let patchOut: string | undefined;
   let storageState: string | undefined;
   let repo: string | undefined;
@@ -85,6 +95,10 @@ function parseArgs(argv: string[]): CliArgs {
       apply = true;
     } else if (a === '--approve-local') {
       approveLocal = true;
+    } else if (a === '--ai') {
+      aiReview = true;
+    } else if (a === '--json') {
+      jsonOut = true;
     } else if (a === '--patch-out' && args[i + 1]) {
       patchOut = args[++i];
     } else if (a === '--storage-state' && args[i + 1]) {
@@ -109,7 +123,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { command, url, localOnly, noAi, stress, apply, approveLocal, patchOut, storageState, repo, output, upload, failOn, maxActions, maxPages };
+  return { command, url, localOnly, noAi, stress, apply, approveLocal, aiReview, jsonOut, patchOut, storageState, repo, output, upload, failOn, maxActions, maxPages };
 }
 
 function printHelp(): void {
@@ -118,6 +132,7 @@ Probe CLI — Find what breaks before your users do.
 
 Usage:
   probe scan <url> [options]
+  probe review [dir] [--ai] [--json]
   probe login [apiBaseUrl] [--approve-local]
   probe logout
 
@@ -208,6 +223,28 @@ async function main(): Promise<void> {
   }
   if (parsed.command === 'login') {
     await runLogin(parsed.url ?? 'http://localhost:3000', parsed.approveLocal);
+    return;
+  }
+  if (parsed.command === 'review') {
+    const targetDir = path.resolve(process.cwd(), parsed.url ?? '.');
+    const rev = await reviewSourceDirectory(targetDir, { aiReview: parsed.aiReview });
+    if (parsed.jsonOut) {
+      console.log(JSON.stringify(rev, null, 2));
+    } else {
+      console.log(`\nProbe Code Review  •  ${rev.targetName} (${rev.filesScanned} files, ${rev.linesScanned} lines)`);
+      console.log(`  Code Health Score : ${rev.overallScore}/100 (${rev.findings.length} finding(s))`);
+      if (rev.scoreCapApplied) console.log(`  Score Cap         : ${rev.scoreCapApplied}`);
+      for (const f of rev.findings.slice(0, 15)) {
+        console.log(`  [${f.severity.toUpperCase()}] ${f.filePath}:${f.line} — ${f.title}`);
+      }
+      if (parsed.output) {
+        await fs.writeFile(path.resolve(process.cwd(), parsed.output), JSON.stringify(rev, null, 2), 'utf8');
+      }
+    }
+    const hasCrit = rev.findings.some((f) => f.severity === 'critical');
+    const hasWarn = rev.findings.some((f) => f.severity === 'warning');
+    if (parsed.failOn === 'critical' && hasCrit) process.exit(1);
+    if (parsed.failOn === 'warning' && (hasCrit || hasWarn)) process.exit(1);
     return;
   }
   if (parsed.command === 'help' || !parsed.url) {

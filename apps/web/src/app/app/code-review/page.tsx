@@ -1,0 +1,459 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import type { CodeReviewFinding, CodeReviewReport } from '@probe/reviewer';
+import {
+  AlertTriangle,
+  Check,
+  ClipboardCopy,
+  Code2,
+  Download,
+  FileCode2,
+  FolderOpen,
+  Laptop,
+  Play,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { scoreTone } from '@/lib/probe/format';
+import { cn } from '@/lib/utils';
+
+declare global {
+  interface Window {
+    probeDesktop?: {
+      isDesktop: true;
+      getInfo: () => Promise<{ version: string; platform: string; arch: string; electronVersion: string }>;
+      pickFolder: () => Promise<string | null>;
+      runCodeReview: (
+        folderPath: string,
+        options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' }
+      ) => Promise<CodeReviewReport>;
+      setTheme: (theme: 'light' | 'dark') => Promise<void>;
+    };
+  }
+}
+
+const SAMPLE_SNIPPET = `'use client';
+import { useState } from 'react';
+
+export function CheckoutCard() {
+  const secret = process.env.STRIPE_SECRET_KEY;
+  const [status, setStatus] = useState('idle');
+
+  async function submitOrder() {
+    try {
+      const data = (await fetch('/api/checkout')).json();
+      setStatus(String(data));
+    } catch {}
+  }
+
+  return (
+    <div className="p-4">
+      <img src="/badge.png" />
+      <button onClick={() => {}}>Pay Now</button>
+    </div>
+  );
+}`;
+
+const SEV_BADGE: Record<CodeReviewFinding['severity'], string> = {
+  critical: 'border-destructive/30 bg-destructive/10 text-destructive',
+  warning: 'border-warning/30 bg-warning/10 text-warning',
+  polish: 'border-border bg-secondary text-muted-foreground',
+};
+
+export default function CodeReviewPage() {
+  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.probeDesktop?.isDesktop);
+
+  const [mode, setMode] = useState<'directory' | 'snippet'>('directory');
+  const [dirPath, setDirPath] = useState('.');
+  const [filename, setFilename] = useState('CheckoutCard.tsx');
+  const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
+  const [aiReview, setAiReview] = useState(false);
+  const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
+
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<CodeReviewReport | null>(null);
+  const [sevFilter, setSevFilter] = useState<'all' | 'critical' | 'warning' | 'polish'>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  async function handleBrowseDesktopFolder() {
+    if (!window.probeDesktop) return;
+    const picked = await window.probeDesktop.pickFolder();
+    if (picked) {
+      setDirPath(picked);
+      toast.success(`Selected folder: ${picked}`);
+    }
+  }
+
+  async function runReview() {
+    setRunning(true);
+    setError(null);
+    try {
+      let result: CodeReviewReport;
+      if (mode === 'directory' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
+        result = await window.probeDesktop.runCodeReview(dirPath.trim() || '.', {
+          aiReview,
+          aiProvider,
+        });
+      } else {
+        const res = await fetch('/api/code-review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            mode === 'directory'
+              ? { mode: 'directory', dirPath: dirPath.trim() || '.', aiReview, aiProvider }
+              : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: snippetCode, aiReview, aiProvider }
+          ),
+        });
+        const data = (await res.json()) as { report?: CodeReviewReport; message?: string };
+        if (!res.ok || !data.report) {
+          throw new Error(data.message ?? `Review failed (${res.status})`);
+        }
+        result = data.report;
+      }
+      setReport(result);
+      setSelectedId(result.findings[0]?.id ?? null);
+      toast.success(`Reviewed ${result.filesScanned} file(s) — Score ${result.overallScore}/100`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const visibleFindings = useMemo(() => {
+    if (!report) return [];
+    return report.findings.filter((f) => sevFilter === 'all' || f.severity === sevFilter);
+  }, [report, sevFilter]);
+
+  const selectedFinding =
+    visibleFindings.find((f) => f.id === selectedId) ?? visibleFindings[0] ?? null;
+
+  function downloadJson() {
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `probe-code-review-${report.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
+            Code Review &amp; Static Security Auditor
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Inspect repositories or snippets for credential leaks, client env exposure, SQL injection, dead handlers, SSR crashes, and accessibility gaps.
+          </p>
+        </div>
+
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs text-muted-foreground shrink-0">
+          <Laptop className="size-3.5 text-primary" />
+          {isDesktopApp ? 'Windows Desktop IPC Ready' : 'Local Workspace & Snippet Mode'}
+        </span>
+      </div>
+
+      {/* Controls Card */}
+      <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setMode('directory')}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                mode === 'directory' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <FolderOpen className="size-3.5" /> Project Directory
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('snippet')}
+              className={cn(
+                'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
+                mode === 'snippet' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Code2 className="size-3.5" /> Code Snippet / Diff
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Switch id="cr-ai-toggle" checked={aiReview} onCheckedChange={setAiReview} />
+              <Label htmlFor="cr-ai-toggle" className="text-xs font-medium flex items-center gap-1 cursor-pointer">
+                <Sparkles className="size-3.5 text-primary" /> NVIDIA / OpenRouter Deep Review
+              </Label>
+            </div>
+            {aiReview && (
+              <select
+                value={aiProvider}
+                onChange={(e) => setAiProvider(e.target.value as 'auto' | 'openrouter' | 'nvidia')}
+                aria-label="AI provider"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              >
+                <option value="auto">Auto (NVIDIA → OpenRouter)</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="nvidia">NVIDIA NIM</option>
+              </select>
+            )}
+          </div>
+        </div>
+
+        {mode === 'directory' ? (
+          <div className="space-y-2">
+            <Label htmlFor="cr-dir-input" className="text-xs font-medium">
+              Repository Folder Path (excludes .env*, private keys, node_modules, .next automatically)
+            </Label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="cr-dir-input"
+                type="text"
+                value={dirPath}
+                onChange={(e) => setDirPath(e.target.value)}
+                placeholder=". or C:\Users\...\my-app"
+                className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm text-foreground outline-hidden focus:border-ring"
+              />
+              {isDesktopApp && (
+                <Button type="button" variant="outline" onClick={handleBrowseDesktopFolder} className="h-10">
+                  <FolderOpen className="size-4" /> Browse Folder
+                </Button>
+              )}
+              <Button
+                type="button"
+                disabled={running}
+                onClick={runReview}
+                className="h-10 bg-primary px-5 text-primary-foreground"
+              >
+                <Play className="size-4" /> {running ? 'Reviewing...' : 'Run Code Review'}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <input
+                type="text"
+                value={filename}
+                onChange={(e) => setFilename(e.target.value)}
+                aria-label="Filename"
+                className="h-9 w-full sm:w-64 rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground"
+              />
+              <Button
+                type="button"
+                disabled={running || !snippetCode.trim()}
+                onClick={runReview}
+                className="h-9 bg-primary px-5 text-xs text-primary-foreground"
+              >
+                <Play className="size-3.5" /> {running ? 'Reviewing...' : 'Analyze Code Snippet'}
+              </Button>
+            </div>
+            <textarea
+              value={snippetCode}
+              onChange={(e) => setSnippetCode(e.target.value)}
+              rows={9}
+              spellCheck={false}
+              aria-label="Code snippet input"
+              className="w-full rounded-lg border border-input bg-terminal p-3 font-mono text-xs leading-relaxed text-terminal-foreground outline-hidden focus:border-ring"
+            />
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
+            {error}
+          </div>
+        )}
+      </section>
+
+      {/* Review Report Output */}
+      {report && (
+        <div className="space-y-5">
+          {report.scoreCapApplied && (
+            <div className="flex items-center gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive">
+              <ShieldAlert className="size-4 shrink-0" />
+              <span>
+                <strong className="font-semibold">Security Cap Applied:</strong> {report.scoreCapApplied}
+              </span>
+            </div>
+          )}
+
+          {/* Header Summary + Category Scores */}
+          <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+            <div className="rounded-xl border border-border bg-card p-5 shadow-soft flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Code Health Score</p>
+                <p
+                  className={cn(
+                    'tabular mt-2 text-4xl font-semibold tracking-tight',
+                    scoreTone(report.overallScore) === 'good'
+                      ? 'text-success'
+                      : scoreTone(report.overallScore) === 'warn'
+                        ? 'text-warning'
+                        : 'text-destructive'
+                  )}
+                >
+                  {report.overallScore}/100
+                </p>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                  {report.filesScanned} file(s) · {report.linesScanned} lines · {report.durationMs}ms
+                </p>
+              </div>
+              <Button type="button" variant="outline" onClick={downloadJson} className="mt-4 h-8 w-full text-xs">
+                <Download className="size-3.5" /> Export JSON Report
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {report.categoryScores.map((c) => (
+                <div key={c.category} className="rounded-xl border border-border bg-card p-4 shadow-soft">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-foreground">{c.label}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">{Math.round(c.weight * 100)}%</span>
+                  </div>
+                  <p className="tabular mt-2 font-mono text-2xl font-semibold text-foreground">{c.score}/100</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Filter Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">{report.summary}</p>
+            <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+              {(['all', 'critical', 'warning', 'polish'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSevFilter(s)}
+                  className={cn(
+                    'cursor-pointer rounded-md px-3 py-1 capitalize transition-colors',
+                    sevFilter === s ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Findings Split Inspector */}
+          {visibleFindings.length === 0 ? (
+            <div className="rounded-xl border border-border bg-card p-10 text-center space-y-2">
+              <Check className="mx-auto size-7 text-success" />
+              <p className="text-sm font-semibold text-foreground">Zero code review issues found</p>
+              <p className="text-xs text-muted-foreground">All inspected static security, reliability, and accessibility rules passed.</p>
+            </div>
+          ) : (
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
+              <div className="space-y-2">
+                {visibleFindings.map((f) => {
+                  const active = selectedFinding?.id === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSelectedId(f.id)}
+                      className={cn(
+                        'w-full cursor-pointer rounded-xl border p-3.5 text-left transition-colors',
+                        active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={cn('rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEV_BADGE[f.severity])}>
+                            {f.severity}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {f.filePath}:{f.line}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-muted-foreground">{f.ruleId}</span>
+                      </div>
+                      <p className="mt-1.5 text-sm font-semibold text-foreground">{f.title}</p>
+                      <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{f.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedFinding && (
+                <aside className="h-fit space-y-4 rounded-xl border border-border bg-card p-5 shadow-soft lg:sticky lg:top-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={cn('rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEV_BADGE[selectedFinding.severity])}>
+                      {selectedFinding.severity}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {Math.round(selectedFinding.confidence * 100)}% confidence
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">{selectedFinding.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{selectedFinding.description}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2 font-mono text-xs text-foreground">
+                    <FileCode2 className="size-3.5 shrink-0 text-primary" />
+                    <span className="truncate">
+                      {selectedFinding.filePath}:{selectedFinding.line}
+                    </span>
+                  </div>
+
+                  {selectedFinding.snippet && (
+                    <pre className="overflow-x-auto rounded-lg bg-terminal p-3 font-mono text-[11px] text-terminal-foreground">
+                      {selectedFinding.snippet}
+                    </pre>
+                  )}
+
+                  {selectedFinding.unifiedDiff && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Proposed Unified Diff
+                      </p>
+                      <pre className="overflow-x-auto rounded-lg border border-border bg-secondary/60 p-3 font-mono text-[11px] text-foreground">
+                        {selectedFinding.unifiedDiff}
+                      </pre>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Suggested Fix
+                    </p>
+                    <p className="text-xs leading-relaxed text-foreground">{selectedFinding.suggestedFix}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(selectedFinding.copyFixPrompt);
+                      toast.success('Copied Code Review Fix Prompt');
+                    }}
+                    className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    <ClipboardCopy className="size-3.5" /> Copy Fix Prompt
+                  </button>
+                </aside>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

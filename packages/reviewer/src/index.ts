@@ -1,0 +1,607 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { SeveritySchema, type Severity } from '@probe/schemas';
+
+const IGNORE_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.next',
+  'dist',
+  'build',
+  '.turbo',
+  'coverage',
+  'versions',
+  'out',
+]);
+
+const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.css', '.html']);
+const MAX_FILES = 350;
+const MAX_FILE_BYTES = 260_000;
+
+export type CodeReviewCategory = 'security' | 'reliability' | 'accessibility' | 'maintainability';
+
+export interface CodeReviewFinding {
+  id: string;
+  ruleId: string;
+  category: CodeReviewCategory;
+  severity: Severity;
+  title: string;
+  description: string;
+  filePath: string;
+  line: number;
+  snippet: string;
+  confidence: number;
+  source: 'static' | 'ai_review';
+  suggestedFix: string;
+  unifiedDiff?: string;
+  copyFixPrompt: string;
+}
+
+export interface CodeReviewReport {
+  id: string;
+  targetName: string;
+  reviewedAt: string;
+  durationMs: number;
+  filesScanned: number;
+  linesScanned: number;
+  overallScore: number;
+  scoreCapApplied?: string;
+  categoryScores: Array<{
+    category: CodeReviewCategory;
+    label: string;
+    score: number;
+    weight: number;
+  }>;
+  summary: string;
+  aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
+  aiTokens: number;
+  findings: CodeReviewFinding[];
+}
+
+export interface ReviewOptions {
+  aiReview?: boolean;
+  aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+  nvidiaApiKey?: string;
+  openRouterApiKey?: string;
+  maxFiles?: number;
+}
+
+const AiFindingSchema = z.object({
+  title: z.string().min(1),
+  description: z.string().min(1),
+  category: z.enum(['security', 'reliability', 'accessibility', 'maintainability']),
+  severity: SeveritySchema,
+  filePath: z.string().min(1),
+  line: z.number().int().positive().default(1),
+  confidence: z.number().min(0).max(1),
+  suggestedFix: z.string().min(1),
+});
+
+const AiCodeReviewSchema = z.object({
+  summary: z.string().min(1),
+  findings: z.array(AiFindingSchema),
+});
+
+function isSensitiveFilename(relPath: string): boolean {
+  const base = path.basename(relPath).toLowerCase();
+  if (base.startsWith('.env')) return true;
+  if (/\.(pem|key|crt|p12|pfx|secret)$/i.test(base)) return true;
+  return false;
+}
+
+function redactSecret(raw: string): string {
+  if (raw.length <= 10) return '[REDACTED]';
+  return `${raw.slice(0, 6)}...${raw.slice(-4)}`;
+}
+
+function makeFixPrompt(params: {
+  title: string;
+  severity: Severity;
+  filePath: string;
+  line: number;
+  snippet: string;
+  suggestedFix: string;
+}): string {
+  return [
+    `Fix this verified code review issue found by Probe:`,
+    `- Title: ${params.title}`,
+    `- Severity: ${params.severity.toUpperCase()}`,
+    `- File: ${params.filePath}:${params.line}`,
+    `- Code Snippet: ${params.snippet.trim().slice(0, 180)}`,
+    `- Recommended Fix: ${params.suggestedFix}`,
+    `- After applying the fix, preserve existing interfaces/tests and re-run Probe Code Review + typecheck.`,
+  ].join('\n');
+}
+
+export function reviewSingleFileContent(relPath: string, content: string): CodeReviewFinding[] {
+  const out: CodeReviewFinding[] = [];
+  const lines = content.split(/\r?\n/);
+  const norm = relPath.replace(/\\/g, '/');
+  const isClientComponent = /^['"]use client['"]/.test(content.trimStart());
+  const isTestFile = /\.(test|spec)\.[jt]sx?$/i.test(norm);
+
+  const push = (
+    ruleId: string,
+    category: CodeReviewCategory,
+    severity: Severity,
+    line: number,
+    title: string,
+    description: string,
+    suggestedFix: string,
+    confidence = 0.95,
+    unifiedDiff?: string
+  ) => {
+    const snippet = (lines[line - 1] ?? '').trim().slice(0, 220);
+    const id = `cr_${crypto.createHash('sha1').update(`${norm}:${line}:${ruleId}`).digest('hex').slice(0, 10)}`;
+    out.push({
+      id,
+      ruleId,
+      category,
+      severity,
+      title,
+      description,
+      filePath: norm,
+      line,
+      snippet,
+      confidence,
+      source: 'static',
+      suggestedFix,
+      ...(unifiedDiff ? { unifiedDiff } : {}),
+      copyFixPrompt: makeFixPrompt({ title, severity, filePath: norm, line, snippet, suggestedFix }),
+    });
+  };
+
+  // Oversized module maintainability check
+  if (!isTestFile && lines.length > 550) {
+    push(
+      'maint-oversized-module',
+      'maintainability',
+      'polish',
+      1,
+      `Large source module (${lines.length} lines)`,
+      `${norm} spans ${lines.length} lines, increasing review complexity and state coupling.`,
+      'Split cohesive sub-components or domain utilities into separate single-purpose modules.',
+      0.9
+    );
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const raw = lines[i] ?? '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+    // 1. Hardcoded secret literals in non-test source files
+    if (!isTestFile) {
+      const secretMatch = raw.match(
+        /(sk_live_[A-Za-z0-9]{16,}|sk-or-v1-[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA|EC|PRIVATE) KEY-----)/
+      );
+      if (secretMatch?.[1] && !/test|dummy|example|placeholder/i.test(raw)) {
+        const redacted = redactSecret(secretMatch[1]);
+        push(
+          'sec-hardcoded-secret',
+          'security',
+          'critical',
+          lineNum,
+          `Hardcoded private credential literal (${redacted})`,
+          `Detected literal secret token ${redacted} inside source code.`,
+          'Revoke/rotate the exposed token immediately and read it strictly via server-side environment variables.',
+          0.99
+        );
+      }
+    }
+
+    // 2. Private server env leak in "use client" module
+    if (isClientComponent) {
+      const envMatch = raw.match(/\bprocess\.env\.([A-Z0-9_]+)\b/);
+      if (envMatch?.[1] && !envMatch[1].startsWith('NEXT_PUBLIC_') && envMatch[1] !== 'NODE_ENV') {
+        push(
+          'sec-client-env-leak',
+          'security',
+          'critical',
+          lineNum,
+          `Private env variable "${envMatch[1]}" referenced in Client Component`,
+          `Client modules cannot safely read process.env.${envMatch[1]} and risk exposing secrets or resolving undefined.`,
+          `Move access to a server Route Handler / Server Component or pass only sanitized non-secret flags.`,
+          0.95
+        );
+      }
+    }
+
+    // 3. Dangerous DOM injection or dynamic eval
+    if (/\bdangerouslySetInnerHTML\b|\beval\s*\(|new\s+Function\s*\(/.test(raw)) {
+      push(
+        'sec-unsafe-html',
+        'security',
+        'warning',
+        lineNum,
+        'Unsafe HTML injection or dynamic code evaluation',
+        `Found ${raw.includes('dangerouslySetInnerHTML') ? 'dangerouslySetInnerHTML' : 'dynamic eval/Function'} call which can introduce XSS if input is unvalidated.`,
+        'Render structured JSX directly or sanitize untrusted HTML with DOMPurify before rendering.',
+        0.9
+      );
+    }
+
+    // 4. Raw SQL string interpolation
+    if (/(?:sql\.raw|\.query|\.execute)\s*\(\s*`[^`]*\$\{/.test(raw)) {
+      push(
+        'sec-sql-interpolation',
+        'security',
+        'critical',
+        lineNum,
+        'Unparameterized SQL template interpolation',
+        'SQL query interpolates dynamic expressions directly into a template string, creating SQL injection risk.',
+        'Use Drizzle ORM builders or parameterized placeholders instead of template interpolation.',
+        0.92
+      );
+    }
+
+    // 5. Swallowed empty catch block without intentional comment
+    if (/\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(raw)) {
+      push(
+        'rel-empty-catch',
+        'reliability',
+        'warning',
+        lineNum,
+        'Empty catch block silently swallows errors',
+        'An empty catch block hides runtime failures from logs and error boundaries.',
+        'Surface an actionable error state/log, or explicitly comment why ignoring this failure is safe.',
+        0.85
+      );
+    }
+
+    // 6. Unchecked (await fetch(...)).json() without response.ok check
+    if (/\(\s*await\s+fetch\s*\([^)]+\)\s*\)\.json\s*\(/.test(raw)) {
+      push(
+        'rel-unchecked-fetch-json',
+        'reliability',
+        'warning',
+        lineNum,
+        'Unchecked fetch().json() call bypasses HTTP status check',
+        'Calling .json() directly on await fetch(...) throws opaque parse errors on HTML 500/404 responses.',
+        'Assign `const res = await fetch(...)`, check `if (!res.ok) throw ...`, then parse JSON cleanly.',
+        0.9
+      );
+    }
+
+    // 7. Dead placeholder onClick={() => {}} handler
+    if (/onClick=\{\s*\(\s*\)\s*=>\s*\{\s*\}\s*\}/.test(raw)) {
+      push(
+        'rel-noop-handler',
+        'reliability',
+        'warning',
+        lineNum,
+        'Dead no-op button handler: onClick={() => {}}',
+        'Control renders an interactive click handler whose body is empty.',
+        'Implement the real click action or disable/remove the placeholder control.',
+        0.95
+      );
+    }
+
+    // 8. Missing alt text on <img>
+    if (/<img\s+/i.test(raw) && !/\balt\s*=/.test(raw) && raw.includes('>')) {
+      const fixed = raw.replace(/<img\s+/i, '<img alt="" ');
+      const diff = `--- a/${norm}\n+++ b/${norm}\n@@ -${lineNum},1 +${lineNum},1 @@\n-${raw}\n+${fixed}`;
+      push(
+        'a11y-img-alt',
+        'accessibility',
+        'warning',
+        lineNum,
+        'Image element missing alt attribute',
+        '<img> lacks an alt attribute required for screen readers.',
+        'Add meaningful alt text (or alt="" for purely decorative images).',
+        0.96,
+        diff
+      );
+    }
+
+    // 9. Unprotected SSR localStorage/sessionStorage read outside effect/window guard
+    if (
+      /\.(tsx|jsx|ts|js)$/.test(norm) &&
+      !isTestFile &&
+      /\b(?:localStorage|sessionStorage)\./.test(raw) &&
+      !/typeof\s+window|useEffect/.test(content.slice(Math.max(0, content.indexOf(raw) - 240), content.indexOf(raw) + raw.length))
+    ) {
+      push(
+        'perf-ssr-storage',
+        'reliability',
+        'warning',
+        lineNum,
+        'Unchecked Web Storage access risks SSR ReferenceError',
+        'Accessing localStorage/sessionStorage without checking `typeof window !== "undefined"` or inside `useEffect` crashes SSR.',
+        'Move storage access inside `useEffect` or guard with `typeof window !== "undefined"`.',
+        0.82
+      );
+    }
+  }
+
+  return out;
+}
+
+async function collectDirectoryFiles(rootDir: string, limit = MAX_FILES): Promise<Array<{ relPath: string; content: string; lines: number }>> {
+  const collected: Array<{ relPath: string; content: string; lines: number }> = [];
+
+  async function walk(dir: string): Promise<void> {
+    if (collected.length >= limit) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const ent of entries) {
+      if (collected.length >= limit) break;
+      const full = path.join(dir, ent.name);
+      const rel = path.relative(rootDir, full);
+      if (ent.isDirectory()) {
+        if (!IGNORE_DIRS.has(ent.name)) await walk(full);
+      } else if (ent.isFile()) {
+        if (isSensitiveFilename(rel)) continue;
+        if (!CODE_EXT.has(path.extname(ent.name).toLowerCase())) continue;
+        const stat = await fs.stat(full).catch(() => null);
+        if (!stat || stat.size > MAX_FILE_BYTES) continue;
+        const content = await fs.readFile(full, 'utf8').catch(() => '');
+        if (content) {
+          collected.push({
+            relPath: rel.replace(/\\/g, '/'),
+            content,
+            lines: content.split(/\r?\n/).length,
+          });
+        }
+      }
+    }
+  }
+
+  await walk(path.resolve(rootDir));
+  return collected;
+}
+
+async function runAiCodeReview(params: {
+  snippets: Array<{ relPath: string; content: string }>;
+  provider: 'auto' | 'openrouter' | 'nvidia';
+  nvidiaKey?: string;
+  openRouterKey?: string;
+}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number }> {
+  const nvidiaKey = params.nvidiaKey ?? process.env.NVIDIA_API_KEY;
+  const openRouterKey = params.openRouterKey ?? process.env.OPENROUTER_API_KEY;
+  if ((!nvidiaKey && !openRouterKey) || params.snippets.length === 0) {
+    return { findings: [], tokens: 0 };
+  }
+
+  const prompt = [
+    `You are Probe's Staff Security & Code Reviewer. Review ONLY the sanitized code excerpts below.`,
+    `Identify genuine concurrency races, security risks, null dereferences, or UX bugs.`,
+    `Ignore formatting preferences and avoid inventing files/lines that are not shown.`,
+    `Return strict JSON: { "summary": string, "findings": [{ "title": string, "description": string, "category": "security"|"reliability"|"accessibility"|"maintainability", "severity": "critical"|"warning"|"polish", "filePath": string, "line": number, "confidence": number, "suggestedFix": string }] }.`,
+    ``,
+    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, 3_600)}`),
+  ].join('\n\n');
+
+  const tryCall = async (
+    prov: 'nvidia' | 'openrouter',
+    endpoint: string,
+    apiKey: string,
+    model: string
+  ) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          messages: [{ role: 'user', content: prompt }],
+          ...(prov === 'openrouter' ? { response_format: { type: 'json_object' } } : {}),
+        }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const raw = (data.choices?.[0]?.message?.content ?? '').trim();
+      const sIdx = raw.indexOf('{');
+      const eIdx = raw.lastIndexOf('}');
+      if (sIdx < 0 || eIdx <= sIdx) return null;
+      const parsed = AiCodeReviewSchema.safeParse(JSON.parse(raw.slice(sIdx, eIdx + 1)));
+      if (!parsed.success) return null;
+
+      const tokens = (data.usage?.prompt_tokens ?? 0) + (data.usage?.completion_tokens ?? 0);
+      const findings: CodeReviewFinding[] = parsed.data.findings
+        .filter((f) => f.confidence >= 0.75)
+        .map((f, idx) => ({
+          id: `crai_${idx}_${crypto.createHash('sha1').update(`${f.filePath}:${f.title}`).digest('hex').slice(0, 8)}`,
+          ruleId: 'ai-deep-review',
+          category: f.category,
+          severity: f.severity,
+          title: f.title,
+          description: f.description,
+          filePath: f.filePath,
+          line: f.line,
+          snippet: '',
+          confidence: f.confidence,
+          source: 'ai_review',
+          suggestedFix: f.suggestedFix,
+          copyFixPrompt: makeFixPrompt({
+            title: f.title,
+            severity: f.severity,
+            filePath: f.filePath,
+            line: f.line,
+            snippet: f.description,
+            suggestedFix: f.suggestedFix,
+          }),
+        }));
+
+      return { summary: parsed.data.summary, findings, provider: prov, tokens };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (params.provider !== 'openrouter' && nvidiaKey) {
+    const res = await tryCall(
+      'nvidia',
+      'https://integrate.api.nvidia.com/v1/chat/completions',
+      nvidiaKey,
+      process.env.NVIDIA_CODE_MODEL ?? 'meta/llama-3.1-70b-instruct'
+    );
+    if (res) return res;
+  }
+  if (params.provider !== 'nvidia' && openRouterKey) {
+    const res = await tryCall(
+      'openrouter',
+      'https://openrouter.ai/api/v1/chat/completions',
+      openRouterKey,
+      process.env.OPENROUTER_CODE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
+    );
+    if (res) return res;
+  }
+  return { findings: [], tokens: 0 };
+}
+
+function finalizeReport(params: {
+  targetName: string;
+  startedAt: number;
+  filesScanned: number;
+  linesScanned: number;
+  findings: CodeReviewFinding[];
+  aiSummary?: string;
+  aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
+  aiTokens: number;
+}): CodeReviewReport {
+  const weights: Array<{ category: CodeReviewCategory; label: string; weight: number }> = [
+    { category: 'security', label: 'Security', weight: 0.35 },
+    { category: 'reliability', label: 'Reliability', weight: 0.35 },
+    { category: 'accessibility', label: 'Accessibility', weight: 0.15 },
+    { category: 'maintainability', label: 'Maintainability', weight: 0.15 },
+  ];
+
+  const categoryScores = weights.map((w) => {
+    const items = params.findings.filter((f) => f.category === w.category);
+    let score = 100;
+    for (const f of items) {
+      score -= f.severity === 'critical' ? 24 : f.severity === 'warning' ? 9 : 3;
+    }
+    return { ...w, score: Math.max(0, Math.min(100, score)) };
+  });
+
+  let overallScore = Math.round(categoryScores.reduce((sum, c) => sum + c.score * c.weight, 0));
+  let scoreCapApplied: string | undefined;
+  if (params.findings.some((f) => f.category === 'security' && f.severity === 'critical') && overallScore > 59) {
+    overallScore = 59;
+    scoreCapApplied = 'Capped at 59 due to critical security vulnerability or secret exposure.';
+  }
+
+  return {
+    id: `rev_${crypto.randomBytes(6).toString('hex')}`,
+    targetName: params.targetName,
+    reviewedAt: new Date().toISOString(),
+    durationMs: Date.now() - params.startedAt,
+    filesScanned: params.filesScanned,
+    linesScanned: params.linesScanned,
+    overallScore,
+    ...(scoreCapApplied ? { scoreCapApplied } : {}),
+    categoryScores,
+    summary:
+      params.aiSummary ??
+      `Reviewed ${params.filesScanned} file(s) (${params.linesScanned} lines); identified ${params.findings.length} finding(s).`,
+    aiProviderUsed: params.aiProviderUsed ?? 'skipped',
+    aiTokens: params.aiTokens,
+    findings: params.findings,
+  };
+}
+
+export async function reviewSourceDirectory(
+  rootDir: string,
+  options?: ReviewOptions
+): Promise<CodeReviewReport> {
+  const startedAt = Date.now();
+  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES);
+  const allFindings: CodeReviewFinding[] = [];
+  let linesScanned = 0;
+
+  for (const f of files) {
+    linesScanned += f.lines;
+    allFindings.push(...reviewSingleFileContent(f.relPath, f.content));
+  }
+
+  let aiSummary: string | undefined;
+  let aiProviderUsed: 'nvidia' | 'openrouter' | 'skipped' = 'skipped';
+  let aiTokens = 0;
+
+  if (options?.aiReview) {
+    const flaggedPaths = new Set(allFindings.map((f) => f.filePath));
+    const priorityFiles = [
+      ...files.filter((f) => flaggedPaths.has(f.relPath)),
+      ...files.filter((f) => !flaggedPaths.has(f.relPath)),
+    ].slice(0, 3);
+
+    const ai = await runAiCodeReview({
+      snippets: priorityFiles,
+      provider: options.aiProvider ?? 'auto',
+      nvidiaKey: options.nvidiaApiKey,
+      openRouterKey: options.openRouterApiKey,
+    });
+    if (ai.provider) aiProviderUsed = ai.provider;
+    aiSummary = ai.summary;
+    aiTokens = ai.tokens;
+    allFindings.push(...ai.findings);
+  }
+
+  const order: Record<Severity, number> = { critical: 0, warning: 1, polish: 2 };
+  allFindings.sort((a, b) => order[a.severity] - order[b.severity]);
+
+  return finalizeReport({
+    targetName: path.basename(path.resolve(rootDir)) || rootDir,
+    startedAt,
+    filesScanned: files.length,
+    linesScanned,
+    findings: allFindings,
+    aiSummary,
+    aiProviderUsed,
+    aiTokens,
+  });
+}
+
+export async function reviewCodeSnippet(params: {
+  filename: string;
+  code: string;
+  options?: ReviewOptions;
+}): Promise<CodeReviewReport> {
+  const startedAt = Date.now();
+  const linesScanned = params.code.split(/\r?\n/).length;
+  const findings = reviewSingleFileContent(params.filename, params.code);
+
+  let aiSummary: string | undefined;
+  let aiProviderUsed: 'nvidia' | 'openrouter' | 'skipped' = 'skipped';
+  let aiTokens = 0;
+
+  if (params.options?.aiReview) {
+    const ai = await runAiCodeReview({
+      snippets: [{ relPath: params.filename, content: params.code }],
+      provider: params.options.aiProvider ?? 'auto',
+      nvidiaKey: params.options.nvidiaApiKey,
+      openRouterKey: params.options.openRouterApiKey,
+    });
+    if (ai.provider) aiProviderUsed = ai.provider;
+    aiSummary = ai.summary;
+    aiTokens = ai.tokens;
+    findings.push(...ai.findings);
+  }
+
+  return finalizeReport({
+    targetName: params.filename,
+    startedAt,
+    filesScanned: 1,
+    linesScanned,
+    findings,
+    aiSummary,
+    aiProviderUsed,
+    aiTokens,
+  });
+}

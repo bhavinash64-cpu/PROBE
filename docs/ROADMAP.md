@@ -36,6 +36,8 @@
 - [x] Marketing landing page (`/`) + trust pages (`/privacy`, `/terms`, `/bot`) built
 - [x] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — complete replacement of `r2-shell` chat clone with original Light-first + Dark `PrecisionShell` (`248px`/`72px` collapsible sidebar, `Cmd/Ctrl+K` command palette, mobile Sheet drawer), Overview Command Deck, 4-section New Scan, Live Multi-Agent Browser Workstation (up to 7 isolated SSE sessions), 3-tab Split-Panel Report & Inspector, Projects Card/Table views, History Before/After Delta Comparator, CLI Pairing Workbench, and 6-tab Settings
 - [x] Real background Playwright + OpenRouter / NVIDIA vision critique dispatch via `POST /api/runs` → SSE live stream & persisted Neon screenshot artifacts (`/api/runs/[id]/artifacts/[artifactId]`)
+- [x] Static + AI Code Review engine (`packages/reviewer`, `POST /api/code-review`, `/app/code-review`, CLI `probe review`) & `@tanstack/react-query` cached workspace hooks (`apps/web/src/lib/probe/queries.ts`)
+- [x] Native Windows Electron Desktop App (`apps/desktop` → `Probe.exe` + `Probe-Setup-0.1.0.exe` NSIS installer with frameless Light/Dark titleBarOverlay, tray, native folder picker, & local code/browser IPC)
 
 ## Phase 4 — Probe CLI (Engine & Pairing Complete; Registry Publish Pending)
 - [x] `packages/cli` (`@probe/cli`) runnable against `localhost` with zero tunnel (`96 → 100/100` live self-audit + `npm pack --dry-run` verified)

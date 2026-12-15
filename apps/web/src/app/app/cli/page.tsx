@@ -29,6 +29,12 @@ const INSTALL = [
 
 const FLAG_EXAMPLES = [
   {
+    flag: 'review . --ai',
+    title: 'Static + AI Code Reviewer (NVIDIA / OpenRouter)',
+    desc: 'Audits local TypeScript, React, Next.js, and API files for secrets, XSS/SQLi risks, async bugs, and dead handlers.',
+    code: 'npx @probe/cli review . --ai',
+  },
+  {
     flag: '--local-only',
     title: 'Zero Telemetry Local Audit',
     desc: 'Runs Playwright completely on your machine without uploading anything to the cloud.',
@@ -133,13 +139,22 @@ function CliInner() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
-          CLI &amp; Code Fixer
-        </h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Inspect <code className="rounded bg-secondary px-1 py-0.5 font-mono text-xs text-foreground">localhost</code> behind firewalls with zero public tunnels, correlate bugs to source files, and pair device sessions cleanly.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
+            CLI &amp; Code Fixer
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Inspect <code className="rounded bg-secondary px-1 py-0.5 font-mono text-xs text-foreground">localhost</code> behind firewalls with zero public tunnels, review local source code cleanly, and pair device sessions.
+          </p>
+        </div>
+        <a
+          href="/app/code-review"
+          className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-secondary px-3 text-xs font-medium text-foreground transition hover:bg-tertiary"
+        >
+          <FileCode2 className="size-3.5 text-primary" />
+          Open Web Code Reviewer
+        </a>
       </div>
 
       {/* Live Device Pairing + Terminal Intro */}

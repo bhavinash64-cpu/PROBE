@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@probe/ai": "*",
+    "@probe/reviewer": "*",
     "@probe/runner": "*",
     "@probe/schemas": "*",
     "@probe/scoring": "*"
