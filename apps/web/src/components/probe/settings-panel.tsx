@@ -22,7 +22,7 @@ const SECTIONS: { id: SettingsSection; label: string; hint?: string; icon: Lucid
   { id: "scans", label: "Scan preferences", icon: ScanSearch, group: "Workspace", words: "devices desktop mobile depth ai suggestions notify" },
   { id: "privacy", label: "Privacy", icon: ShieldCheck, group: "Workspace", words: "screenshots redact secrets usage data retention" },
   { id: "account", label: "Your account", hint: "Not signed in", icon: User, group: "You", words: "name email sign in profile team" },
-  { id: "app", label: "This app", hint: "Runs on sample data", icon: FlaskConical, group: "Probe", words: "shortcuts keyboard install desktop about" },
+  { id: "app", label: "This app", hint: "Neon PG live", icon: FlaskConical, group: "Probe", words: "shortcuts keyboard install desktop about" },
 ];
 const SUBTITLE: Record<SettingsSection, string> = {
   appearance: "Choose how Probe looks.",

@@ -1,181 +1,247 @@
-"use client";
+'use client';
 
-import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Check, CircleDashed, FileText, Gauge, Globe, ListChecks, Loader2, Network, Pause, Play, RotateCcw, Sparkles, TerminalSquare, Wrench, X } from "lucide-react";
+import { useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Cloud,
+  Gauge,
+  Globe,
+  Laptop,
+  Monitor,
+  Power,
+  RotateCw,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react';
 
-import { useReducedMotion } from "@/components/probe/fx";
-import { MissionComposer } from "@/components/probe/workbench/mission-composer";
-import { agentSessionQuery } from "@/lib/probe/queries";
-import type { AgentTone, AgentTool } from "@/lib/probe/types";
-import { cn } from "@/lib/utils";
+import { ProbeMark } from '@/components/probe/logo';
+import { MissionComposer } from '@/components/probe/workbench/mission-composer';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 
-const TOOL_ICON: Record<AgentTool, typeof Globe> = { browser: Globe, console: TerminalSquare, network: Network, vitals: Gauge, report: FileText };
-const TOOL_LABEL: Record<AgentTool, string> = { browser: "Browser", console: "Console", network: "Network", vitals: "Speed", report: "Report" };
-const TONE: Record<AgentTone, string> = { info: "text-muted-foreground", ok: "text-success", warn: "text-warning", bad: "text-destructive" };
+type EnvMode = 'auto' | 'cloud' | 'local' | 'desktop' | 'mobile' | 'off';
 
-const iconButton =
-  "flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5";
+const ENV_TILES: Array<{
+  id: EnvMode;
+  label: string;
+  sub: string;
+  icon: typeof Monitor;
+}> = [
+  { id: 'auto', label: 'Auto', sub: 'Smart pick', icon: Sparkles },
+  { id: 'cloud', label: 'Cloud Safe', sub: 'Isolated', icon: Cloud },
+  { id: 'local', label: 'Local CLI', sub: 'No tunnel', icon: Terminal },
+  { id: 'desktop', label: 'Desktop', sub: '1440×900', icon: Monitor },
+  { id: 'mobile', label: 'Mobile', sub: '390×844', icon: Smartphone },
+  { id: 'off', label: 'Off', sub: 'Paused', icon: Power },
+];
 
-/** Side panel that replays the agent's latest run: its plan, each action, and what it produced. */
-export function AgentPanel({ onClose, className }: { onClose?: () => void; className?: string }) {
-  const { data: session } = useSuspenseQuery(agentSessionQuery);
-  const reduced = useReducedMotion();
-  const total = session?.log.length ?? 0;
-  const [cursor, setCursor] = useState(0);
-  const [playing, setPlaying] = useState(true);
-  const logRef = useRef<HTMLOListElement | null>(null);
-  const done = cursor >= total;
+const iconBtn =
+  'flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring [&_svg]:size-3.5';
 
-  // With reduced motion the run is shown finished instead of replayed.
-  useEffect(() => {
-    if (reduced) setCursor(total);
-  }, [reduced, total]);
-
-  useEffect(() => {
-    if (!playing || reduced || done) return;
-    const timer = window.setTimeout(() => setCursor((c) => c + 1), cursor === 0 ? 700 : 1100);
-    return () => window.clearTimeout(timer);
-  }, [playing, reduced, done, cursor]);
-
-  useEffect(() => {
-    const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [cursor]);
-
-  const state = done ? "Done" : playing ? "Working" : "Paused";
+/**
+ * Right-hand native desktop "Probe Browser" panel (inspired by r2 computer panel).
+ * Shows active execution environment, live viewport preview frame, and action budget.
+ */
+export function AgentPanel({
+  onClose,
+  className,
+}: {
+  onClose?: () => void;
+  className?: string;
+}) {
+  const [env, setEnv] = useState<EnvMode>('auto');
+  const [budgetMax, setBudgetMax] = useState(25);
+  const currentTile = ENV_TILES.find((t) => t.id === env) ?? ENV_TILES[0]!;
+  const isOff = env === 'off';
+  const isMobile = env === 'mobile';
 
   return (
-    <aside className={cn("flex min-h-0 w-full flex-col bg-sidebar", className)} aria-label="Probe agent">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="flex size-6 items-center justify-center rounded-md bg-brand text-primary-foreground">
-          <Sparkles className="size-3.5" />
+    <aside
+      className={cn('flex min-h-0 w-full flex-col bg-background', className)}
+      aria-label="Probe Browser"
+    >
+      {/* Header */}
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+        <span className="flex size-6 items-center justify-center rounded-full border border-border bg-surface text-foreground">
+          <Laptop className="size-3.5" />
         </span>
-        <span className="text-sm font-semibold">Agent</span>
-        <span className={cn("inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium", done ? "text-success" : "text-muted-foreground")} role="status">
-          <span className={cn("size-1.5 rounded-full", done ? "bg-success" : playing ? "animate-pulse bg-primary" : "bg-warning")} />
-          {state}
-        </span>
-        <div className="ml-auto flex items-center gap-0.5">
-          {session && !done ? (
-            <button type="button" className={iconButton} onClick={() => setPlaying((p) => !p)} aria-label={playing ? "Pause the replay" : "Resume the replay"}>
-              {playing ? <Pause /> : <Play />}
-            </button>
-          ) : null}
-          {session && done ? (
-            <button
-              type="button"
-              className={iconButton}
-              onClick={() => {
-                setCursor(0);
-                setPlaying(true);
-              }}
-              aria-label="Replay this run"
-            >
-              <RotateCcw />
-            </button>
-          ) : null}
-          {onClose ? (
-            <button type="button" className={iconButton} onClick={onClose} aria-label="Hide the agent panel">
-              <X />
-            </button>
-          ) : null}
+        <span className="text-sm font-semibold tracking-tight">Probe Browser</span>
+        <span
+          className={cn(
+            'ml-1 size-1.5 rounded-full',
+            isOff ? 'bg-muted-foreground/40' : 'bg-success'
+          )}
+          aria-hidden="true"
+        />
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className={cn(iconBtn, 'ml-auto')}
+            aria-label="Hide Probe Browser"
+          >
+            <X />
+          </button>
+        ) : null}
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        {/* Live Viewport Frame */}
+        <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="flex min-h-[168px] flex-col items-center justify-center p-4 text-center">
+            {isOff ? (
+              <>
+                <Power className="size-6 text-muted-foreground/60" />
+                <p className="mt-2.5 text-xs text-muted-foreground">
+                  Browser is paused. Switch mode below to inspect pages.
+                </p>
+              </>
+            ) : (
+              <div
+                className={cn(
+                  'mx-auto flex flex-col items-center justify-center rounded-xl border border-border bg-background p-4 shadow-soft transition-all',
+                  isMobile ? 'w-[126px] h-[142px]' : 'w-full h-[132px]'
+                )}
+              >
+                <ProbeMark size={26} className="text-foreground/80" />
+                <p className="mt-2.5 text-xs font-medium text-foreground">All clear</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {currentTile.label} · {currentTile.sub}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Pill Browser Chrome */}
+          <div className="flex items-center gap-1 border-t border-border bg-background px-2.5 py-2">
+            <span className="flex size-6 items-center justify-center rounded-full text-muted-foreground/60">
+              <ArrowLeft className="size-3" />
+            </span>
+            <span className="flex size-6 items-center justify-center rounded-full text-muted-foreground/60">
+              <ArrowRight className="size-3" />
+            </span>
+            <span className="flex size-6 items-center justify-center rounded-full text-muted-foreground/60">
+              <RotateCw className="size-3" />
+            </span>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground">
+              <Globe className="size-3 shrink-0" />
+              <span className="truncate">
+                {env === 'local' ? 'localhost:3000' : 'Ready for URL'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 2×3 Execution Environment Grid */}
+        <section>
+          <h3 className="px-0.5 text-xs font-semibold text-foreground">Where Probe runs</h3>
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
+            {ENV_TILES.map((tile) => {
+              const active = env === tile.id;
+              return (
+                <button
+                  key={tile.id}
+                  type="button"
+                  onClick={() => setEnv(tile.id)}
+                  className={cn(
+                    'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-center transition-all focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
+                    active
+                      ? 'border-foreground bg-accent text-foreground shadow-soft'
+                      : 'border-border bg-card text-muted-foreground hover:bg-surface hover:text-foreground'
+                  )}
+                >
+                  <tile.icon className="size-4" />
+                  <span className="text-[11px] font-medium leading-tight">{tile.label}</span>
+                  <span className="text-[9.5px] leading-tight opacity-70">{tile.sub}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2.5 px-0.5 text-[11px] leading-relaxed text-muted-foreground">
+            {env === 'local'
+              ? 'Runs Playwright locally with zero tunnels. Ideal for localhost:3000 / 5173.'
+              : env === 'cloud'
+                ? 'Isolated read-only Safe Mode container with SSRF protection.'
+                : env === 'off'
+                  ? 'No browser sessions launched until re-enabled.'
+                  : 'Automatically picks Safe Mode for public URLs or CLI for localhost.'}
+          </p>
+        </section>
+
+        {/* Quick Links */}
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card text-xs">
+          <Link
+            href="/app/new-scan"
+            className="flex items-center justify-between px-3.5 py-2.5 hover:bg-surface transition-colors"
+          >
+            <span className="flex items-center gap-2 font-medium text-foreground">
+              <ShieldCheck className="size-3.5 text-muted-foreground" />
+              Safe Mode rules
+            </span>
+            <ArrowRight className="size-3.5 text-muted-foreground" />
+          </Link>
+          <Link
+            href="/app/cli"
+            className="flex items-center justify-between px-3.5 py-2.5 hover:bg-surface transition-colors"
+          >
+            <span className="flex items-center gap-2 font-medium text-foreground">
+              <Terminal className="size-3.5 text-muted-foreground" />
+              Localhost CLI setup
+            </span>
+            <ArrowRight className="size-3.5 text-muted-foreground" />
+          </Link>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-        {session ? (
-          <>
-            <p className="text-center text-[11px] text-muted-foreground">Replay of the latest sample run</p>
-            <div className="ml-8 rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm text-primary-foreground shadow-soft">{session.mission}</div>
-
-            <section className="overflow-hidden rounded-xl border border-border bg-card">
-              <header className="flex items-center gap-2 border-b border-border px-3 py-2">
-                <ListChecks className="size-3.5 text-primary" />
-                <h3 className="text-xs font-semibold">Plan</h3>
-                <span className="tabular ml-auto text-[11px] text-muted-foreground">
-                  {session.steps.filter((s) => cursor >= s.doneAt).length}/{session.steps.length}
-                </span>
-              </header>
-              <div className="h-0.5 bg-muted">
-                <div className="h-full bg-brand transition-[width] duration-700 ease-out" style={{ width: `${total ? (Math.min(cursor, total) / total) * 100 : 0}%` }} />
-              </div>
-              <ol className="space-y-2 p-3">
-                {session.steps.map((step, i) => {
-                  const complete = cursor >= step.doneAt;
-                  const active = !complete && cursor >= (session.steps[i - 1]?.doneAt ?? 0);
-                  return (
-                    <li key={step.id} className={cn("flex items-start gap-2 text-[13px] transition-colors", complete ? "text-foreground" : active ? "text-foreground" : "text-muted-foreground")}>
-                      <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-                        {complete ? (
-                          <span className="flex size-4 items-center justify-center rounded-full bg-success/15 text-success">
-                            <Check className="size-3" />
-                          </span>
-                        ) : active ? (
-                          <Loader2 className={cn("size-3.5 text-primary", playing && "animate-spin")} />
-                        ) : (
-                          <CircleDashed className="size-3.5" />
-                        )}
-                      </span>
-                      <span className={cn(complete && "line-through decoration-muted-foreground/40")}>{step.label}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-
-            <section className="overflow-hidden rounded-xl border border-border bg-terminal">
-              <header className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
-                <TerminalSquare className="size-3.5 text-terminal-muted" />
-                <h3 className="text-xs font-semibold text-terminal-foreground">Activity</h3>
-                {!done ? <span className="ml-auto size-1.5 animate-blink rounded-full bg-terminal-ok" aria-hidden="true" /> : null}
-              </header>
-              <ol ref={logRef} className="max-h-60 min-h-24 space-y-1.5 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed" aria-live="off">
-                {session.log.slice(0, cursor).map((line) => {
-                  const Icon = TOOL_ICON[line.tool];
-                  return (
-                    <li key={line.id} className="flex animate-rise items-start gap-2 text-terminal-foreground">
-                      <Icon className={cn("mt-0.5 size-3.5 shrink-0", line.tone === "bad" ? "text-terminal-bad" : line.tone === "warn" ? "text-terminal-warn" : line.tone === "ok" ? "text-terminal-ok" : "text-terminal-muted")} />
-                      <span className="min-w-0 break-words">
-                        <span className="text-terminal-muted">{TOOL_LABEL[line.tool]} </span>
-                        {line.text}
-                      </span>
-                    </li>
-                  );
-                })}
-                {cursor === 0 ? <li className="text-terminal-muted">Starting…</li> : null}
-              </ol>
-            </section>
-
-            {done ? (
-              <section className="animate-rise space-y-2">
-                <h3 className="px-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Produced</h3>
-                {session.artifacts.map((a) => (
-                  <Link
-                    key={a.id}
-                    href={`/app/reports/${a.scanId}`}
-                    className="group flex items-center gap-3 rounded-xl border border-border bg-card p-3 transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lift focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">{a.kind === "report" ? <FileText className="size-4" /> : <Wrench className="size-4" />}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{a.title}</span>
-                      <span className={cn("block truncate text-xs", TONE.info)}>{a.meta}</span>
-                    </span>
-                    <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
-                  </Link>
-                ))}
-              </section>
-            ) : null}
-          </>
-        ) : (
-          <p className="px-2 py-10 text-center text-sm text-muted-foreground">No runs yet. Paste a site address below to start the first one.</p>
-        )}
-      </div>
-
-      <div className="shrink-0 border-t border-border p-3">
+      {/* Bottom Composer + Action Budget Popover */}
+      <div className="shrink-0 space-y-2 border-t border-border p-3">
         <MissionComposer />
-        <p className="mt-2 text-center text-[11px] text-muted-foreground">Runs here are simulated with sample data.</p>
+        <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-success" />
+            Neon PG live
+          </span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              >
+                <Gauge className="size-3" />
+                {budgetMax} max actions
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" side="top" className="w-56 rounded-2xl p-3">
+              <p className="text-xs font-semibold">Action budget</p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Caps Explorer clicks per audit to keep runs under 2 minutes.
+              </p>
+              <div className="mt-3 flex gap-1.5">
+                {[10, 25, 40].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setBudgetMax(n)}
+                    className={cn(
+                      'flex-1 cursor-pointer rounded-lg border py-1.5 font-mono text-xs transition-colors',
+                      budgetMax === n
+                        ? 'border-foreground bg-foreground text-background'
+                        : 'border-border hover:bg-accent'
+                    )}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
     </aside>
   );
