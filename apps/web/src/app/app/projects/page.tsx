@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowDownRight,
@@ -20,30 +20,19 @@ import {
 
 import { ProbeMark } from '@/components/probe/logo';
 import { formatDate, stripScheme } from '@/lib/probe/format';
-import type { WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
+import { useWorkspaceProjects, useWorkspaceRuns } from '@/lib/probe/queries';
+import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
 type ScopeFilter = 'all' | 'cloud' | 'cli';
 
 export default function ProjectsPage() {
-  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
-  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
+  const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
+  const loading = pLoading || rLoading;
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ScopeFilter>('all');
   const [view, setView] = useState<'cards' | 'table'>('cards');
-
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([pData, rData]: [{ projects?: WorkspaceProject[] } | null, { runs?: WorkspaceRun[] } | null]) => {
-        if (pData?.projects) setProjects(pData.projects);
-        if (rData?.runs) setRuns(rData.runs);
-      })
-      .finally(() => setLoading(false));
-  }, []);
 
   const enriched = useMemo(() => {
     return projects.map((p) => {

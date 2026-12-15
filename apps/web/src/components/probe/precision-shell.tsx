@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Command as CommandIcon,
+  FileCode2,
   FolderKanban,
   Globe,
   History,
@@ -51,6 +52,11 @@ import {
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
+import {
+  useWorkspaceHealth,
+  useWorkspaceProjects,
+  useWorkspaceRuns,
+} from '@/lib/probe/queries';
 import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -94,6 +100,13 @@ const NAV_ITEMS: NavItem[] = [
     match: (p) => p.startsWith('/app/history') || p.startsWith('/app/reports'),
   },
   {
+    href: '/app/code-review',
+    label: 'Code Review',
+    icon: FileCode2,
+    shortcut: 'G R',
+    match: (p) => p.startsWith('/app/code-review'),
+  },
+  {
     href: '/app/cli',
     label: 'CLI & Code Fixer',
     icon: Terminal,
@@ -135,6 +148,9 @@ function getRouteMeta(pathname: string): { title: string; crumbs: Array<{ label:
       ],
     };
   }
+  if (pathname.startsWith('/app/code-review')) {
+    return { title: 'Code Review', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Code Review' }] };
+  }
   if (pathname.startsWith('/app/cli')) {
     return { title: 'CLI & Code Fixer', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'CLI & Code Fixer' }] };
   }
@@ -147,7 +163,7 @@ function getRouteMeta(pathname: string): { title: string; crumbs: Array<{ label:
 export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? '/app';
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, resolved, setTheme } = useTheme();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -155,9 +171,9 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const [cmdQuery, setCmdQuery] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
 
-  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
-  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
-  const [health, setHealth] = useState<WorkspaceHealth | null>(null);
+  const { data: projects = [] } = useWorkspaceProjects();
+  const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
+  const { data: health = null } = useWorkspaceHealth();
 
   useEffect(() => {
     try {
@@ -168,35 +184,10 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const loadWorkspace = () => {
-      Promise.all([
-        fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/health').then((r) => (r.ok ? r.json() : null)),
-      ])
-        .then(
-          ([pData, rData, hData]: [
-            { projects?: WorkspaceProject[] } | null,
-            { runs?: WorkspaceRun[] } | null,
-            WorkspaceHealth | null,
-          ]) => {
-            if (!active) return;
-            if (pData?.projects) setProjects(pData.projects);
-            if (rData?.runs) setRuns(rData.runs);
-            if (hData) setHealth(hData);
-          }
-        )
-        .catch(() => {});
-    };
-
-    loadWorkspace();
-    const timer = window.setInterval(loadWorkspace, 12_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [pathname]);
+    if (typeof window !== 'undefined' && window.probeDesktop?.setTheme) {
+      window.probeDesktop.setTheme(resolved).catch(() => {});
+    }
+  }, [resolved]);
 
   useEffect(() => {
     setMobileOpen(false);

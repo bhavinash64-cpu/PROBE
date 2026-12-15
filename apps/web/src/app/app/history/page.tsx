@@ -21,7 +21,12 @@ import { toast } from 'sonner';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, formatDuration, stripScheme } from '@/lib/probe/format';
-import type { WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
+import {
+  useWorkspaceInvalidate,
+  useWorkspaceProjects,
+  useWorkspaceRuns,
+} from '@/lib/probe/queries';
+import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
 const CAT_LABEL: Record<string, string> = {
@@ -63,9 +68,10 @@ function runDuration(r: WorkspaceRun): string {
 function HistoryInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [runs, setRuns] = useState<WorkspaceRun[]>([]);
-  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
+  const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
+  const invalidateWorkspace = useWorkspaceInvalidate();
+  const loading = rLoading || pLoading;
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'running' | 'failed'>('all');
   const [selected, setSelected] = useState<string[]>([]);
@@ -80,18 +86,6 @@ function HistoryInner() {
   } | null>(null);
 
   const projectFilter = searchParams?.get('project') ?? 'all';
-
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/runs').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/projects').then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([rData, pData]: [{ runs?: WorkspaceRun[] } | null, { projects?: WorkspaceProject[] } | null]) => {
-        if (rData?.runs) setRuns(rData.runs);
-        if (pData?.projects) setProjects(pData.projects);
-      })
-      .finally(() => setLoading(false));
-  }, []);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -115,7 +109,7 @@ function HistoryInner() {
       toast.error('Failed to remove audit run');
       return;
     }
-    setRuns((cur) => cur.filter((r) => r.id !== id));
+    await invalidateWorkspace();
     setSelected((cur) => cur.filter((x) => x !== id));
     toast.success('Run removed from Neon PostgreSQL');
   }

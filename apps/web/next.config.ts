@@ -22,7 +22,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  transpilePackages: ['@probe/schemas', '@probe/database'],
+  transpilePackages: ['@probe/schemas', '@probe/database', '@probe/reviewer'],
   serverExternalPackages: [
     'playwright',
     'playwright-core',

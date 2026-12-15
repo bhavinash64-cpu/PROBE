@@ -12,6 +12,7 @@
   "dependencies": {
     "@probe/ai": "*",
     "@probe/database": "*",
+    "@probe/reviewer": "*",
     "@probe/runner": "*",
     "@probe/schemas": "*",
     "@probe/scoring": "*",
