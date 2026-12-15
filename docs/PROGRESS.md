@@ -239,3 +239,8 @@
   - Updated `dispatchCloudRun()` to stream jobs cleanly from `PROBE_WORKER_URL` when set (falling back to local `BoundedWorkerPool` when unset).
   - Updated `Dockerfile.worker` (`--serve` on `8080`), `docker-compose.yml` (`PROBE_WORKER_URL: http://worker:8080`), and added `apps/web/vercel.json`.
   - Verified: `10/10` workspaces `typecheck`, **37/37** Vitest tests (`@probe/worker` 4/4 including live HTTP `/health` + `401`/`400` checks), `next build` (**31 routes**), and live `node apps/worker/dist/index.js --serve` `/health` returning `200`.
+
+### Google Cloud Run CI/CD, HTTP NDJSON Worker E2E & Documentation (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **GCP Cloud Run Pipeline (`infrastructure/gcp/*`):** Added `cloudbuild.worker.yaml` (Artifact Registry + managed Cloud Run deployment with `2Gi` RAM, `2` vCPU, concurrency `3`, timeout `300s`) and `deploy-worker.md` step-by-step setup guide.
+- **Documentation & Launch Kit (`README.md`, `docs/LAUNCH_KIT_DEC26.md`):** Updated `README.md` for all 4 Probe surfaces (`Web`, `Windows Desktop`, `Localhost CLI`, `Code Reviewer`) and refreshed `LAUNCH_KIT_DEC26.md` with verified `87 → 100/100` workspace metrics.
+- **Verified Green:** `10/10` workspaces `typecheck` passed, **38/38** Vitest tests passed (`@probe/worker` 5/5 including live Playwright HTTP NDJSON streaming `/execute` E2E in `2782ms`), and live `GET /api/health` returned `ok: true` (`database: connected`).

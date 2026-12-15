@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { createWorkerPool, estimateAuditCostUsd, startWorkerHttpServer } from './index.js';
 
@@ -95,4 +96,56 @@ describe('@probe/worker bounded concurrency pool & COGS', () => {
       await handle.close();
     }
   });
+
+  it('streams real Playwright NDJSON progress and result across HTTP /execute', async () => {
+    const fixtureServer = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end('<!doctype html><html lang="en"><head><title>Fixture App</title></head><body><main><h1>Hello Probe</h1><button type="button" onclick="window.__clicked=true">Save</button></main></body></html>');
+    });
+    await new Promise<void>((resolve) => fixtureServer.listen(0, '127.0.0.1', () => resolve()));
+    const fAddr = fixtureServer.address();
+    const fPort = typeof fAddr === 'object' && fAddr ? fAddr.port : 0;
+
+    const worker = startWorkerHttpServer({ port: 0, workerSecret: 'e2e-sec', concurrency: 1 });
+    await new Promise<void>((resolve) => {
+      if (worker.server.listening) return resolve();
+      worker.server.once('listening', () => resolve());
+    });
+    const wAddr = worker.server.address();
+    const wPort = typeof wAddr === 'object' && wAddr ? wAddr.port : 0;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${wPort}/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer e2e-sec' },
+        body: JSON.stringify({
+          runId: 'run_http_e2e_01',
+          targetUrl: `http://127.0.0.1:${fPort}`,
+          executionMode: 'local_dev',
+          viewports: ['desktop'],
+          maxPages: 1,
+          maxActions: 2,
+          skipAi: true,
+        }),
+      });
+      expect(res.status).toBe(200);
+      const raw = await res.text();
+      const events = raw
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type: string; result?: { report: { runId: string; overallScore: number | null }; screenshots: unknown[] } });
+
+      expect(events.some((e) => e.type === 'progress')).toBe(true);
+      const terminal = events.find((e) => e.type === 'result');
+      expect(terminal?.result?.report.runId).toBe('run_http_e2e_01');
+      expect(terminal?.result?.report.overallScore).not.toBeNull();
+      expect(terminal?.result?.screenshots.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await worker.close();
+      await new Promise<void>((resolve) => fixtureServer.close(() => resolve()));
+    }
+  }, 30_000);
 });
