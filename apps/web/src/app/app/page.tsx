@@ -129,7 +129,7 @@ export default function OverviewPage() {
               <ChevronDown className="size-3 opacity-70" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" className="w-60 rounded-2xl p-1.5">
+          <DropdownMenuContent align="center" className="w-60 rounded-2xl border border-border bg-card p-1.5 shadow-lift">
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
               AI Analysis Engine
             </DropdownMenuLabel>

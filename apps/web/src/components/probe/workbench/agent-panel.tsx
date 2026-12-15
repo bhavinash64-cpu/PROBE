@@ -217,7 +217,7 @@ export function AgentPanel({
                 {budgetMax} max actions
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="w-56 rounded-2xl p-3">
+            <PopoverContent align="end" side="top" className="w-56 rounded-2xl border border-border bg-card p-3 shadow-lift">
               <p className="text-xs font-semibold">Action budget</p>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 Caps Explorer clicks per audit to keep runs under 2 minutes.
