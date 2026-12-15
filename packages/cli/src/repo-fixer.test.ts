@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Issue } from '@probe/schemas';
-import { mapIssuesToLocalRepo } from './repo-fixer.js';
+import { clearCliCredentials, loadCliCredentials, saveCliCredentials } from './credentials.js';
+import { applyProposalsWithApproval, formatPatchBundle, mapIssuesToLocalRepo } from './repo-fixer.js';
 
 let tmpRepo = '';
 
@@ -19,6 +20,11 @@ describe('mapIssuesToLocalRepo (Module 06 Code Fixer)', () => {
     await fs.writeFile(
       path.join(tmpRepo, 'src', 'Toolbar.tsx'),
       'export function Toolbar() {\n  return <button>Export PDF</button>;\n}\n',
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(tmpRepo, 'src', 'HeroLogo.tsx'),
+      'export function HeroLogo() {\n  return <img src="/brand.png" width={32} height={32} />;\n}\n',
       'utf8'
     );
     await fs.writeFile(
@@ -103,5 +109,63 @@ describe('mapIssuesToLocalRepo (Module 06 Code Fixer)', () => {
     expect(mappedIssues[2]?.sourceLocation?.filePath).toBe('src/app/api/runs/[id]/report/route.ts');
     expect(mappedIssues[3]?.sourceLocation).toBeUndefined();
     expect(proposals.every((p) => !p.location.filePath.includes('.env'))).toBe(true);
+  });
+
+  it('generates unified patch bundle and applies changes ONLY after explicit developer approval', async () => {
+    const imgIssue: Issue = {
+      id: 'iss_alt',
+      category: 'seo_a11y',
+      severity: 'polish',
+      title: '1 image(s) missing alt text',
+      description: '1 img element lacks alt',
+      url: 'http://localhost:3000/',
+      timestamp: new Date().toISOString(),
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'dom_metric', summary: 'imagesMissingAlt=1' }],
+      suggestedFix: 'Add alt text',
+      copyFixPrompt: 'Add alt text',
+    };
+
+    const { proposals } = await mapIssuesToLocalRepo(tmpRepo, [imgIssue]);
+    expect(proposals).toHaveLength(1);
+    const bundle = formatPatchBundle(proposals);
+    expect(bundle).toContain('--- a/src/HeroLogo.tsx');
+    expect(bundle).toContain('<img alt="" src="/brand.png"');
+
+    // Declined -> file remains unmodified
+    const declined = await applyProposalsWithApproval(tmpRepo, proposals, async () => false);
+    expect(declined.applied).toHaveLength(0);
+    expect(declined.skipped).toHaveLength(1);
+    const untouched = await fs.readFile(path.join(tmpRepo, 'src', 'HeroLogo.tsx'), 'utf8');
+    expect(untouched).not.toContain('alt=""');
+
+    // Approved -> file updated cleanly
+    const approved = await applyProposalsWithApproval(tmpRepo, proposals, async () => true);
+    expect(approved.applied).toEqual(['src/HeroLogo.tsx']);
+    const updated = await fs.readFile(path.join(tmpRepo, 'src', 'HeroLogo.tsx'), 'utf8');
+    expect(updated).toContain('<img alt="" src="/brand.png"');
+  });
+
+  it('persists, reads, and clears CLI device credentials safely under PROBE_HOME', async () => {
+    const probeHome = path.join(tmpRepo, '.probe-home');
+    process.env.PROBE_HOME = probeHome;
+    try {
+      expect(await loadCliCredentials()).toBeNull();
+      await saveCliCredentials({
+        apiBaseUrl: 'http://localhost:3000',
+        token: 'pcli_0123456789abcdef0123456789abcdef',
+        code: 'PRB-TEST',
+        machineName: 'devbox',
+        approvedAt: new Date().toISOString(),
+      });
+      const loaded = await loadCliCredentials();
+      expect(loaded?.token).toBe('pcli_0123456789abcdef0123456789abcdef');
+      expect(loaded?.code).toBe('PRB-TEST');
+      expect(await clearCliCredentials()).toBe(true);
+      expect(await loadCliCredentials()).toBeNull();
+    } finally {
+      delete process.env.PROBE_HOME;
+    }
   });
 });

@@ -30,6 +30,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const authHeader = req.headers.get('authorization');
+  let authenticated = false;
+  if (authHeader) {
+    if (!/^Bearer\s+pcli_[a-f0-9]{32}$/.test(authHeader.trim())) {
+      return NextResponse.json(
+        { error: 'UNAUTHORIZED', message: 'Invalid CLI Bearer token.' },
+        { status: 401 }
+      );
+    }
+    authenticated = true;
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -54,6 +66,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         run: saved,
+        authenticated,
         reportUrl: `/app/reports/${encodeURIComponent(saved.id)}`,
         storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev',
       },
@@ -86,6 +99,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(
     {
       run: saved,
+      authenticated,
       reportUrl: `/app/reports/${encodeURIComponent(saved.id)}`,
       storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev',
     },

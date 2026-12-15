@@ -1,7 +1,9 @@
 import type { AuditReport, ExecutionMode, Issue, Viewport } from '@probe/schemas';
 import { runProbeScan, type ScanProgressEvent } from '@probe/runner';
-import { buildCopyFixPrompt, normalizeAndScore } from '@probe/scoring';
+import { buildCopyFixPrompt, estimateAuditCostUsd, normalizeAndScore } from '@probe/scoring';
 import { analyzeScreenshotWithGemini } from '@probe/ai';
+
+export { estimateAuditCostUsd };
 
 export interface ProbeWorkerJob {
   runId: string;
@@ -27,6 +29,7 @@ export interface ProbeWorkerResult {
   inputTokens: number;
   outputTokens: number;
   durationMs: number;
+  estimatedCostUsd: number;
 }
 
 /**
@@ -128,21 +131,135 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
     expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
   }));
 
+  const estimatedCostUsd = estimateAuditCostUsd({
+    durationMs: evidence.durationMs,
+    inputTokens,
+    outputTokens,
+    screenshotsCount: screenshots.length,
+  });
+
   return {
     report,
     screenshots,
     inputTokens,
     outputTokens,
     durationMs: evidence.durationMs,
+    estimatedCostUsd,
+  };
+}
+
+export interface WorkerPoolOptions<TJob, TResult> {
+  concurrency?: number;
+  handler: (job: TJob, signal: AbortSignal) => Promise<TResult>;
+}
+
+interface QueuedTask<TJob, TResult> {
+  job: TJob;
+  resolve: (value: TResult) => void;
+  reject: (err: unknown) => void;
+}
+
+export class BoundedWorkerPool<TJob, TResult> {
+  private readonly concurrency: number;
+  private readonly handler: (job: TJob, signal: AbortSignal) => Promise<TResult>;
+  private readonly queue: Array<QueuedTask<TJob, TResult>> = [];
+  private readonly activeControllers = new Set<AbortController>();
+  private readonly drainResolvers: Array<() => void> = [];
+  private closed = false;
+
+  constructor(options: WorkerPoolOptions<TJob, TResult>) {
+    this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 3));
+    this.handler = options.handler;
+  }
+
+  enqueue(job: TJob): Promise<TResult> {
+    if (this.closed) {
+      return Promise.reject(new Error('WORKER_SHUTDOWN: Worker pool is shutting down.'));
+    }
+    return new Promise<TResult>((resolve, reject) => {
+      this.queue.push({ job, resolve, reject });
+      this.pump();
+    });
+  }
+
+  activeCount(): number {
+    return this.activeControllers.size;
+  }
+
+  queuedCount(): number {
+    return this.queue.length;
+  }
+
+  async drain(): Promise<void> {
+    if (this.activeControllers.size === 0 && this.queue.length === 0) return;
+    await new Promise<void>((resolve) => {
+      this.drainResolvers.push(resolve);
+    });
+  }
+
+  async shutdown(reason = 'WORKER_SHUTDOWN: Process received shutdown signal.'): Promise<void> {
+    this.closed = true;
+    const shutdownErr = new Error(reason);
+    while (this.queue.length > 0) {
+      const pending = this.queue.shift();
+      pending?.reject(shutdownErr);
+    }
+    for (const ctrl of this.activeControllers) {
+      ctrl.abort(shutdownErr);
+    }
+    await this.drain();
+  }
+
+  private pump(): void {
+    while (!this.closed && this.activeControllers.size < this.concurrency && this.queue.length > 0) {
+      const item = this.queue.shift();
+      if (!item) break;
+      const controller = new AbortController();
+      this.activeControllers.add(controller);
+
+      void this.handler(item.job, controller.signal)
+        .then(item.resolve, item.reject)
+        .finally(() => {
+          this.activeControllers.delete(controller);
+          this.pump();
+          if (this.activeControllers.size === 0 && this.queue.length === 0) {
+            while (this.drainResolvers.length > 0) {
+              this.drainResolvers.shift()?.();
+            }
+          }
+        });
+    }
+  }
+}
+
+export function createWorkerPool<TJob, TResult>(
+  options: WorkerPoolOptions<TJob, TResult>
+): BoundedWorkerPool<TJob, TResult> {
+  return new BoundedWorkerPool(options);
+}
+
+export function registerWorkerSignalHandlers<TJob, TResult>(
+  pool: BoundedWorkerPool<TJob, TResult>
+): () => void {
+  const onSignal = (sig: NodeJS.Signals) => {
+    void pool.shutdown(`WORKER_SHUTDOWN: Received ${sig}`);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  return () => {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
   };
 }
 
 if (process.argv[1]?.endsWith('index.js')) {
+  const maxConcurrency = Number(process.env.PROBE_WORKER_CONCURRENCY ?? 3);
   console.log(
     JSON.stringify({
       service: 'probe-worker',
       status: 'ready',
-      redisConfigured: Boolean(process.env.REDIS_URL),
+      maxConcurrency: Number.isFinite(maxConcurrency) && maxConcurrency > 0 ? maxConcurrency : 3,
+      redisConfigured: Boolean(process.env.REDIS_URL || process.env.UPSTASH_REDIS_REST_URL),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     })
   );

@@ -145,3 +145,14 @@
   - `typecheck` (all **8 workspaces**) → exit 0 (0 errors)
   - `next build` → exit 0 (`18/18` pages + `10` API/SSE routes)
   - `probe scan http://localhost:3100 --upload http://localhost:3100` → **`Overall Score: 100/100`** → **`Uploaded (neon_postgres) → http://localhost:3100/app/reports/cli_55bbda005849`**
+
+### Engine, CLI Pairing, Fix/Verify & Hardening Complete (PR `feat/engine-hardening-complete` — 2026-12-15)
+- **Runner (`@probe/runner`):** Connection-time `page.route` SSRF sub-request & redirect egress firewall (`blockedEgressUrls`), hard `timeoutMs` AbortController watchdog closing Chromium immediately on expiry, real measured `inpMs` click-to-paint interaction latency, and unintentional horizontal `clippedElements` detection.
+- **Scoring (`@probe/scoring`):** Added `INP`, `clippedElements`, and `blockedEgressUrls` issue rules + `estimateAuditCostUsd` transparent COGS calculator.
+- **CLI (`@probe/cli`):** Implemented `probe login` / `probe logout` persisting credentials (`~/.probe/credentials.json`), automatic Bearer token upload authentication, `--patch-out <file.patch>` unified diff export, and developer-approved `--apply` (`applyProposalsWithApproval` requiring explicit TTY `[y/N]` confirmation + path containment).
+- **Worker & Store (`@probe/worker`, `@probe/web`):** Added `BoundedWorkerPool` concurrency limiter (`PROBE_WORKER_CONCURRENCY`, default `3`), graceful `SIGINT`/`SIGTERM` shutdown, Neon `purgeExpiredArtifacts()` TTL cleanup (`expiresAt < NOW()`), `DELETE /api/runs/[id]` route, and `estimatedCostUsd` telemetry on `GET /api/health`.
+- **Verified Green:**
+  - All 7 library/CLI/worker builds + `@probe/web` `tsc --noEmit` + `next build` (`20/20` pages + `13` API/SSE routes) passed.
+  - All 5 Vitest suites passed (**30/30 tests**: `@probe/worker` 3/3, `@probe/cli` 3/3, `@probe/runner` 8/8, `@probe/schemas` 8/8, `@probe/scoring` 8/8).
+  - `npm pack --dry-run` on `packages/cli` passed (`probe-cli-0.1.0.tgz`, 10 files, `15.1 kB`).
+  - Live E2E against rebuilt localhost + Neon Postgres verified: `/api/health` (`db=connected`), `probe login --approve-local`, live `--stress --repo --patch-out` scan uploaded with Bearer token (`cli_7a2b5964776c`), `DELETE /api/runs/[id]` cleanup, `401` on invalid Bearer token, and `probe logout`.

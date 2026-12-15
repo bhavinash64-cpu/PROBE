@@ -13,54 +13,54 @@
 - [x] Node.js LTS (`v26.15.0`) installed & `tsc` / `vitest` / `next build` verified
 - [x] Next.js 15 App Router shell & `/api/health` (`database`, `geminiConfigured`, `openRouterConfigured`)
 - [x] Neon PostgreSQL + Drizzle ORM 6-table schema pushed (`drizzle-kit push --force`)
-- [x] Shared Zod report & issue schemas (`packages/schemas`) + 7 SSRF Vitest tests passing
+- [x] Shared Zod report & issue schemas (`packages/schemas`) + 8 SSRF Vitest tests passing
 
 ## Phase 1 — Core Scanner (Done)
-- [x] Playwright runner (`packages/runner`) for public URLs & localhost
-- [x] URL validation + SSRF guard (`url-guard.ts` blocking loopback, RFC1918, metadata, private IPv6)
+- [x] Playwright runner (`packages/runner`) for public URLs & localhost + hard watchdog `timeoutMs`
+- [x] URL validation + SSRF guard (`url-guard.ts` blocking loopback, RFC1918, metadata, private IPv6) + connection-time `page.route` sub-request & redirect egress firewall (`blockedEgressUrls`)
 - [x] Console, `pageerror`, hydration & network `4xx/5xx`/CORS collectors
 - [x] Desktop (`1440×900`), Tablet (`768×1024`), Mobile (`390×844`) capture support
-- [x] Deterministic DOM checks (overflow, broken images, clipping, tap targets)
-- [x] Unified JSON evidence output + 5 Vitest detector tests passing
+- [x] Deterministic DOM checks (overflow, broken images, `clippedElements`, tap targets, overlapping controls)
+- [x] Unified JSON evidence output + 8 Vitest tests (6 detector unit + 2 live Chromium E2E/SSRF) passing
 
 ## Phase 2 — Analysis Engine (Done)
 - [x] Issue normalization & cross-module duplicate consolidation (`packages/scoring`)
-- [x] Severity classification (`critical`, `warning`, `polish`) + weighted `30/25/20/15/10` scoring engine
-- [x] Hard penalty cap (`59`) & explicit `not_tested` integrity rule + 5 Vitest scoring tests passing
+- [x] Severity classification (`critical`, `warning`, `polish`) + weighted `30/25/20/15/10` scoring engine + `estimateAuditCostUsd` COGS helper
+- [x] Hard penalty cap (`59`) & explicit `not_tested` integrity rule + 8 Vitest scoring tests passing
 - [x] Gemini integration (`@probe/ai` via `@google/genai`) with Zod-validated structured output & `0.75` confidence gate
-- [x] Performance (`LCP`, `CLS`, `INP`, `TTFB`) & passive security/privacy collectors
+- [x] Performance (`LCP`, `CLS`, measured `INP` click-to-paint latency, `TTFB`) & passive security/privacy collectors
 
-## Phase 3 — Web Application & Backend Wiring (Functional APIs Done; UI Precision Redesign Next)
-- [x] 10 REST + SSE API routes wired to Neon PostgreSQL (`POST /api/runs`, `GET /api/runs`, `/report`, `/events`, `/cancel`, `/retry`, `/projects`, `/api/cli/telemetry`, `/api/health`)
+## Phase 3 — Web Application & Backend Wiring (Done for Engine; UI Redesign Owned Separately)
+- [x] 13 REST + SSE API routes wired to Neon PostgreSQL (`POST /api/runs`, `GET /api/runs`, `DELETE /api/runs/[id]`, `/report`, `/events`, `/cancel`, `/retry`, `/artifacts/[artifactId]`, `/compare`, `/projects`, `/api/cli/session`, `/api/cli/telemetry`, `/api/health`)
 - [x] Legacy `demo-data.ts` / `lovable` prototype tags removed from `/app/*` routes
 - [x] Marketing landing page (`/`) + trust pages (`/privacy`, `/terms`, `/bot`) built
-- [ ] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — replace copied `r2` chat-clone shell (`r2-shell.tsx` / greeting bubble) with an original glitch-hunting developer QA identity (`#4E5BFF`, `#C9F26F`, `Geist` Sans & Mono, `248px`/`72px` sidebar, `64px` topbar, clean `Overview` KPI dashboard + evidence-first `Scan Report` + `Issue Inspector`)
+- [ ] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — owned independently by founder UI track
 - [x] Real background Playwright + Gemini (`gemini-3.5-flash-lite` + OpenRouter fallback) dispatch via `POST /api/runs` → SSE live stream & persisted Neon screenshot artifacts (`/api/runs/[id]/artifacts/[artifactId]`)
 
-## Phase 4 — Probe CLI (Core Built; Pairing & Publish Pending)
-- [x] `packages/cli` (`@probe/cli`) runnable against `localhost` with zero tunnel (`96 → 100/100` live self-audit proven)
-- [x] `--upload` telemetry round-trip to Neon PostgreSQL (`POST /api/cli/telemetry`)
+## Phase 4 — Probe CLI (Engine & Pairing Complete; Registry Publish Pending)
+- [x] `packages/cli` (`@probe/cli`) runnable against `localhost` with zero tunnel (`96 → 100/100` live self-audit + `npm pack --dry-run` verified)
+- [x] `--upload` telemetry round-trip to Neon PostgreSQL (`POST /api/cli/telemetry` with Bearer auth validation)
 - [x] `--local-only` privacy mode & secret redaction before upload
 - [ ] Publish `@probe/cli` (`npx probe`) to npm registry
-- [x] Device-code pairing flow (`POST /api/cli/session`) & optional `--storage-state` auth support
-- [x] Local `--stress` mode (double-click, edge inputs, SPA history back/forward checks)
+- [x] CLI `probe login` / `probe logout` device pairing persisting `~/.probe/credentials.json` + Bearer upload + `--storage-state` auth support
+- [x] Local `--stress` mode (double-click, edge inputs, SPA history back/forward checks) + 3 Vitest tests passing
 
-## Phase 5 — Fix & Verify (Partial)
+## Phase 5 — Fix & Verify (Engine Complete; UI Diff Viewer Optional)
 - [x] Copy Fix Prompt generator (`buildCopyFixPrompt`) & button inside `/app/reports/[scanId]`
 - [x] Before/After run comparison modal (`/app/history` 2-run score delta)
 - [x] Shareable `/app/reports/[scanId]` URLs
 - [x] Local repository source mapping (`--repo <dir>` read-only correlation + `.env` exclusion)
-- [ ] Reviewable unified diff patch apply UI + developer approval workflow
+- [x] CLI `--patch-out <file.patch>` unified diff export & developer-approved `--apply` (`applyProposalsWithApproval` requiring explicit TTY `[y/N]` confirmation)
 - [x] Per-issue resolved vs regressed diff (`GET /api/runs/compare` + `/app/history` Compare dialog)
 - [ ] Side-by-side screenshot diff comparison slider in UI
 
-## Phase 6 — Hardening & Operations (Scaffolded; Deployment Pending)
-- [x] Worker service (`apps/worker`) & isolated Playwright Dockerfile (`Dockerfile.worker`) built
+## Phase 6 — Hardening & Operations (Application Hardening Complete; External Infra Pending)
+- [x] Worker service (`apps/worker`) with `BoundedWorkerPool` concurrency limiting, `SIGINT`/`SIGTERM` shutdown, `estimateAuditCostUsd`, 3 Vitest tests, & `Dockerfile.worker`
 - [x] In-memory rate limiting (`20 req/min` on `POST /api/runs`) & SSRF URL validator tested
-- [x] Async DNS rebinding SSRF guard (`resolveAndValidateTargetUrl` on API & Playwright runner)
-- [ ] Deploy Redis + BullMQ live dedicated worker container + network egress firewall
-- [ ] Object storage (`Cloudflare R2` / cloud bucket) screenshot offloading & TTL cleanup job
-- [x] Per-run token/compute logging into Neon `usage` table (`computeUsageMs`, `modelInputTokens`, `modelOutputTokens`)
+- [x] Async DNS rebinding SSRF guard (`resolveAndValidateTargetUrl`) + Playwright `page.route` sub-request & redirect egress firewall + hard `timeoutMs` watchdog
+- [x] Application-layer bounded worker pool (`dispatchCloudRun` max 3 concurrent browsers) & Neon expired-artifact TTL cleanup (`purgeExpiredArtifacts` + `DELETE /api/runs/[id]`); external Redis + hosted container deployment pending
+- [x] Neon screenshot persistence + TTL expiry cleanup (`expiresAt < NOW()`); external Cloudflare R2 bucket swap optional post-beta
+- [x] Per-run token/compute logging into Neon `usage` table + `estimatedCostUsd` telemetry on `/api/health`
 
 ## Phase 7 — Private Beta (Upcoming)
 - [ ] Complete PROBE PRECISION SYSTEM 1.0 (Stages B–E) & verify Desktop / Tablet / Mobile + Light / Dark screenshots

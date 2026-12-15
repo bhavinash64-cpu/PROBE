@@ -1,6 +1,6 @@
 import dns from 'node:dns/promises';
 import { chromium, type Browser, type Page } from 'playwright';
-import { DEFAULT_VIEWPORTS, resolveAndValidateTargetUrl } from '@probe/schemas';
+import { DEFAULT_VIEWPORTS, resolveAndValidateTargetUrl, validateTargetUrl } from '@probe/schemas';
 import {
   auditSecurityHeaders,
   detectBotInterstitial,
@@ -31,6 +31,9 @@ const HEAVY_ASSET_KB = 450;
 
 function checkAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
+    if (signal.reason instanceof Error) {
+      throw signal.reason;
+    }
     throw new Error('SCAN_CANCELLED: Scan aborted by caller.');
   }
 }
@@ -150,6 +153,19 @@ async function inspectViewportDom(
               return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
             }).length
           : 0;
+      const clippedElements = Array.from(
+        document.querySelectorAll('p, span, a, button, h1, h2, h3, h4, td, th, li, label')
+      )
+        .slice(0, 180)
+        .filter((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+          if (style.textOverflow === 'ellipsis') return false;
+          if (style.overflowX !== 'hidden' && style.overflow !== 'hidden') return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 12) return false;
+          return el.scrollWidth > el.clientWidth + 8;
+        }).length;
 
       // Detect overlapping interactive siblings/controls
       const interactive = Array.from(
@@ -191,7 +207,7 @@ async function inspectViewportDom(
       }
 
       return {
-        metrics: { scrollWidth, overflowX, brokenImages, smallTapTargets },
+        metrics: { scrollWidth, overflowX, clippedElements, brokenImages, smallTapTargets },
         overlaps,
       };
     },
@@ -199,16 +215,14 @@ async function inspectViewportDom(
   );
 }
 
+async function lookupHostIps(host: string): Promise<string[]> {
+  const records = await dns.lookup(host, { all: true });
+  return records.map((r) => r.address);
+}
+
 export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidence> {
   const mode = options.executionMode ?? 'safe_cloud';
-  const validation = await resolveAndValidateTargetUrl(
-    options.targetUrl,
-    mode,
-    async (host) => {
-      const records = await dns.lookup(host, { all: true });
-      return records.map((r) => r.address);
-    }
-  );
+  const validation = await resolveAndValidateTargetUrl(options.targetUrl, mode, lookupHostIps);
   if (!validation.ok) {
     throw new Error(`${validation.code}: ${validation.message}`);
   }
@@ -230,6 +244,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let totalRequestsObserved = 0;
   const mixedContentUrls = new Set<string>();
   const sourceMapUrls = new Set<string>();
+  const blockedEgressUrls = new Set<string>();
+  const egressHostCache = new Map<string, Promise<boolean>>();
   const pagesVisited: string[] = [];
   const actionsExecuted: string[] = [];
   const viewportMetrics: ViewportMetrics[] = [];
@@ -237,7 +253,46 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let securityHeaders = auditSecurityHeaders({}, false);
   let seo: SeoMetrics | null = null;
   let performance: PerformanceMetrics | null = null;
+  let worstInpMs: number | null = null;
   const scriptSamples: string[] = [];
+
+  const runController = new AbortController();
+  const watchdogTimer = setTimeout(() => {
+    runController.abort(new Error(`SCAN_TIMEOUT: Scan exceeded hard timeout of ${timeoutMs}ms.`));
+  }, timeoutMs);
+  const onCallerAbort = () => runController.abort(options.signal?.reason);
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(watchdogTimer);
+      throw new Error('SCAN_CANCELLED: Scan aborted by caller.');
+    }
+    options.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  const checkEgressAllowed = async (reqUrl: string): Promise<boolean> => {
+    if (/^(?:data|blob|about):/i.test(reqUrl)) return true;
+    if (!/^https?:\/\//i.test(reqUrl)) {
+      if (blockedEgressUrls.size < 25) blockedEgressUrls.add(reqUrl.slice(0, 200));
+      return false;
+    }
+    const syncCheck = validateTargetUrl(reqUrl, mode);
+    if (!syncCheck.ok) {
+      if (blockedEgressUrls.size < 25) blockedEgressUrls.add(reqUrl.split('?')[0] ?? reqUrl);
+      return false;
+    }
+    if (mode !== 'safe_cloud') return true;
+    const cacheKey = syncCheck.hostname.toLowerCase();
+    let cached = egressHostCache.get(cacheKey);
+    if (!cached) {
+      cached = resolveAndValidateTargetUrl(reqUrl, mode, lookupHostIps).then((res) => res.ok);
+      egressHostCache.set(cacheKey, cached);
+    }
+    const ok = await cached;
+    if (!ok && blockedEgressUrls.size < 25) {
+      blockedEgressUrls.add(reqUrl.split('?')[0] ?? reqUrl);
+    }
+    return ok;
+  };
 
   const emit = (
     stage: Parameters<NonNullable<ScanOptions['onProgress']>>[0]['stage'],
@@ -262,8 +317,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   };
 
   let browser: Browser | null = null;
+  const closeOnAbort = () => {
+    if (browser) void browser.close().catch(() => {});
+  };
+  runController.signal.addEventListener('abort', closeOnAbort, { once: true });
   try {
-    checkAborted(options.signal);
+    checkAborted(runController.signal);
     emit('connecting', `Launching headless Chromium for ${validation.hostname}`, 6);
     browser = await chromium.launch({
       headless: true,
@@ -277,14 +336,35 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       ...(options.storageStatePath && mode !== 'safe_cloud' ? { storageState: options.storageStatePath } : {}),
     });
     context.setDefaultTimeout(ACTION_TIMEOUT_MS);
+    await context.addInitScript(() => {
+      let maxDelta = 0;
+      window.addEventListener(
+        'pointerdown',
+        () => {
+          const t0 = globalThis.performance.now();
+          requestAnimationFrame(() => {
+            const delta = Math.round(globalThis.performance.now() - t0);
+            if (delta >= 0 && delta < 10_000 && delta > maxDelta) {
+              maxDelta = delta;
+              (window as { __probeWorstInpMs?: number }).__probeWorstInpMs = maxDelta;
+            }
+          });
+        },
+        { capture: true, passive: true }
+      );
+    });
 
     const page = await context.newPage();
 
-    // Block heavy media & unsafe mutations in Safe Mode
+    // Connection-time SSRF egress guard + heavy media & unsafe mutation firewall
     await page.route('**/*', async (route) => {
       const req = route.request();
       const type = req.resourceType();
       const method = req.method().toUpperCase();
+      if (!(await checkEgressAllowed(req.url()))) {
+        await route.abort('blockedbyclient');
+        return;
+      }
       if (type === 'media') {
         await route.abort();
         return;
@@ -386,7 +466,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     });
 
-    checkAborted(options.signal);
+    checkAborted(runController.signal);
     emit('console_network', `Loading ${validation.url} & inspecting initial console/network`, 15, {
       currentUrl: validation.url,
     });
@@ -434,12 +514,13 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         secretFindings: [],
         mixedContentUrls: [],
         sourceMapUrls: [],
+        blockedEgressUrls: Array.from(blockedEgressUrls),
         seo: null,
         performance: null,
       };
     }
 
-    checkAborted(options.signal);
+    checkAborted(runController.signal);
     emit('security', 'Auditing security headers, cookies & client script exposure', 25, {
       currentUrl: page.url(),
     });
@@ -466,7 +547,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       .catch(() => '');
     const secretFindings = scanClientSecrets([inlineScripts, ...scriptSamples].join('\n'));
 
-    checkAborted(options.signal);
+    checkAborted(runController.signal);
     emit('performance_seo', 'Measuring Core Web Vitals & SEO structure', 35, {
       currentUrl: page.url(),
     });
@@ -517,6 +598,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           ttfbMs: nav ? Math.round(nav.responseStart - nav.requestStart) : null,
           lcpMs,
           cls,
+          inpMs: null,
           domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
         };
       })
@@ -527,11 +609,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       currentUrl: page.url(),
     });
     for (const vp of viewports) {
-      checkAborted(options.signal);
+      checkAborted(runController.signal);
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await waitForDomStability(page, 250, 1_400);
       const inspected = await inspectViewportDom(page, vp.name, page.url()).catch(() => ({
-        metrics: { scrollWidth: vp.width, overflowX: 0, brokenImages: [], smallTapTargets: 0 },
+        metrics: { scrollWidth: vp.width, overflowX: 0, clippedElements: 0, brokenImages: [], smallTapTargets: 0 },
         overlaps: [],
       }));
       overlaps.push(...inspected.overlaps);
@@ -578,7 +660,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     const deadSeen = new Set<string>();
 
     for (let rIdx = 0; rIdx < routesQueue.length && actionsExecuted.length < maxActions; rIdx++) {
-      checkAborted(options.signal);
+      checkAborted(runController.signal);
       if (Date.now() - startedAt.getTime() > timeoutMs - 6_000) break;
 
       const routeUrl = routesQueue[rIdx]!;
@@ -655,7 +737,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
       // Live Mouse Clicking Loop across visible safe buttons / tabs / internal links
       for (let pass = 0; pass < maxActions && actionsExecuted.length < maxActions; pass++) {
-        checkAborted(options.signal);
+        checkAborted(runController.signal);
         if (Date.now() - startedAt.getTime() > timeoutMs - 5_000) break;
 
         const targets = await page
@@ -734,6 +816,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         const beforeClickUrl = page.url();
         await page.mouse.click(nextTarget.x, nextTarget.y).catch(() => {});
         await waitForDomStability(page, 260, 1_100);
+        const sampledInp = await page
+          .evaluate(() => (window as { __probeWorstInpMs?: number }).__probeWorstInpMs ?? null)
+          .catch(() => null);
+        if (sampledInp !== null && (worstInpMs === null || sampledInp > worstInpMs)) {
+          worstInpMs = sampledInp;
+        }
 
         const afterState = await page
           .evaluate(() => ({
@@ -820,6 +908,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
+    if (performance && worstInpMs !== null) {
+      performance.inpMs = worstInpMs;
+    }
+
     emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
       currentUrl: page.url(),
     });
@@ -846,10 +938,16 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       secretFindings,
       mixedContentUrls: Array.from(mixedContentUrls),
       sourceMapUrls: Array.from(sourceMapUrls),
+      blockedEgressUrls: Array.from(blockedEgressUrls),
       seo,
       performance,
     };
   } finally {
+    clearTimeout(watchdogTimer);
+    runController.signal.removeEventListener('abort', closeOnAbort);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onCallerAbort);
+    }
     if (browser) await browser.close().catch(() => {});
   }
 }

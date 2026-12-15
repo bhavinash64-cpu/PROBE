@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, lt } from 'drizzle-orm';
 import { artifacts, getDb, issues, projects, runs, usage } from '@probe/database';
 import type { AuditReport, ExecutionMode, RunStatus } from '@probe/schemas';
 
@@ -446,4 +446,47 @@ export async function updateRunStatus(
     .where(eq(runs.id, id))
     .returning();
   return updated[0] ? mapRunRow(updated[0]) : undefined;
+}
+
+let lastPurgeAt = 0;
+
+export async function purgeExpiredArtifacts(force = false): Promise<number> {
+  if (!force && Date.now() - lastPurgeAt < 60 * 60 * 1000) return 0;
+  lastPurgeAt = Date.now();
+  const now = new Date();
+  if (!isDbConfigured()) {
+    const store = getMem().artifacts;
+    let count = 0;
+    for (const [k, art] of store.entries()) {
+      if (Date.parse(art.expiresAt) <= now.getTime()) {
+        store.delete(k);
+        count++;
+      }
+    }
+    return count;
+  }
+  const db = getDb();
+  const deleted = await db
+    .delete(artifacts)
+    .where(lt(artifacts.expiresAt, now))
+    .returning({ id: artifacts.id });
+  return deleted.length;
+}
+
+export async function deleteRun(id: string): Promise<boolean> {
+  if (!isDbConfigured()) {
+    const mem = getMem();
+    const existed = mem.runs.delete(id);
+    for (const [k, art] of mem.artifacts.entries()) {
+      if (art.runId === id) mem.artifacts.delete(k);
+    }
+    mem.usage = mem.usage.filter((u) => u.runId !== id);
+    return existed;
+  }
+  const db = getDb();
+  const deleted = await db
+    .delete(runs)
+    .where(eq(runs.id, id))
+    .returning({ id: runs.id });
+  return deleted.length > 0;
 }

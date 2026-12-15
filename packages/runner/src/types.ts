@@ -76,6 +76,7 @@ export interface ViewportMetrics {
   height: number;
   scrollWidth: number;
   overflowX: number;
+  clippedElements: number;
   brokenImages: string[];
   smallTapTargets: number;
   screenshotBase64?: string;
@@ -134,6 +135,7 @@ export interface PerformanceMetrics {
   ttfbMs: number | null;
   lcpMs: number | null;
   cls: number | null;
+  inpMs: number | null;
   domContentLoadedMs: number | null;
 }
 
@@ -160,6 +162,7 @@ export interface RawScanEvidence {
   secretFindings: SecretFinding[];
   mixedContentUrls: string[];
   sourceMapUrls: string[];
+  blockedEgressUrls: string[];
   seo: SeoMetrics | null;
   performance: PerformanceMetrics | null;
 }
