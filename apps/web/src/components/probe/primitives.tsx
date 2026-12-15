@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Copy, FlaskConical, Sparkles, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";

@@ -190,3 +190,16 @@
 - **Code Reviewer Expansion (`@probe/reviewer` & `probe review --changed`):**
   - Added 6 high-signal static rules (`sec-unvalidated-redirect`, `sec-unsafe-target-blank` with unified diff, `rel-unawaited-fetch-json`, `rel-react-index-key`, `a11y-clickable-div`, `maint-console-leak`), `onlyFiles` filtering, and false-positive hardening skipping `*.test.*` specs and string literals.
   - Added `--changed` / `--diff` flag to `probe review` in `@probe/cli` using `git status --porcelain` so developers can audit only uncommitted work pre-commit.
+
+### Public Viral Scorecards, Dynamic SVG README Badges & Batch Fix Prompts (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Public Scorecard & Live README Badge (`GET /api/runs/[id]/badge.svg`, `/r/[scanId]`):**
+  - Implemented `GET /api/runs/[id]/badge.svg` rendering Shields-style SVG score badges directly from Neon PostgreSQL (`image/svg+xml`, `Cache-Control: public, max-age=300`).
+  - Built standalone public scorecard route `/r/[scanId]` outside `PrecisionShell` (displaying ScoreRing, 5 Category cards with explicit `Not Tested` support, severity breakdown, live SVG badge, and free pre-flight audit CTA).
+- **Batch Fix Prompts & Landing Tri-Surface CTA (`/app/reports/[scanId]`, `/app/code-review`, `/`, `desktop-showcase.tsx`):**
+  - Added **Copy All Fixes** prioritized prompt generation inside both `/app/reports/[scanId]` and `/app/code-review`, plus the **Share & README Badge** dialog in `/app/reports/[scanId]` (`Public Scorecard URL` + `GitHub README Markdown Badge` copy + live preview).
+  - Upgraded the Hero toggle on `/` with a **Windows Desktop** tab (`Probe.exe` + Code Reviewer CTA) and updated `DesktopShowcase`.
+- **Verified Green:**
+  - `npm.cmd run typecheck` across all **10 workspaces** → exit 0.
+  - `npm.cmd test` across all **6 test suites** → **34/34 tests passed**.
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (including `/r/[scanId]` & `/api/runs/[id]/badge.svg`).
+  - Live verification: `GET /api/runs/cli_a59fbed1c639/badge.svg` returned HTTP `200` (`probe score | 82/100`), plus headless browser check across `/` (`Windows Desktop` tab), `/app/reports/cli_a59fbed1c639` (`Copy All Fixes` + `Share & Badge` modal), and `/r/cli_a59fbed1c639` with `0` console errors and `0` HTTP `>= 400` errors.

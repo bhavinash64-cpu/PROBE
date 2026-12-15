@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ShieldCheck, Terminal, Globe, ArrowRight, Activity, Wrench, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Terminal, Globe, ArrowRight, Activity, Wrench, CheckCircle2, Laptop } from 'lucide-react';
 import { ProbeLogo } from '@/components/probe/logo';
 import { LiveScanDemo } from '@/components/probe/landing/live-scan-demo';
 import { ScrollStory } from '@/components/probe/landing/scroll-story';
@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 
 export default function HomePage() {
   const router = useRouter();
-  const [mode, setMode] = useState<'web' | 'cli'>('web');
+  const [mode, setMode] = useState<'web' | 'cli' | 'desktop'>('web');
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +103,18 @@ export default function HomePage() {
                 <Terminal className="w-3.5 h-3.5" />
                 Localhost CLI
               </button>
+              <button
+                type="button"
+                onClick={() => { setMode('desktop'); setError(null); }}
+                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm rounded-md transition-colors ${
+                  mode === 'desktop'
+                    ? 'bg-background text-foreground shadow-sm font-medium'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Laptop className="w-3.5 h-3.5" />
+                Windows Desktop
+              </button>
             </div>
 
             {/* Action Input */}
@@ -120,14 +132,29 @@ export default function HomePage() {
                   <ArrowRight className="w-4 h-4" />
                 </Button>
               </form>
-            ) : (
+            ) : mode === 'cli' ? (
               <div className="rounded-lg border border-border bg-card p-4 text-left font-mono text-sm flex items-center justify-between gap-3">
                 <code className="truncate text-foreground">
-                  $ probe scan http://localhost:3000 --local-only
+                  $ npx @probe/cli scan http://localhost:3000 --local-only
                 </code>
                 <Button asChild size="sm" variant="outline" className="min-h-11">
                   <Link href="/app/cli">Setup CLI</Link>
                 </Button>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-border bg-card p-4 text-left flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">Probe Windows App + Code Reviewer</p>
+                  <p className="text-xs text-muted-foreground">Pick any local folder for AI/static code audit or scan localhost with zero CLI commands.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button asChild size="sm" variant="outline" className="min-h-11">
+                    <Link href="/app/code-review">Code Reviewer</Link>
+                  </Button>
+                  <Button asChild size="sm" className="min-h-11">
+                    <Link href="/app">Open App</Link>
+                  </Button>
+                </div>
               </div>
             )}
 

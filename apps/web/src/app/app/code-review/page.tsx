@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { CodeReviewFinding, CodeReviewReport } from '@probe/reviewer';
 import {
   AlertTriangle,
@@ -53,7 +53,11 @@ const SEV_BADGE: Record<CodeReviewFinding['severity'], string> = {
 };
 
 export default function CodeReviewPage() {
-  const isDesktopApp = typeof window !== 'undefined' && Boolean(window.probeDesktop?.isDesktop);
+  const [isDesktopApp, setIsDesktopApp] = useState(false);
+
+  useEffect(() => {
+    setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
+  }, []);
 
   const [mode, setMode] = useState<'directory' | 'snippet'>('directory');
   const [dirPath, setDirPath] = useState('.');
@@ -132,6 +136,22 @@ export default function CodeReviewPage() {
     a.download = `probe-code-review-${report.id}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function copyAllCodeFixes() {
+    if (!report || report.findings.length === 0) return;
+    const text = [
+      `Fix these verified code review findings on ${report.targetName} (Score: ${report.overallScore}/100):`,
+      '',
+      ...report.findings.slice(0, 15).map(
+        (f, idx) =>
+          `${idx + 1}. [${f.severity.toUpperCase()}] ${f.title} (${f.filePath}:${f.line})\n   Snippet: ${f.snippet}\n   Fix: ${f.suggestedFix}`
+      ),
+      '',
+      'After applying fixes, re-run Probe Code Review and TypeScript typecheck cleanly.',
+    ].join('\n');
+    void navigator.clipboard.writeText(text);
+    toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
   }
 
   return (
@@ -297,11 +317,21 @@ export default function CodeReviewPage() {
                 </p>
                 <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                   {report.filesScanned} file(s) · {report.linesScanned} lines · {report.durationMs}ms
+                  {report.aiProviderUsed && report.aiProviderUsed !== 'skipped'
+                    ? ` · AI ${report.aiProviderUsed} (${report.aiTokens} tok)`
+                    : ''}
                 </p>
               </div>
-              <Button type="button" variant="outline" onClick={downloadJson} className="mt-4 h-8 w-full text-xs">
-                <Download className="size-3.5" /> Export JSON Report
-              </Button>
+              <div className="mt-4 flex flex-col gap-2">
+                {report.findings.length > 0 && (
+                  <Button type="button" onClick={copyAllCodeFixes} className="h-8 w-full bg-primary text-xs text-primary-foreground">
+                    <ClipboardCopy className="size-3.5" /> Copy All Fixes Prompt
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={downloadJson} className="h-8 w-full text-xs">
+                  <Download className="size-3.5" /> Export JSON Report
+                </Button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -349,7 +379,23 @@ export default function CodeReviewPage() {
               <div className="space-y-2">
                 {visibleFindings.map((f) => {
                   const active = selectedFinding?.id === f.id;
-                  return (
+                  function copyAllCodeFixes() {
+    if (!report || report.findings.length === 0) return;
+    const text = [
+      `Fix these verified code review findings on ${report.targetName} (Score: ${report.overallScore}/100):`,
+      '',
+      ...report.findings.slice(0, 15).map(
+        (f, idx) =>
+          `${idx + 1}. [${f.severity.toUpperCase()}] ${f.title} (${f.filePath}:${f.line})\n   Snippet: ${f.snippet}\n   Fix: ${f.suggestedFix}`
+      ),
+      '',
+      'After applying fixes, re-run Probe Code Review and TypeScript typecheck cleanly.',
+    ].join('\n');
+    void navigator.clipboard.writeText(text);
+    toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
+  }
+
+  return (
                     <button
                       key={f.id}
                       type="button"
