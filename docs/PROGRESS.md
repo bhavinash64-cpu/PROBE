@@ -232,3 +232,10 @@
   - Overall Score: **`87 → 100 / 100`** (`performance 40 → 100`, `ui_ux 97 → 100`, `reliability 100`, `security 100`, `seo_a11y 100`)
   - Issues: **`7 → 0`** • Audit Duration: **`24.2s → 11.1s`** across `7` crawled pages & `18` bot clicks (`0` dead buttons).
   - `typecheck` passed across all **10 workspaces**, **36/36** Vitest tests passed, `next build` compiled cleanly (**31 routes**).
+
+### Remote Cloud Run / Docker Worker HTTP Microservice (`apps/worker`, `live-runner.ts`, `vercel.json` — 2026-12-15)
+- **Isolated HTTP/NDJSON Streaming Worker (`apps/worker`):** Added `startWorkerHttpServer()` exposing `GET /health` & `POST /execute` (timing-safe Bearer `PROBE_WORKER_SECRET`, 256 KB cap, real-time NDJSON progress streaming, `--serve` / `PROBE_WORKER_SERVER=1` activation, graceful `SIGINT`/`SIGTERM` shutdown).
+- **Remote Web Dispatch & Hosting Config (`live-runner.ts`, `infrastructure/docker/*`, `apps/web/vercel.json`, `.env.example`):**
+  - Updated `dispatchCloudRun()` to stream jobs cleanly from `PROBE_WORKER_URL` when set (falling back to local `BoundedWorkerPool` when unset).
+  - Updated `Dockerfile.worker` (`--serve` on `8080`), `docker-compose.yml` (`PROBE_WORKER_URL: http://worker:8080`), and added `apps/web/vercel.json`.
+  - Verified: `10/10` workspaces `typecheck`, **37/37** Vitest tests (`@probe/worker` 4/4 including live HTTP `/health` + `401`/`400` checks), `next build` (**31 routes**), and live `node apps/worker/dist/index.js --serve` `/health` returning `200`.

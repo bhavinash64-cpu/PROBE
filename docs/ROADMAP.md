@@ -63,7 +63,7 @@
 - [x] Worker service (`apps/worker`) with `BoundedWorkerPool` concurrency limiting, `SIGINT`/`SIGTERM` shutdown, `estimateAuditCostUsd`, 3 Vitest tests, & `Dockerfile.worker`
 - [x] In-memory rate limiting (`20 req/min` on `POST /api/runs`) & SSRF URL validator tested
 - [x] Async DNS rebinding SSRF guard (`resolveAndValidateTargetUrl`) + Playwright `page.route` sub-request & redirect egress firewall + hard `timeoutMs` watchdog
-- [x] Application-layer bounded worker pool (`dispatchCloudRun` max 3 concurrent browsers) & Neon expired-artifact TTL cleanup (`purgeExpiredArtifacts` + `DELETE /api/runs/[id]`); external Redis + hosted container deployment pending
+- [x] Application-layer bounded worker pool (`dispatchCloudRun` max 3 concurrent browsers) + isolated remote HTTP/NDJSON worker service (`startWorkerHttpServer` + `PROBE_WORKER_URL` dispatch + `vercel.json` + `docker-compose.yml`) & Neon expired-artifact TTL cleanup (`purgeExpiredArtifacts` + `DELETE /api/runs/[id]`)
 - [x] Neon screenshot persistence + TTL expiry cleanup (`expiresAt < NOW()`); external Cloudflare R2 bucket swap optional post-beta
 - [x] Per-run token/compute logging into Neon `usage` table + `estimatedCostUsd` telemetry on `/api/health`
 

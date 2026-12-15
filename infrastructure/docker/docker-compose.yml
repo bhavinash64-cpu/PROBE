@@ -16,17 +16,22 @@ services:
       - ../../apps/web/.env.local
     environment:
       REDIS_URL: redis://redis:6379
+      PROBE_WORKER_URL: http://worker:8080
     depends_on:
       - redis
+      - worker
 
   worker:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.worker
     restart: unless-stopped
+    ports:
+      - "8080:8080"
     env_file:
       - ../../apps/web/.env.local
     environment:
+      PORT: "8080"
       REDIS_URL: redis://redis:6379
       PROBE_WORKER_CONCURRENCY: "3"
     depends_on:

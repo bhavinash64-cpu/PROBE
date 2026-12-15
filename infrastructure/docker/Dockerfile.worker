@@ -17,5 +17,6 @@ RUN npm run build --workspace=@probe/schemas \
  && npm run build --workspace=@probe/worker
 
 USER pwuser
+EXPOSE 8080
 
-CMD ["node", "apps/worker/dist/index.js"]
+CMD ["node", "apps/worker/dist/index.js", "--serve"]

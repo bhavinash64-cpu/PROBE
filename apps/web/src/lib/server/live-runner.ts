@@ -115,6 +115,59 @@ export function cancelCloudRun(runId: string): boolean {
   return true;
 }
 
+async function executeRemoteWorkerJob(
+  workerBaseUrl: string,
+  job: Omit<ProbeWorkerJob, 'signal' | 'onProgress'>,
+  signal: AbortSignal,
+  onProgress: (ev: ScanProgressEvent) => void
+): Promise<ProbeWorkerResult> {
+  const endpoint = `${workerBaseUrl.replace(/\/$/, '')}/execute`;
+  const secret = process.env.PROBE_WORKER_SECRET?.trim();
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    },
+    body: JSON.stringify(job),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`REMOTE_WORKER_HTTP_${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let finalResult: ProbeWorkerResult | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nlIdx = buf.indexOf('\n');
+    while (nlIdx >= 0) {
+      const line = buf.slice(0, nlIdx).trim();
+      buf = buf.slice(nlIdx + 1);
+      if (line) {
+        const msg = JSON.parse(line) as
+          | { type: 'progress'; event: ScanProgressEvent }
+          | { type: 'result'; result: ProbeWorkerResult }
+          | { type: 'error'; message: string };
+        if (msg.type === 'progress') onProgress(msg.event);
+        else if (msg.type === 'error') throw new Error(msg.message);
+        else if (msg.type === 'result') finalResult = msg.result;
+      }
+      nlIdx = buf.indexOf('\n');
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error('REMOTE_WORKER_NO_RESULT');
+  }
+  return finalResult;
+}
+
 export function dispatchCloudRun(
   run: StoredRun,
   options?: {
@@ -154,7 +207,7 @@ export function dispatchCloudRun(
         },
       });
 
-      const result = await getRunPool().enqueue({
+      const jobPayload: Omit<ProbeWorkerJob, 'signal' | 'onProgress'> = {
         runId: run.id,
         projectId: run.projectId,
         targetUrl: run.targetUrl,
@@ -166,24 +219,32 @@ export function dispatchCloudRun(
         aiProvider: options?.aiProvider,
         agentRole: options?.agentRole,
         captureLiveFrames: true,
-        signal: controller.signal,
-        onProgress: (ev) => {
-          state.lastProgress = ev;
-          if (ev.screenshotBase64) {
-            state.lastFrameBase64 = ev.screenshotBase64;
-          }
-          if (ev.action) {
-            state.recentActions.push(ev.action);
-          }
-          broadcast(state, {
-            event: 'progress',
-            data: {
-              ...ev,
-              recentActions: state.recentActions.slice(-12),
-            },
+      };
+      const handleProgress = (ev: ScanProgressEvent) => {
+        state.lastProgress = ev;
+        if (ev.screenshotBase64) {
+          state.lastFrameBase64 = ev.screenshotBase64;
+        }
+        if (ev.action) {
+          state.recentActions.push(ev.action);
+        }
+        broadcast(state, {
+          event: 'progress',
+          data: {
+            ...ev,
+            recentActions: state.recentActions.slice(-12),
+          },
+        });
+      };
+
+      const remoteWorkerUrl = process.env.PROBE_WORKER_URL?.trim();
+      const result = remoteWorkerUrl
+        ? await executeRemoteWorkerJob(remoteWorkerUrl, jobPayload, controller.signal, handleProgress)
+        : await getRunPool().enqueue({
+            ...jobPayload,
+            signal: controller.signal,
+            onProgress: handleProgress,
           });
-        },
-      });
 
       if (controller.signal.aborted) {
         await updateRunStatus(run.id, 'cancelled');

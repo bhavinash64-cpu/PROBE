@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import http from 'node:http';
 import { DEFAULT_VIEWPORTS, type AuditReport, type ExecutionMode, type Issue, type Viewport } from '@probe/schemas';
 import { runProbeScan, type ScanProgressEvent } from '@probe/runner';
 import { buildCopyFixPrompt, estimateAuditCostUsd, normalizeAndScore } from '@probe/scoring';
@@ -264,14 +266,183 @@ export function registerWorkerSignalHandlers<TJob, TResult>(
 
 if (process.argv[1]?.endsWith('index.js')) {
   const maxConcurrency = Number(process.env.PROBE_WORKER_CONCURRENCY ?? 3);
-  console.log(
-    JSON.stringify({
-      service: 'probe-worker',
-      status: 'ready',
-      maxConcurrency: Number.isFinite(maxConcurrency) && maxConcurrency > 0 ? maxConcurrency : 3,
-      redisConfigured: Boolean(process.env.REDIS_URL || process.env.UPSTASH_REDIS_REST_URL),
-      nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
-      openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
-    })
-  );
+  if (process.argv.includes('--serve') || process.env.PROBE_WORKER_SERVER === '1') {
+    const port = Number(process.env.PORT ?? 8080);
+    const { close } = startWorkerHttpServer({ port, concurrency: maxConcurrency });
+    process.once('SIGINT', () => void close());
+    process.once('SIGTERM', () => void close());
+  } else {
+    console.log(
+      JSON.stringify({
+        service: 'probe-worker',
+        status: 'ready',
+        maxConcurrency: Number.isFinite(maxConcurrency) && maxConcurrency > 0 ? maxConcurrency : 3,
+        redisConfigured: Boolean(process.env.REDIS_URL || process.env.UPSTASH_REDIS_REST_URL),
+        nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
+        openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
+      })
+    );
+  }
+}
+
+function safeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export interface WorkerServerHandle {
+  server: http.Server;
+  pool: BoundedWorkerPool<ProbeWorkerJob, ProbeWorkerResult>;
+  port: number;
+  close: () => Promise<void>;
+}
+
+/**
+ * Starts the standalone isolated Playwright HTTP/NDJSON streaming worker microservice
+ * for Docker / Google Cloud Run deployment behind Next.js Vercel/web dispatch.
+ */
+export function startWorkerHttpServer(options?: {
+  port?: number;
+  workerSecret?: string;
+  concurrency?: number;
+}): WorkerServerHandle {
+  const rawConc = options?.concurrency ?? Number(process.env.PROBE_WORKER_CONCURRENCY ?? 3);
+  const concurrency = Number.isFinite(rawConc) && rawConc > 0 ? Math.min(8, Math.floor(rawConc)) : 3;
+  const expectedSecret = (options?.workerSecret ?? process.env.PROBE_WORKER_SECRET ?? '').trim();
+
+  const pool = createWorkerPool<ProbeWorkerJob, ProbeWorkerResult>({
+    concurrency,
+    handler: async (job, poolSignal) => {
+      if (!job.signal) return executeProbeJob({ ...job, signal: poolSignal });
+      const merged = new AbortController();
+      const onJob = () => merged.abort(job.signal?.reason);
+      const onPool = () => merged.abort(poolSignal.reason);
+      if (job.signal.aborted) merged.abort(job.signal.reason);
+      if (poolSignal.aborted) merged.abort(poolSignal.reason);
+      job.signal.addEventListener('abort', onJob, { once: true });
+      poolSignal.addEventListener('abort', onPool, { once: true });
+      try {
+        return await executeProbeJob({ ...job, signal: merged.signal });
+      } finally {
+        job.signal.removeEventListener('abort', onJob);
+        poolSignal.removeEventListener('abort', onPool);
+      }
+    },
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    if (req.method === 'GET' && reqUrl.pathname === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          service: 'probe-worker',
+          activeJobs: pool.activeCount(),
+          queuedJobs: pool.queuedCount(),
+          maxConcurrency: concurrency,
+          nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
+          openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
+        })
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/execute') {
+      if (expectedSecret) {
+        const auth = req.headers.authorization ?? '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+        if (!token || !safeTokenEqual(token, expectedSecret)) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'UNAUTHORIZED', message: 'Invalid worker secret.' }));
+          return;
+        }
+      }
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      for await (const chunk of req) {
+        totalBytes += (chunk as Buffer).length;
+        if (totalBytes > 262_144) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'PAYLOAD_TOO_LARGE' }));
+          return;
+        }
+        chunks.push(chunk as Buffer);
+      }
+
+      let payload: Omit<ProbeWorkerJob, 'signal' | 'onProgress'>;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Omit<
+          ProbeWorkerJob,
+          'signal' | 'onProgress'
+        >;
+        if (!payload?.runId || !payload?.targetUrl) {
+          throw new Error('Missing runId or targetUrl');
+        }
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'INVALID_PAYLOAD', message: 'Invalid worker job JSON.' }));
+        return;
+      }
+
+      const reqCtrl = new AbortController();
+      req.on('close', () => {
+        if (!res.writableEnded) reqCtrl.abort(new Error('CLIENT_DISCONNECTED'));
+      });
+
+      res.writeHead(200, {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+
+      try {
+        const result = await pool.enqueue({
+          ...payload,
+          signal: reqCtrl.signal,
+          onProgress: (event) => {
+            if (!res.writableEnded) {
+              res.write(`${JSON.stringify({ type: 'progress', event })}\n`);
+            }
+          },
+        });
+        if (!res.writableEnded) {
+          res.write(`${JSON.stringify({ type: 'result', result })}\n`);
+          res.end();
+        }
+      } catch (err) {
+        if (!res.writableEnded) {
+          res.write(
+            `${JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : String(err) })}\n`
+          );
+          res.end();
+        }
+      }
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'NOT_FOUND' }));
+  });
+
+  const requestedPort = options?.port ?? 8080;
+  server.listen(requestedPort, '0.0.0.0');
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : requestedPort;
+
+  if (process.argv.includes('--serve') || process.env.PROBE_WORKER_SERVER === '1') {
+    console.log(JSON.stringify({ service: 'probe-worker', status: 'listening', port, concurrency }));
+  }
+
+  return {
+    server,
+    pool,
+    port,
+    close: async () => {
+      await pool.shutdown('WORKER_SHUTDOWN');
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 }
