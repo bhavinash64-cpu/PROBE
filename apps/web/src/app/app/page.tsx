@@ -36,22 +36,15 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <section onPointerMove={trackPointer} className="relative -mx-4 -mt-6 flex min-h-[calc(100dvh-14rem)] flex-col overflow-hidden px-4 pb-6 pt-10 text-center sm:-mx-6 sm:-mt-8 sm:px-8 sm:pb-8">
-        <Aurora className="opacity-40 mask-[radial-gradient(ellipse_75%_70%_at_50%_45%,black,transparent)]" />
-        <Starfield className="mask-[radial-gradient(ellipse_80%_75%_at_50%_60%,black,transparent)]" />
+      <section className="relative -mx-4 -mt-6 flex min-h-[calc(100dvh-14rem)] flex-col overflow-hidden px-4 pb-6 pt-10 text-center sm:-mx-6 sm:-mt-8 sm:px-8 sm:pb-8">
+        <Starfield className="opacity-60 mask-[radial-gradient(ellipse_75%_65%_at_50%_60%,black,transparent)]" />
         <div className="relative flex flex-1 flex-col items-center justify-center">
-          <div className="relative animate-float">
-            <span className="absolute -inset-6 rounded-full bg-brand opacity-30 blur-2xl" aria-hidden="true" />
-            <LogoMark size={48} className="relative text-foreground" />
-          </div>
-          <h1 className="mt-6 text-2xl font-medium tracking-tight text-balance sm:text-4xl">
-            <Words text="Good to see you." step={60} />{' '}
-            <span className="word-in text-gradient" style={{ animationDelay: '240ms' }}>
-              What&apos;s next?
-            </span>
+          <LogoMark size={44} className="text-foreground/85" />
+          <h1 className="mt-6 text-2xl font-medium tracking-[-0.03em] text-balance sm:text-4xl">
+            Good to see you. What&apos;s next?
           </h1>
-          <p className="mx-auto mt-3 max-w-md text-sm text-muted-foreground">
-            Give Probe a site address. It opens every page, records what breaks and hands back a report with fixes.
+          <p className="mx-auto mt-2.5 max-w-md text-sm text-muted-foreground">
+            Paste any URL below. Probe explores, records what breaks, and hands back evidence-backed fixes.
           </p>
         </div>
         <MissionComposer size="lg" suggestions={data.projects.slice(0, 3).map((p) => p.url)} className="relative mx-auto mt-8 w-full max-w-2xl" />
@@ -67,7 +60,7 @@ export default function OverviewPage() {
           <Panel key={s.label} className="p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2 text-muted-foreground">
               <span className="text-xs font-medium sm:text-sm">{s.label}</span>
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
                 <s.icon className="size-4" />
               </span>
             </div>
@@ -180,7 +173,7 @@ export default function OverviewPage() {
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{p.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{scoreLabel(p.score)} · {p.issueCount} open issues</p>
+                    <p className="truncate text-xs text-muted-foreground">{p.issueCount} open issues · {scoreLabel(p.score)}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <Sparkline values={p.trend} className="hidden sm:block" />
