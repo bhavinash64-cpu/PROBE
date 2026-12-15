@@ -7,6 +7,21 @@ export function isDestructiveLabel(text: string): boolean {
   return DESTRUCTIVE_PATTERN.test(text);
 }
 
+export function isSkippedCrawlUrl(rawHref: string, origin: string): string | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  if (/^(mailto|tel|javascript|data|blob):/i.test(trimmed)) return null;
+  if (/\.(pdf|zip|tar|gz|dmg|exe|png|jpe?g|webp|svg|ico|woff2?|mp4|mp3)$/i.test(trimmed)) return null;
+  try {
+    const resolved = new URL(trimmed, origin);
+    if (resolved.origin !== origin) return null;
+    if (isDestructiveLabel(resolved.pathname + resolved.search)) return null;
+    return `${resolved.origin}${resolved.pathname}${resolved.search}`;
+  } catch {
+    return null;
+  }
+}
+
 const HYDRATION_PATTERN =
   /(hydration failed|text content does not match|did not match server-rendered|hydration mismatch|minified react error #(418|423|425))/i;
 

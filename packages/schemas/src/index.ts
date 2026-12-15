@@ -77,6 +77,7 @@ export const EvidenceSchema = z.object({
     'cookie',
     'bundle_match',
     'cwv_metric',
+    'dead_control',
   ]),
   summary: z.string().min(1),
   selector: z.string().optional(),

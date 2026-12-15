@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ExecutionModeSchema, validateTargetUrl } from '@probe/schemas';
+import { dispatchCloudRun } from '@/lib/server/live-runner';
 import { checkRateLimit, createRun, isDbConfigured, listAllRuns } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -15,6 +16,8 @@ export async function GET() {
 const CreateRunBodySchema = z.object({
   url: z.string().min(1),
   executionMode: ExecutionModeSchema.optional().default('safe_cloud'),
+  maxActions: z.number().int().min(1).max(40).optional(),
+  maxPages: z.number().int().min(1).max(8).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -47,6 +50,11 @@ export async function POST(req: NextRequest) {
   }
 
   const run = await createRun(urlCheck.url, parsed.data.executionMode);
+  dispatchCloudRun(run, {
+    maxActions: parsed.data.maxActions,
+    maxPages: parsed.data.maxPages,
+  });
+
   return NextResponse.json(
     { run, storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev' },
     { status: 201 }

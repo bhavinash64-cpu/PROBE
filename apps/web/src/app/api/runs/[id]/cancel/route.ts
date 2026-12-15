@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cancelCloudRun } from '@/lib/server/live-runner';
 import { getRun, updateRunStatus } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -18,6 +19,7 @@ export async function POST(
       { status: 409 }
     );
   }
+  cancelCloudRun(id);
   const updated = await updateRunStatus(id, 'cancelled');
   return NextResponse.json({ run: updated });
 }

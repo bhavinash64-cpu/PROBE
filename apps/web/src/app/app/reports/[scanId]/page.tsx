@@ -256,6 +256,33 @@ function ReportInner() {
         })}
       </div>
 
+      {/* Captured Viewport Screenshots Gallery (from Neon Artifacts) */}
+      {report.artifacts.length > 0 ? (
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Captured Viewport Evidence
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {report.artifacts.map((art) => (
+              <div key={art.id} className="overflow-hidden rounded-2xl border border-border bg-card shadow-soft">
+                <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-2 text-xs">
+                  <span className="font-medium capitalize">{art.viewport ?? 'viewport'}</span>
+                  <span className="font-mono text-[10.5px] text-muted-foreground">{art.id.slice(0, 16)}</span>
+                </div>
+                <a href={art.storageKey} target="_blank" rel="noreferrer" className="block bg-surface/40 p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={art.storageKey}
+                    alt={`${art.viewport ?? 'Viewport'} capture for ${report.targetUrl}`}
+                    className="h-44 w-full rounded-lg border border-border object-cover object-top"
+                  />
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {/* Filters Bar */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs sm:max-w-xs">

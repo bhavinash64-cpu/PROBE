@@ -5,12 +5,16 @@ import {
   detectBotInterstitial,
   isDestructiveLabel,
   isHydrationError,
+  isSkippedCrawlUrl,
   scanClientSecrets,
 } from './detectors.js';
 import type {
   ConsoleRecord,
   CookieFinding,
+  DeadControlRecord,
+  HeavyAssetRecord,
   NetworkRecord,
+  OverlapRecord,
   PageErrorRecord,
   PerformanceMetrics,
   RawScanEvidence,
@@ -22,8 +26,15 @@ import type {
 const USER_AGENT = 'ProbeQA-Bot/1.0 (+https://probe.dev/bot)';
 const ACTION_TIMEOUT_MS = 5_000;
 const SLOW_API_MS = 1_500;
+const HEAVY_ASSET_KB = 450;
 
-async function waitForDomStability(page: Page, quietMs = 500, maxWaitMs = 3_500): Promise<void> {
+function checkAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error('SCAN_CANCELLED: Scan aborted by caller.');
+  }
+}
+
+async function waitForDomStability(page: Page, quietMs = 450, maxWaitMs = 3_000): Promise<void> {
   await page
     .evaluate(
       ({ quiet, max }) =>
@@ -42,16 +53,149 @@ async function waitForDomStability(page: Page, quietMs = 500, maxWaitMs = 3_500)
             }, quiet);
           };
           const observer = new MutationObserver(reset);
-          observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-          });
+          if (document.documentElement) {
+            observer.observe(document.documentElement, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+            });
+          }
           reset();
         }),
       { quiet: quietMs, max: maxWaitMs }
     )
     .catch(() => {});
+}
+
+async function attachBotCursor(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      if (document.getElementById('__probe_bot_cursor__')) return;
+      const wrap = document.createElement('div');
+      wrap.id = '__probe_bot_cursor__';
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.style.cssText =
+        'position:fixed;left:24px;top:24px;z-index:2147483647;pointer-events:none;transition:left 180ms cubic-bezier(0.2,0.8,0.2,1),top 180ms cubic-bezier(0.2,0.8,0.2,1);display:flex;align-items:center;gap:6px;';
+      wrap.innerHTML = `
+        <div id="__probe_bot_ring__" style="width:20px;height:20px;border-radius:999px;border:2px solid #4E5BFF;background:rgba(201,242,111,0.38);box-shadow:0 0 0 2px rgba(255,255,255,0.85);transform:translate(-50%,-50%) scale(1);transition:transform 120ms ease;"></div>
+        <div id="__probe_bot_tag__" style="transform:translate(-6px,-50%);background:#171B25;color:#F3F5F9;font:600 10px/1 ui-monospace,monospace;padding:4px 7px;border-radius:6px;white-space:nowrap;border:1px solid #4E5BFF;box-shadow:0 2px 8px rgba(0,0,0,0.25);">Probe Bot</div>
+      `;
+      document.documentElement.appendChild(wrap);
+    })
+    .catch(() => {});
+}
+
+async function updateBotCursor(
+  page: Page,
+  x: number,
+  y: number,
+  label: string,
+  clicking: boolean
+): Promise<void> {
+  await page
+    .evaluate(
+      ({ px, py, text, active }) => {
+        const wrap = document.getElementById('__probe_bot_cursor__');
+        const ring = document.getElementById('__probe_bot_ring__');
+        const tag = document.getElementById('__probe_bot_tag__');
+        if (!wrap || !ring || !tag) return;
+        wrap.style.left = `${Math.round(px)}px`;
+        wrap.style.top = `${Math.round(py)}px`;
+        ring.style.transform = active ? 'translate(-50%,-50%) scale(1.45)' : 'translate(-50%,-50%) scale(1)';
+        ring.style.background = active ? 'rgba(201,242,111,0.72)' : 'rgba(78,91,255,0.22)';
+        tag.textContent = text.slice(0, 32) || 'Probe Bot';
+      },
+      { px: x, py: y, text: label, active: clicking }
+    )
+    .catch(() => {});
+}
+
+async function removeBotCursor(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      document.getElementById('__probe_bot_cursor__')?.remove();
+    })
+    .catch(() => {});
+}
+
+async function captureFrame(page: Page, quality = 56): Promise<string | undefined> {
+  try {
+    const buf = await page.screenshot({ fullPage: false, type: 'jpeg', quality });
+    return buf.toString('base64');
+  } catch {
+    return undefined;
+  }
+}
+
+async function inspectViewportDom(
+  page: Page,
+  vpName: ViewportMetrics['viewport'],
+  currentUrl: string
+): Promise<{
+  metrics: Omit<ViewportMetrics, 'viewport' | 'width' | 'height' | 'screenshotBase64'>;
+  overlaps: OverlapRecord[];
+}> {
+  return page.evaluate(
+    ({ viewport, pageUrl }) => {
+      const scrollWidth = document.documentElement.scrollWidth;
+      const overflowX = Math.max(0, scrollWidth - window.innerWidth);
+      const brokenImages = Array.from(document.querySelectorAll('img'))
+        .filter((img) => img.complete && img.naturalWidth === 0)
+        .map((img) => img.getAttribute('src') ?? '(empty src)');
+      const smallTapTargets =
+        window.innerWidth <= 768
+          ? Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
+            }).length
+          : 0;
+
+      // Detect overlapping interactive siblings/controls
+      const interactive = Array.from(
+        document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')
+      )
+        .filter((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          const r = el.getBoundingClientRect();
+          return r.width >= 10 && r.height >= 10 && r.bottom > 0 && r.top < window.innerHeight;
+        })
+        .slice(0, 60)
+        .map((el) => ({
+          el,
+          rect: el.getBoundingClientRect(),
+          label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
+        }));
+
+      const overlaps: OverlapRecord[] = [];
+      for (let i = 0; i < interactive.length && overlaps.length < 5; i++) {
+        const a = interactive[i]!;
+        for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
+          const b = interactive[j]!;
+          if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+          const ix = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left));
+          const iy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top));
+          const interArea = ix * iy;
+          if (interArea <= 0) continue;
+          const minArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
+          if (minArea > 0 && interArea / minArea > 0.35) {
+            overlaps.push({
+              firstLabel: a.label,
+              secondLabel: b.label,
+              url: pageUrl,
+              viewport,
+            });
+          }
+        }
+      }
+
+      return {
+        metrics: { scrollWidth, overflowX, brokenImages, smallTapTargets },
+        overlaps,
+      };
+    },
+    { viewport: vpName, pageUrl: currentUrl }
+  );
 }
 
 export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidence> {
@@ -63,22 +207,22 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
   const startedAt = new Date();
   const viewports = options.viewports ?? DEFAULT_VIEWPORTS;
-  const maxActions = options.maxActions ?? 15;
+  const maxActions = options.maxActions ?? 18;
+  const maxPages = options.maxPages ?? 3;
   const timeoutMs = options.timeoutMs ?? 90_000;
-  const emit = (
-    stage: Parameters<NonNullable<ScanOptions['onProgress']>>[0]['stage'],
-    message: string,
-    progress: number
-  ) => {
-    options.onProgress?.({ stage, message, progress, timestamp: new Date().toISOString() });
-  };
 
   const consoleRecords: ConsoleRecord[] = [];
   const pageErrors: PageErrorRecord[] = [];
   const networkRecords: NetworkRecord[] = [];
+  const deadControls: DeadControlRecord[] = [];
+  const overlaps: OverlapRecord[] = [];
+  const heavyAssets: HeavyAssetRecord[] = [];
+  const heavySeen = new Set<string>();
   const requestStart = new Map<string, number>();
+  let totalRequestsObserved = 0;
   const mixedContentUrls = new Set<string>();
   const sourceMapUrls = new Set<string>();
+  const pagesVisited: string[] = [];
   const actionsExecuted: string[] = [];
   const viewportMetrics: ViewportMetrics[] = [];
   let cookieFindings: CookieFinding[] = [];
@@ -87,9 +231,32 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let performance: PerformanceMetrics | null = null;
   const scriptSamples: string[] = [];
 
+  const emit = (
+    stage: Parameters<NonNullable<ScanOptions['onProgress']>>[0]['stage'],
+    message: string,
+    progress: number,
+    extra?: Partial<Parameters<NonNullable<ScanOptions['onProgress']>>[0]>
+  ) => {
+    options.onProgress?.({
+      stage,
+      message,
+      progress,
+      timestamp: new Date().toISOString(),
+      counts: {
+        pagesVisited: pagesVisited.length,
+        actionsRun: actionsExecuted.length,
+        consoleErrors: consoleRecords.filter((c) => c.type === 'error' || c.isHydration).length + pageErrors.length,
+        networkFailures: networkRecords.filter((n) => n.failed).length,
+        deadControls: deadControls.length,
+      },
+      ...extra,
+    });
+  };
+
   let browser: Browser | null = null;
   try {
-    emit('connecting', `Launching browser for ${validation.hostname}`, 10);
+    checkAborted(options.signal);
+    emit('connecting', `Launching headless Chromium for ${validation.hostname}`, 6);
     browser = await chromium.launch({
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
@@ -104,7 +271,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     const page = await context.newPage();
 
-    // Block heavy media and unsafe mutations in Safe Mode
+    // Block heavy media & unsafe mutations in Safe Mode
     await page.route('**/*', async (route) => {
       const req = route.request();
       const type = req.resourceType();
@@ -120,7 +287,6 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       await route.continue();
     });
 
-    // Attach listeners BEFORE navigation so early hydration & load errors are captured.
     page.on('console', (msg) => {
       const text = msg.text();
       const type = msg.type();
@@ -145,6 +311,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     });
 
     page.on('request', (req) => {
+      totalRequestsObserved++;
       requestStart.set(req.url(), Date.now());
       const reqUrl = req.url();
       if (validation.url.startsWith('https://') && reqUrl.startsWith('http://')) {
@@ -191,12 +358,28 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           isCorsError: false,
         });
       }
+
+      const contentLen = Number(res.headers()['content-length'] ?? '0');
+      if (contentLen > HEAVY_ASSET_KB * 1024 && !heavySeen.has(res.url())) {
+        heavySeen.add(res.url());
+        heavyAssets.push({
+          url: res.url(),
+          resourceType: type,
+          sizeKb: Math.round(contentLen / 1024),
+        });
+      }
+
       if (type === 'script' && res.url().startsWith(new URL(validation.url).origin) && scriptSamples.length < 6) {
         try {
           const text = await res.text();
           scriptSamples.push(text.slice(0, 100_000));
-        } catch { /* ignore unreadable response bodies */ }
+        } catch { /* ignore */ }
       }
+    });
+
+    checkAborted(options.signal);
+    emit('console_network', `Loading ${validation.url} & inspecting initial console/network`, 15, {
+      currentUrl: validation.url,
     });
 
     const navResponse = await page.goto(validation.url, {
@@ -204,6 +387,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       timeout: Math.min(30_000, timeoutMs),
     });
     await waitForDomStability(page);
+    pagesVisited.push(page.url());
 
     const status = navResponse?.status() ?? 0;
     const headers = navResponse?.headers() ?? {};
@@ -214,7 +398,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     const botCheck = detectBotInterstitial(status, title, bodySample);
     if (botCheck.blocked) {
-      emit('blocked', botCheck.reason ?? 'Blocked by bot protection.', 100);
+      emit('blocked', botCheck.reason ?? 'Blocked by bot protection.', 100, {
+        currentUrl: page.url(),
+      });
       const completedAt = new Date();
       return {
         targetUrl: validation.url,
@@ -225,7 +411,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         startedAt: startedAt.toISOString(),
         completedAt: completedAt.toISOString(),
         durationMs: completedAt.getTime() - startedAt.getTime(),
+        pagesVisited,
         actionsExecuted,
+        deadControls,
+        overlaps,
+        heavyAssets,
         consoleRecords,
         pageErrors,
         networkRecords,
@@ -240,7 +430,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       };
     }
 
-    emit('security', 'Inspecting headers, cookies, and client scripts', 30);
+    checkAborted(options.signal);
+    emit('security', 'Auditing security headers, cookies & client script exposure', 25, {
+      currentUrl: page.url(),
+    });
     securityHeaders = auditSecurityHeaders(headers, validation.url.startsWith('https://'));
 
     const cookies = await context.cookies();
@@ -264,7 +457,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       .catch(() => '');
     const secretFindings = scanClientSecrets([inlineScripts, ...scriptSamples].join('\n'));
 
-    emit('performance_seo', 'Measuring performance metrics and SEO metadata', 48);
+    checkAborted(options.signal);
+    emit('performance_seo', 'Measuring Core Web Vitals & SEO structure', 35, {
+      currentUrl: page.url(),
+    });
     seo = await page
       .evaluate(() => {
         const meta = (sel: string) => document.querySelector(sel)?.getAttribute('content') ?? '';
@@ -317,74 +513,294 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       })
       .catch(() => null);
 
-    emit('screenshots', 'Capturing multi-viewport metrics & screenshots', 65);
+    // Clean Multi-Viewport Inspection & Report Screenshots FIRST (no overlay)
+    emit('screenshots', 'Capturing Desktop, Tablet & Mobile layout screenshots', 48, {
+      currentUrl: page.url(),
+    });
     for (const vp of viewports) {
+      checkAborted(options.signal);
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await waitForDomStability(page, 250, 1_500);
-      const metrics = await page.evaluate(() => {
-        const scrollWidth = document.documentElement.scrollWidth;
-        const overflowX = Math.max(0, scrollWidth - window.innerWidth);
-        const brokenImages = Array.from(document.querySelectorAll('img'))
-          .filter((img) => img.complete && img.naturalWidth === 0)
-          .map((img) => img.getAttribute('src') ?? '(empty src)');
-        const smallTapTargets =
-          window.innerWidth <= 768
-            ? Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
-              }).length
-            : 0;
-        return { scrollWidth, overflowX, brokenImages, smallTapTargets };
-      });
-      const shot = options.captureScreenshots
-        ? (await page.screenshot({ fullPage: false, type: 'jpeg', quality: 72 })).toString('base64')
-        : undefined;
+      await waitForDomStability(page, 250, 1_400);
+      const inspected = await inspectViewportDom(page, vp.name, page.url()).catch(() => ({
+        metrics: { scrollWidth: vp.width, overflowX: 0, brokenImages: [], smallTapTargets: 0 },
+        overlaps: [],
+      }));
+      overlaps.push(...inspected.overlaps);
+      const shot =
+        options.captureScreenshots || options.captureLiveFrames
+          ? await captureFrame(page, 68)
+          : undefined;
       viewportMetrics.push({
         viewport: vp.name,
         width: vp.width,
         height: vp.height,
-        ...metrics,
-        ...(shot ? { screenshotBase64: shot } : {}),
+        ...inspected.metrics,
+        ...(shot && options.captureScreenshots ? { screenshotBase64: shot } : {}),
       });
-    }
-
-    // Safe Mode interactive exploration (bounded)
-    emit('exploring', 'Running Safe Mode interactive exploration', 82);
-    await page.setViewportSize({ width: viewports[0]?.width ?? 1440, height: viewports[0]?.height ?? 900 });
-    const origin = new URL(validation.url).origin;
-    const candidates = await page
-      .evaluate(() =>
-        Array.from(document.querySelectorAll('button, [role="tab"], a[href]'))
-          .slice(0, 40)
-          .map((el, idx) => ({
-            idx,
-            tag: el.tagName.toLowerCase(),
-            text: (el.textContent ?? '').trim().slice(0, 80),
-            aria: el.getAttribute('aria-label') ?? '',
-            href: el.getAttribute('href') ?? '',
-          }))
-      )
-      .catch(() => []);
-
-    for (const c of candidates) {
-      if (actionsExecuted.length >= maxActions) break;
-      if (Date.now() - startedAt.getTime() > timeoutMs - 5_000) break;
-      const label = `${c.text} ${c.aria} ${c.href}`.trim();
-      if (!label || isDestructiveLabel(label)) continue;
-      if (c.tag === 'a' && /^https?:\/\//i.test(c.href) && !c.href.startsWith(origin)) continue;
-      try {
-        const target = page.locator('button, [role="tab"], a[href]').nth(c.idx);
-        if (await target.isVisible({ timeout: 500 })) {
-          await target.click({ timeout: 2_500 });
-          actionsExecuted.push(`Clicked ${c.tag}: "${(c.text || c.aria || c.href).slice(0, 40)}"`);
-          await waitForDomStability(page, 250, 1_200);
-        }
-      } catch {
-        // Ignore transient or detached elements during exploration
+      if (shot && options.captureLiveFrames) {
+        emit('screenshots', `Checked ${vp.name} (${vp.width}×${vp.height}) layout`, 52, {
+          viewport: vp.name,
+          currentUrl: page.url(),
+          screenshotBase64: shot,
+        });
       }
     }
 
-    emit('complete', 'Scan evidence collected successfully', 100);
+    // LIVE INTERACTIVE MOUSE-CLICKING BOT + MULTI-ROUTE EXPLORER
+    await page.setViewportSize({ width: viewports[0]?.width ?? 1440, height: viewports[0]?.height ?? 900 });
+    const origin = new URL(validation.url).origin;
+    const routesQueue: string[] = [validation.url];
+    const discoveredLinks = await page
+      .evaluate(() =>
+        Array.from(document.querySelectorAll('a[href]'))
+          .map((a) => a.getAttribute('href') ?? '')
+          .slice(0, 60)
+      )
+      .catch(() => []);
+    for (const raw of discoveredLinks) {
+      if (routesQueue.length >= maxPages) break;
+      const safeUrl = isSkippedCrawlUrl(raw, origin);
+      if (safeUrl && !routesQueue.includes(safeUrl)) {
+        routesQueue.push(safeUrl);
+      }
+    }
+
+    const clickedSignatures = new Set<string>();
+    const deadSeen = new Set<string>();
+
+    for (let rIdx = 0; rIdx < routesQueue.length && actionsExecuted.length < maxActions; rIdx++) {
+      checkAborted(options.signal);
+      if (Date.now() - startedAt.getTime() > timeoutMs - 6_000) break;
+
+      const routeUrl = routesQueue[rIdx]!;
+      if (rIdx > 0) {
+        emit('exploring', `Navigating bot to ${routeUrl}`, 56 + Math.round((rIdx / maxPages) * 12), {
+          currentUrl: routeUrl,
+          viewport: 'desktop',
+        });
+        await page
+          .goto(routeUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
+          .catch(() => null);
+        await waitForDomStability(page, 350, 1_500);
+        if (!pagesVisited.includes(page.url())) {
+          pagesVisited.push(page.url());
+        }
+        const routeCheck = await inspectViewportDom(page, 'desktop', page.url()).catch(() => null);
+        if (routeCheck) overlaps.push(...routeCheck.overlaps);
+      }
+
+      if (options.captureLiveFrames) {
+        await attachBotCursor(page);
+      }
+
+      // Safe Read-Only Search / Text Input Probe
+      const inputCandidates = await page
+        .evaluate(() =>
+          Array.from(
+            document.querySelectorAll(
+              'input[type="search"], input[name*="search" i], input[placeholder*="search" i], input[placeholder*="filter" i]'
+            )
+          )
+            .slice(0, 2)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                x: r.left + r.width / 2,
+                y: r.top + r.height / 2,
+                visible: r.width > 20 && r.height > 15 && r.top >= 0 && r.bottom <= window.innerHeight,
+                placeholder: el.getAttribute('placeholder') ?? 'search',
+              };
+            })
+        )
+        .catch(() => []);
+
+      for (const inp of inputCandidates) {
+        if (!inp.visible || actionsExecuted.length >= maxActions) break;
+        try {
+          if (options.captureLiveFrames) {
+            await updateBotCursor(page, inp.x, inp.y, `Input: ${inp.placeholder}`, true);
+          }
+          await page.mouse.move(inp.x, inp.y, { steps: 5 });
+          await page.mouse.click(inp.x, inp.y);
+          await page.keyboard.type('probe-test', { delay: 15 });
+          await waitForDomStability(page, 200, 600);
+          await page.keyboard.press('Control+A').catch(() => {});
+          await page.keyboard.press('Backspace').catch(() => {});
+          const actLabel = `Typed safe input "${inp.placeholder}"`;
+          actionsExecuted.push(actLabel);
+          const frame = options.captureLiveFrames ? await captureFrame(page, 50) : undefined;
+          emit('exploring', actLabel, 64, {
+            currentUrl: page.url(),
+            viewport: 'desktop',
+            cursor: { x: Math.round(inp.x), y: Math.round(inp.y) },
+            action: actLabel,
+            screenshotBase64: frame,
+          });
+        } catch { /* skip protected input */ }
+      }
+
+      // Live Mouse Clicking Loop across visible safe buttons / tabs / internal links
+      for (let pass = 0; pass < maxActions && actionsExecuted.length < maxActions; pass++) {
+        checkAborted(options.signal);
+        if (Date.now() - startedAt.getTime() > timeoutMs - 5_000) break;
+
+        const targets = await page
+          .evaluate(() => {
+            const list = Array.from(
+              document.querySelectorAll('button, [role="button"], [role="tab"], summary, a[href]')
+            );
+            return list
+              .map((el) => {
+                const style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+                  return null;
+                }
+                const disabled =
+                  (el as HTMLButtonElement).disabled === true ||
+                  el.getAttribute('aria-disabled') === 'true' ||
+                  style.pointerEvents === 'none';
+                if (disabled) return null;
+                const r = el.getBoundingClientRect();
+                if (r.width < 8 || r.height < 8 || r.bottom <= 0 || r.top >= window.innerHeight) {
+                  return null;
+                }
+                const tag = el.tagName.toLowerCase();
+                const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+                const aria = (el.getAttribute('aria-label') ?? '').trim().slice(0, 60);
+                const href = (el.getAttribute('href') ?? '').trim();
+                const label = text || aria || href;
+                return {
+                  sig: `${tag}|${label}|${Math.round(r.left / 10)}|${Math.round(r.top / 10)}`,
+                  tag,
+                  typeAttr: el.getAttribute('type') ?? '',
+                  roleAttr: el.getAttribute('role') ?? '',
+                  label,
+                  href,
+                  x: r.left + r.width / 2,
+                  y: r.top + r.height / 2,
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+              .slice(0, 35);
+          })
+          .catch(() => []);
+
+        const nextTarget = targets.find((t) => {
+          if (!t.label || clickedSignatures.has(t.sig)) return false;
+          if (isDestructiveLabel(`${t.label} ${t.href}`)) return false;
+          if (t.tag === 'a' && /^https?:\/\//i.test(t.href) && !t.href.startsWith(origin)) return false;
+          if (t.tag === 'a' && /^(mailto|tel|javascript):/i.test(t.href)) return false;
+          return true;
+        });
+
+        if (!nextTarget) break;
+        clickedSignatures.add(nextTarget.sig);
+
+        const beforeState = await page
+          .evaluate(() => ({
+            url: location.href,
+            childCount: document.body?.querySelectorAll('*').length ?? 0,
+            textLen: document.body?.innerText?.length ?? 0,
+            openStates: document.querySelectorAll(
+              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
+            ).length,
+          }))
+          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+        const errsBefore = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
+        const reqBefore = totalRequestsObserved;
+
+        if (options.captureLiveFrames) {
+          await updateBotCursor(page, nextTarget.x, nextTarget.y, nextTarget.label, false);
+        }
+        await page.mouse.move(nextTarget.x, nextTarget.y, { steps: 6 }).catch(() => {});
+        if (options.captureLiveFrames) {
+          await updateBotCursor(page, nextTarget.x, nextTarget.y, nextTarget.label, true);
+        }
+
+        const beforeClickUrl = page.url();
+        await page.mouse.click(nextTarget.x, nextTarget.y).catch(() => {});
+        await waitForDomStability(page, 260, 1_100);
+
+        const afterState = await page
+          .evaluate(() => ({
+            url: location.href,
+            childCount: document.body?.querySelectorAll('*').length ?? 0,
+            textLen: document.body?.innerText?.length ?? 0,
+            openStates: document.querySelectorAll(
+              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
+            ).length,
+          }))
+          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+
+        const errsAfter = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
+        const reqAfter = totalRequestsObserved;
+
+        const isButtonLike = nextTarget.tag === 'button' || nextTarget.roleAttr === 'button';
+        const hadNoEffect =
+          afterState.url === beforeState.url &&
+          afterState.childCount === beforeState.childCount &&
+          Math.abs(afterState.textLen - beforeState.textLen) < 2 &&
+          afterState.openStates === beforeState.openStates &&
+          errsAfter === errsBefore &&
+          reqAfter === reqBefore;
+
+        if (isButtonLike && hadNoEffect && !deadSeen.has(nextTarget.sig)) {
+          deadSeen.add(nextTarget.sig);
+          deadControls.push({
+            label: nextTarget.label,
+            selector: `${nextTarget.tag}[aria/text="${nextTarget.label}"]`,
+            url: beforeClickUrl,
+            reason: 'Clicking button produced no URL, DOM, dialog/state, or network change.',
+          });
+        }
+
+        const statusNote =
+          errsAfter > errsBefore
+            ? ' [error triggered]'
+            : isButtonLike && hadNoEffect
+              ? ' [no visible response]'
+              : '';
+        const actionDesc = `Clicked ${nextTarget.tag} "${nextTarget.label.slice(0, 34)}"${statusNote}`;
+        actionsExecuted.push(actionDesc);
+
+        if (afterState.url !== beforeClickUrl && !pagesVisited.includes(afterState.url)) {
+          if (afterState.url.startsWith(origin)) {
+            pagesVisited.push(afterState.url);
+          } else {
+            await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+          }
+        }
+
+        // If a dialog was opened cleanly, close with Escape after recording frame
+        const liveProgress = Math.min(88, 58 + Math.round((actionsExecuted.length / maxActions) * 30));
+        const frame = options.captureLiveFrames ? await captureFrame(page, 50) : undefined;
+        emit('exploring', actionDesc, liveProgress, {
+          currentUrl: page.url(),
+          viewport: 'desktop',
+          cursor: { x: Math.round(nextTarget.x), y: Math.round(nextTarget.y) },
+          action: actionDesc,
+          screenshotBase64: frame,
+        });
+
+        if (afterState.openStates > beforeState.openStates) {
+          await page.keyboard.press('Escape').catch(() => {});
+          await waitForDomStability(page, 180, 500);
+        }
+
+        // Keep bot on current origin path cleanly if click drifted away from current route while more links queued
+        if (!page.url().startsWith(origin)) {
+          await page.goto(routeUrl, { waitUntil: 'domcontentloaded' }).catch(() => null);
+        }
+      }
+
+      if (options.captureLiveFrames) {
+        await removeBotCursor(page);
+      }
+    }
+
+    emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
+      currentUrl: page.url(),
+    });
     const completedAt = new Date();
     return {
       targetUrl: validation.url,
@@ -394,7 +810,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       startedAt: startedAt.toISOString(),
       completedAt: completedAt.toISOString(),
       durationMs: completedAt.getTime() - startedAt.getTime(),
+      pagesVisited,
       actionsExecuted,
+      deadControls,
+      overlaps,
+      heavyAssets,
       consoleRecords,
       pageErrors,
       networkRecords,

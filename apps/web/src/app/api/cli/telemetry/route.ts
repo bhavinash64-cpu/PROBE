@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { AuditReportSchema } from '@probe/schemas';
-import { checkRateLimit, isDbConfigured, saveCompletedReport } from '@/lib/server/store';
+import { checkRateLimit, isDbConfigured, saveArtifacts, saveCompletedReport } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
+const TelemetryScreenshotSchema = z.object({
+  id: z.string().min(1),
+  viewport: z.string().optional(),
+  mimeType: z.string().default('image/jpeg'),
+  base64: z.string().min(1),
+});
+
+const WrappedTelemetrySchema = z.object({
+  report: AuditReportSchema,
+  screenshots: z.array(TelemetryScreenshotSchema).optional(),
+});
+
 /**
- * Accepts a sanitized, Zod-validated AuditReport from the Probe CLI
- * and persists it into Neon PostgreSQL so the user gets a live report URL.
+ * Accepts a sanitized, Zod-validated AuditReport (or { report, screenshots }) from the Probe CLI
+ * and persists it into Neon PostgreSQL so the user gets a live report URL + screenshot previews.
  */
 export async function POST(req: NextRequest) {
   const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
@@ -24,15 +37,52 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
   }
 
-  const parsed = AuditReportSchema.safeParse(body);
-  if (!parsed.success) {
+  const wrapped = WrappedTelemetrySchema.safeParse(body);
+  if (!wrapped.success) {
+    const direct = AuditReportSchema.safeParse(body);
+    if (!direct.success) {
+      return NextResponse.json(
+        {
+          error: 'INVALID_REPORT',
+          message: 'Report failed @probe/schemas validation.',
+          issues: direct.error.issues,
+        },
+        { status: 400 }
+      );
+    }
+    const saved = await saveCompletedReport(direct.data);
     return NextResponse.json(
-      { error: 'INVALID_REPORT', message: 'Report failed @probe/schemas validation.', issues: parsed.error.issues },
-      { status: 400 }
+      {
+        run: saved,
+        reportUrl: `/app/reports/${encodeURIComponent(saved.id)}`,
+        storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev',
+      },
+      { status: 201 }
     );
   }
 
-  const saved = await saveCompletedReport(parsed.data);
+  const report = wrapped.data.report;
+  const screenshots = wrapped.data.screenshots ?? [];
+
+  const saved = await saveCompletedReport(report);
+
+  if (screenshots.length > 0) {
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    await saveArtifacts(
+      saved.id,
+      screenshots.map((s) => ({
+        id: s.id,
+        runId: saved.id,
+        artifactType: 'screenshot_webp',
+        storageKey: `/api/runs/${encodeURIComponent(saved.id)}/artifacts/${encodeURIComponent(s.id)}`,
+        ...(s.viewport ? { viewport: s.viewport } : {}),
+        mimeType: s.mimeType,
+        contentBase64: s.base64,
+        expiresAt,
+      }))
+    );
+  }
+
   return NextResponse.json(
     {
       run: saved,

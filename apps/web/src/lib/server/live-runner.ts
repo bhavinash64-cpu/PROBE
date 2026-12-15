@@ -1,0 +1,222 @@
+import type { ScanProgressEvent } from '@probe/runner';
+import { executeProbeJob } from '@probe/worker';
+import {
+  saveArtifacts,
+  saveCompletedReport,
+  saveUsageRecord,
+  updateRunStatus,
+  type StoredRun,
+} from './store';
+
+export interface LiveStreamMessage {
+  event: 'status' | 'progress' | 'complete' | 'blocked' | 'cancelled' | 'failed';
+  data: Record<string, unknown>;
+}
+
+interface ActiveRunState {
+  runId: string;
+  controller: AbortController;
+  listeners: Set<(msg: LiveStreamMessage) => void>;
+  recentActions: string[];
+  lastProgress: ScanProgressEvent | null;
+  lastFrameBase64: string | null;
+  terminal: LiveStreamMessage | null;
+}
+
+const g = globalThis as unknown as {
+  __probeLiveHub?: Map<string, ActiveRunState>;
+};
+
+function getHub(): Map<string, ActiveRunState> {
+  if (!g.__probeLiveHub) {
+    g.__probeLiveHub = new Map();
+  }
+  return g.__probeLiveHub;
+}
+
+function broadcast(state: ActiveRunState, msg: LiveStreamMessage): void {
+  if (msg.event === 'complete' || msg.event === 'blocked' || msg.event === 'cancelled' || msg.event === 'failed') {
+    state.terminal = msg;
+  }
+  for (const fn of state.listeners) {
+    try {
+      fn(msg);
+    } catch {
+      // Ignore closed stream subscriber
+    }
+  }
+}
+
+export function subscribeToLiveRun(
+  runId: string,
+  listener: (msg: LiveStreamMessage) => void
+): () => void {
+  const hub = getHub();
+  const state = hub.get(runId);
+  if (state) {
+    state.listeners.add(listener);
+    if (state.lastProgress) {
+      listener({
+        event: 'progress',
+        data: {
+          ...state.lastProgress,
+          ...(state.lastFrameBase64 ? { screenshotBase64: state.lastFrameBase64 } : {}),
+          recentActions: state.recentActions.slice(-12),
+        },
+      });
+    }
+    if (state.terminal) {
+      listener(state.terminal);
+    }
+  }
+  return () => {
+    hub.get(runId)?.listeners.delete(listener);
+  };
+}
+
+export function cancelCloudRun(runId: string): boolean {
+  const state = getHub().get(runId);
+  if (!state) return false;
+  state.controller.abort();
+  broadcast(state, {
+    event: 'cancelled',
+    data: { runId, message: 'Scan cancelled by user.' },
+  });
+  return true;
+}
+
+export function dispatchCloudRun(
+  run: StoredRun,
+  options?: { maxActions?: number; maxPages?: number }
+): void {
+  const hub = getHub();
+  if (hub.has(run.id)) return;
+
+  const controller = new AbortController();
+  const state: ActiveRunState = {
+    runId: run.id,
+    controller,
+    listeners: new Set(),
+    recentActions: [],
+    lastProgress: null,
+    lastFrameBase64: null,
+    terminal: null,
+  };
+  hub.set(run.id, state);
+
+  void (async () => {
+    try {
+      await updateRunStatus(run.id, 'running');
+      broadcast(state, {
+        event: 'status',
+        data: {
+          runId: run.id,
+          status: 'running',
+          targetUrl: run.targetUrl,
+          timestamp: new Date().toISOString(),
+        },
+      });
+
+      const result = await executeProbeJob({
+        runId: run.id,
+        projectId: run.projectId,
+        targetUrl: run.targetUrl,
+        executionMode: run.executionMode,
+        maxActions: options?.maxActions ?? 18,
+        maxPages: options?.maxPages ?? 3,
+        captureLiveFrames: true,
+        signal: controller.signal,
+        onProgress: (ev) => {
+          state.lastProgress = ev;
+          if (ev.screenshotBase64) {
+            state.lastFrameBase64 = ev.screenshotBase64;
+          }
+          if (ev.action) {
+            state.recentActions.push(ev.action);
+          }
+          broadcast(state, {
+            event: 'progress',
+            data: {
+              ...ev,
+              recentActions: state.recentActions.slice(-12),
+            },
+          });
+        },
+      });
+
+      if (controller.signal.aborted) {
+        await updateRunStatus(run.id, 'cancelled');
+        broadcast(state, {
+          event: 'cancelled',
+          data: { runId: run.id, message: 'Scan cancelled.' },
+        });
+        return;
+      }
+
+      if (result.screenshots.length > 0) {
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        await saveArtifacts(
+          run.id,
+          result.screenshots.map((s, idx) => ({
+            id: `art_${run.id}_${s.viewport}_${idx}`,
+            runId: run.id,
+            artifactType: 'screenshot_webp',
+            storageKey: `/api/runs/${encodeURIComponent(run.id)}/artifacts/art_${run.id}_${s.viewport}_${idx}`,
+            viewport: s.viewport,
+            mimeType: s.mimeType,
+            contentBase64: s.base64,
+            expiresAt,
+          }))
+        );
+      }
+
+      await saveCompletedReport(result.report);
+      await saveUsageRecord(run.id, {
+        computeUsageMs: result.durationMs,
+        modelInputTokens: result.inputTokens,
+        modelOutputTokens: result.outputTokens,
+      });
+
+      if (result.report.status === 'blocked_bot_protection') {
+        broadcast(state, {
+          event: 'blocked',
+          data: {
+            runId: run.id,
+            reason: result.report.summary,
+            status: result.report.status,
+          },
+        });
+        return;
+      }
+
+      broadcast(state, {
+        event: 'complete',
+        data: {
+          runId: run.id,
+          overallScore: result.report.overallScore,
+          issueCount: result.report.issues.length,
+          durationMs: result.durationMs,
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (controller.signal.aborted || msg.includes('SCAN_CANCELLED')) {
+        await updateRunStatus(run.id, 'cancelled').catch(() => {});
+        broadcast(state, {
+          event: 'cancelled',
+          data: { runId: run.id, message: 'Scan cancelled.' },
+        });
+      } else {
+        await updateRunStatus(run.id, 'failed').catch(() => {});
+        broadcast(state, {
+          event: 'failed',
+          data: { runId: run.id, message: msg },
+        });
+      }
+    } finally {
+      setTimeout(() => {
+        hub.delete(run.id);
+      }, 10 * 60_000).unref?.();
+    }
+  })();
+}

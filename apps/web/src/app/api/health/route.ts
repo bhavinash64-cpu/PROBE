@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isDbConfigured, pingDatabase } from '@/lib/server/store';
+import { getUsageSummary, isDbConfigured, pingDatabase } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
@@ -13,12 +13,14 @@ export async function GET() {
       dbStatus = 'error';
     }
   }
+  const usage = dbStatus === 'error' ? null : await getUsageSummary().catch(() => null);
   return NextResponse.json(
     {
       ok: dbStatus !== 'error',
       service: 'probe-web',
       version: '0.1.0',
       database: dbStatus,
+      usage,
       ai: {
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
         openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),

@@ -47,10 +47,10 @@ export function normalizeAndScore(
   const issuesMap = new Map<string, Issue>();
   const now = evidence.completedAt;
 
-  // 1. Page errors (uncaught exceptions)
+  // 1. Page errors (uncaught runtime crashes)
   for (const err of evidence.pageErrors) {
     const key = `pageerror:${err.message.slice(0, 120)}`;
-    const fix = 'Wrap the failing code path, validate nullable values before access, and add an error boundary where appropriate.';
+    const fix = 'Wrap the failing code path, guard nullable values before access, and add an error boundary where appropriate.';
     pushUnique(issuesMap, key, {
       id: issueId(key),
       category: 'reliability',
@@ -86,14 +86,13 @@ export function normalizeAndScore(
     const title = rec.isHydration
       ? 'React/SSR hydration mismatch detected'
       : `Console error: ${rec.text.slice(0, 72)}`;
-    const severity: Severity = rec.isHydration ? 'warning' : 'warning';
     const fix = rec.isHydration
       ? 'Ensure server-rendered HTML matches initial client render (avoid reading Date.now(), Math.random(), or window during SSR).'
       : 'Resolve the logged console error and verify clean console output on reload.';
     pushUnique(issuesMap, key, {
       id: issueId(key),
       category: 'reliability',
-      severity,
+      severity: 'warning',
       title,
       description: rec.text,
       url: rec.url || evidence.targetUrl,
@@ -104,7 +103,7 @@ export function normalizeAndScore(
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,
-        severity,
+        severity: 'warning',
         url: rec.url || evidence.targetUrl,
         evidenceSummary: rec.text.slice(0, 200),
         suggestedFix: fix,
@@ -112,7 +111,34 @@ export function normalizeAndScore(
     });
   }
 
-  // 3. Network failures & slow APIs
+  // 3. Dead / unresponsive interactive buttons
+  for (const dead of evidence.deadControls ?? []) {
+    const key = `dead:${dead.url}:${dead.label}`;
+    const title = `Unresponsive button: "${dead.label.slice(0, 48)}"`;
+    const fix = 'Wire a real onClick handler, state update, dialog/route action, or disable the control explicitly when inactive.';
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'reliability',
+      severity: 'warning',
+      title,
+      description: `${dead.reason} (${dead.selector})`,
+      url: dead.url || evidence.targetUrl,
+      timestamp: now,
+      confidence: 0.9,
+      source: 'deterministic',
+      evidence: [{ type: 'dead_control', summary: dead.reason, selector: dead.selector }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({
+        title,
+        severity: 'warning',
+        url: dead.url || evidence.targetUrl,
+        evidenceSummary: `${dead.selector}: ${dead.reason}`,
+        suggestedFix: fix,
+      }),
+    });
+  }
+
+  // 4. Network failures & slow APIs
   for (const net of evidence.networkRecords) {
     if (net.failed || net.status >= 400) {
       const severity: Severity = net.status >= 500 || net.status === 0 ? 'critical' : 'warning';
@@ -123,8 +149,8 @@ export function normalizeAndScore(
           : `Request failed: ${net.method} ${safePathname(net.url)}`;
       const fix =
         net.status >= 500
-          ? 'Inspect server logs for this endpoint and fix the unhandled failure.'
-          : 'Verify the endpoint URL, CORS headers, and missing asset paths.';
+          ? 'Inspect server logs for this endpoint and fix the unhandled server exception.'
+          : 'Verify the endpoint route, CORS configuration, and missing asset URLs.';
       pushUnique(issuesMap, key, {
         id: issueId(key),
         category: 'reliability',
@@ -155,13 +181,13 @@ export function normalizeAndScore(
     } else if (net.isSlowApi) {
       const key = `slow:${net.url}`;
       const title = `Slow API request (${net.durationMs}ms): ${safePathname(net.url)}`;
-      const fix = 'Optimize database queries, add caching, or defer non-critical data fetching.';
+      const fix = 'Optimize queries, add response caching, or stream slow payloads asynchronously.';
       pushUnique(issuesMap, key, {
         id: issueId(key),
         category: 'performance',
         severity: 'warning',
         title,
-        description: `API request took ${net.durationMs}ms to respond.`,
+        description: `API request took ${net.durationMs}ms to respond (>1500ms threshold).`,
         url: evidence.targetUrl,
         timestamp: now,
         confidence: 1,
@@ -179,12 +205,92 @@ export function normalizeAndScore(
     }
   }
 
-  // 4. Viewport UI / Mobile issues
+  // 5. Performance Web Vitals & Heavy Assets
+  if (evidence.performance) {
+    if (evidence.performance.lcpMs !== null && evidence.performance.lcpMs > 2500) {
+      const sev: Severity = evidence.performance.lcpMs > 4000 ? 'critical' : 'warning';
+      const title = `Slow Largest Contentful Paint (${evidence.performance.lcpMs}ms)`;
+      const fix = 'Preload hero assets, compress above-the-fold images, and eliminate render-blocking CSS/JS.';
+      pushUnique(issuesMap, 'perf:lcp', {
+        id: issueId('perf:lcp'),
+        category: 'performance',
+        severity: sev,
+        title,
+        description: `Measured LCP was ${evidence.performance.lcpMs}ms (Good target <= 2500ms).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `LCP=${evidence.performance.lcpMs}ms` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: sev, url: evidence.targetUrl, evidenceSummary: `LCP=${evidence.performance.lcpMs}ms`, suggestedFix: fix }),
+      });
+    }
+    if (evidence.performance.cls !== null && evidence.performance.cls > 0.1) {
+      const sev: Severity = evidence.performance.cls > 0.25 ? 'critical' : 'warning';
+      const title = `High layout shift CLS (${evidence.performance.cls})`;
+      const fix = 'Reserve explicit width/height on images/embeds and avoid late-inserted DOM banners above existing content.';
+      pushUnique(issuesMap, 'perf:cls', {
+        id: issueId('perf:cls'),
+        category: 'performance',
+        severity: sev,
+        title,
+        description: `Measured Cumulative Layout Shift was ${evidence.performance.cls} (Good target <= 0.1).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `CLS=${evidence.performance.cls}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: sev, url: evidence.targetUrl, evidenceSummary: `CLS=${evidence.performance.cls}`, suggestedFix: fix }),
+      });
+    }
+    if (evidence.performance.ttfbMs !== null && evidence.performance.ttfbMs > 800) {
+      const title = `Elevated server TTFB (${evidence.performance.ttfbMs}ms)`;
+      const fix = 'Cache dynamic server responses closer to edge or reduce blocking DB queries before first byte.';
+      pushUnique(issuesMap, 'perf:ttfb', {
+        id: issueId('perf:ttfb'),
+        category: 'performance',
+        severity: 'warning',
+        title,
+        description: `Time to First Byte measured ${evidence.performance.ttfbMs}ms (target <= 800ms).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `TTFB=${evidence.performance.ttfbMs}ms` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `TTFB=${evidence.performance.ttfbMs}ms`, suggestedFix: fix }),
+      });
+    }
+  }
+
+  for (const heavy of evidence.heavyAssets ?? []) {
+    const key = `heavy:${heavy.url}`;
+    const title = `Heavy ${heavy.resourceType} asset (${heavy.sizeKb} KB): ${safePathname(heavy.url)}`;
+    const fix = 'Compress images to WebP/AVIF, code-split heavy JS bundles, or lazy-load below-the-fold assets.';
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'performance',
+      severity: 'polish',
+      title,
+      description: `${heavy.url} transferred ${heavy.sizeKb} KB.`,
+      url: evidence.targetUrl,
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'network_response', summary: `${heavy.sizeKb} KB (${heavy.resourceType})`, requestUrl: heavy.url }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: `${heavy.sizeKb} KB on ${heavy.url}`, suggestedFix: fix }),
+    });
+  }
+
+  // 6. Viewport UI / Overflow / Overlaps / Broken Images / Tap Targets
   for (const vp of evidence.viewportMetrics) {
     if (vp.overflowX > 2) {
       const key = `overflow:${vp.viewport}`;
       const title = `Horizontal overflow (+${vp.overflowX}px) on ${vp.viewport}`;
-      const fix = 'Check fixed-width containers, un-wrapped tables/code blocks, or wide images and constrain with max-w-full / overflow-x-auto.';
+      const fix = 'Fix fixed-width containers, un-wrapped tables/code blocks, or wide images using max-w-full / overflow-x-auto.';
       pushUnique(issuesMap, key, {
         id: issueId(key),
         category: 'ui_ux',
@@ -238,7 +344,7 @@ export function normalizeAndScore(
     if (vp.viewport === 'mobile' && vp.smallTapTargets >= 5) {
       const key = `tap_targets:mobile`;
       const title = `${vp.smallTapTargets} small tap targets (<44px) on mobile`;
-      const fix = 'Increase interactive button/link padding or min-h/min-w to at least 44×44px for touch comfort.';
+      const fix = 'Increase interactive button/link hit areas to at least 44×44px for touch reliability.';
       pushUnique(issuesMap, key, {
         id: issueId(key),
         category: 'ui_ux',
@@ -264,7 +370,35 @@ export function normalizeAndScore(
     }
   }
 
-  // 5. Passive Security & Secrets
+  for (const ov of evidence.overlaps ?? []) {
+    const key = `overlap:${ov.viewport}:${ov.firstLabel}:${ov.secondLabel}`;
+    const title = `Overlapping controls on ${ov.viewport}: "${ov.firstLabel}" & "${ov.secondLabel}"`;
+    const fix = 'Check CSS positioning, z-index, or flex/grid wrapping where interactive controls collide.';
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'ui_ux',
+      severity: 'warning',
+      title,
+      description: `Two visible interactive controls overlap (>35% bounding box overlap) on ${ov.url} (${ov.viewport}).`,
+      url: ov.url || evidence.targetUrl,
+      viewport: ov.viewport,
+      timestamp: now,
+      confidence: 0.9,
+      source: 'deterministic',
+      evidence: [{ type: 'dom_metric', summary: `Overlap between "${ov.firstLabel}" and "${ov.secondLabel}"` }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({
+        title,
+        severity: 'warning',
+        url: ov.url || evidence.targetUrl,
+        viewport: ov.viewport,
+        evidenceSummary: `Controls "${ov.firstLabel}" and "${ov.secondLabel}" overlap visually`,
+        suggestedFix: fix,
+      }),
+    });
+  }
+
+  // 7. Passive Security, Secrets, Cookies, Mixed Content & Source Maps
   for (const s of evidence.secretFindings) {
     if (s.classification !== 'private_secret') continue;
     const key = `secret:${s.rule}:${s.preview}`;
@@ -294,7 +428,7 @@ export function normalizeAndScore(
 
   for (const h of evidence.securityHeaders) {
     const key = `header:${h.header}`;
-    const fix = `Add the ${h.header} HTTP response header in middleware or hosting config.`;
+    const fix = `Add the ${h.header} HTTP response header in middleware or hosting configuration.`;
     pushUnique(issuesMap, key, {
       id: issueId(key),
       category: 'security',
@@ -317,7 +451,65 @@ export function normalizeAndScore(
     });
   }
 
-  // 6. SEO & A11y
+  for (const c of evidence.cookieFindings) {
+    const key = `cookie:${c.name}:${c.missingFlags.join(',')}`;
+    const title = `Cookie "${c.name}" missing flags: ${c.missingFlags.join(', ')}`;
+    const fix = `Set ${c.missingFlags.join(', ')} security attributes when issuing cookie "${c.name}".`;
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'security',
+      severity: 'warning',
+      title,
+      description: `Browser cookie "${c.name}" lacks ${c.missingFlags.join(', ')}.`,
+      url: evidence.targetUrl,
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'cookie', summary: `Cookie "${c.name}" missing ${c.missingFlags.join(', ')}` }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+    });
+  }
+
+  if (evidence.mixedContentUrls.length > 0) {
+    const title = `${evidence.mixedContentUrls.length} insecure HTTP asset(s) loaded over HTTPS`;
+    const fix = 'Upgrade all mixed-content URLs to HTTPS.';
+    pushUnique(issuesMap, 'sec:mixed', {
+      id: issueId('sec:mixed'),
+      category: 'security',
+      severity: 'warning',
+      title,
+      description: `Mixed content requests: ${evidence.mixedContentUrls.slice(0, 4).join(', ')}`,
+      url: evidence.targetUrl,
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'network_response', summary: evidence.mixedContentUrls.slice(0, 4).join(', ') }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: evidence.mixedContentUrls[0]!, suggestedFix: fix }),
+    });
+  }
+
+  if (evidence.sourceMapUrls.length > 0 && evidence.executionMode === 'safe_cloud') {
+    const title = `${evidence.sourceMapUrls.length} public JavaScript source map(s) accessible`;
+    const fix = 'Disable public source maps (`productionBrowserSourceMaps: false`) or restrict access to internal error monitoring only.';
+    pushUnique(issuesMap, 'sec:sourcemaps', {
+      id: issueId('sec:sourcemaps'),
+      category: 'security',
+      severity: 'polish',
+      title,
+      description: `Public .map files exposed: ${evidence.sourceMapUrls.slice(0, 3).join(', ')}`,
+      url: evidence.targetUrl,
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'bundle_match', summary: evidence.sourceMapUrls.slice(0, 3).join(', ') }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: evidence.sourceMapUrls[0]!, suggestedFix: fix }),
+    });
+  }
+
+  // 8. SEO & Accessibility basics
   if (evidence.seo) {
     if (!evidence.seo.title.trim()) {
       const fix = 'Add a descriptive <title> tag in your page metadata.';
@@ -353,14 +545,31 @@ export function normalizeAndScore(
         copyFixPrompt: buildCopyFixPrompt({ title: 'Missing meta description', severity: 'polish', url: evidence.targetUrl, evidenceSummary: 'No meta description', suggestedFix: fix }),
       });
     }
+    if (evidence.seo.h1Count === 0) {
+      const fix = 'Include a single visible <h1> landmark heading describing the page content.';
+      pushUnique(issuesMap, 'a11y:h1', {
+        id: issueId('a11y:h1'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title: 'Missing primary <h1> heading',
+        description: 'No <h1> element found on the entry page.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'h1Count=0' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title: 'Missing primary <h1> heading', severity: 'polish', url: evidence.targetUrl, evidenceSummary: 'h1Count=0', suggestedFix: fix }),
+      });
+    }
     if (evidence.seo.imagesMissingAlt > 0) {
-      const fix = 'Add meaningful alt attributes to informative images (or alt="" for purely decorative ones).';
+      const fix = 'Add meaningful alt attributes to informative images (or alt="" for decorative images).';
       pushUnique(issuesMap, 'a11y:alt', {
         id: issueId('a11y:alt'),
         category: 'seo_a11y',
         severity: 'polish',
         title: `${evidence.seo.imagesMissingAlt} image(s) missing alt text`,
-        description: `${evidence.seo.imagesMissingAlt} <img> elements lack descriptive alt attributes.`,
+        description: `${evidence.seo.imagesMissingAlt} <img> elements lack alt attributes.`,
         url: evidence.targetUrl,
         timestamp: now,
         confidence: 1,
@@ -414,7 +623,6 @@ export function normalizeAndScore(
     };
   });
 
-  // Weighted average across MEASURED categories only
   const measured = categoryScores.filter((c): c is CategoryScore & { score: number } => c.score !== null);
   const weightSum = measured.reduce((sum, c) => sum + c.weight, 0);
   let overallScore =
@@ -448,7 +656,7 @@ export function normalizeAndScore(
     categoryScores,
     issues,
     artifacts: [],
-    summary: `Found ${issues.length} deduplicated issue(s) across ${measured.length} measured categories.`,
+    summary: `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
   };
 }
 

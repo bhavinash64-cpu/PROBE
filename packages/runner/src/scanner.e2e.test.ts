@@ -1,0 +1,99 @@
+import http from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runProbeScan } from './scanner.js';
+
+let server: http.Server;
+let baseUrl = '';
+
+const HOME_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Buggy QA Fixture</title></head>
+<body style="margin:0;padding:16px;font-family:sans-serif;">
+  <main style="width:720px;background:#f5f5f5;padding:12px;">
+    <h1>Buggy App Home</h1>
+    <button id="dead-btn" type="button" style="min-height:44px;min-width:120px;">Broken Save Button</button>
+    <button id="crash-btn" type="button" style="min-height:44px;min-width:120px;">Trigger Crash</button>
+    <a href="/pricing" style="display:inline-block;padding:12px;">Pricing Page</a>
+    <img src="/does-not-exist.png" alt="missing" width="120" height="80" />
+  </main>
+  <script>
+    document.getElementById('crash-btn').addEventListener('click', () => {
+      setTimeout(() => { throw new Error('Exploded on button click'); }, 0);
+    });
+  </script>
+</body>
+</html>`;
+
+const PRICING_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Pricing</title></head>
+<body><h1>Pricing Plans</h1><p>Starter $19</p></body>
+</html>`;
+
+describe('Playwright mouse-clicking bot E2E on buggy fixture app', () => {
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      if (req.url === '/does-not-exist.png') {
+        res.statusCode = 404;
+        res.end('Not found');
+        return;
+      }
+      if (req.url === '/pricing') {
+        res.setHeader('Content-Type', 'text/html');
+        res.end(PRICING_HTML);
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html');
+      res.end(HOME_HTML);
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Failed to bind fixture server');
+    baseUrl = `http://127.0.0.1:${addr.port}/`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it(
+    'moves mouse, clicks real controls, catches uncaught click error, flags dead button, crawls /pricing, detects overflow & 404 image',
+    async () => {
+      const liveActions: string[] = [];
+      let sawCursor = false;
+      let sawLiveFrame = false;
+
+      const ev = await runProbeScan({
+        targetUrl: baseUrl,
+        executionMode: 'local_dev',
+        captureScreenshots: true,
+        captureLiveFrames: true,
+        maxActions: 8,
+        maxPages: 2,
+        onProgress: (e) => {
+          if (e.action) liveActions.push(e.action);
+          if (e.cursor) sawCursor = true;
+          if (e.screenshotBase64) sawLiveFrame = true;
+        },
+      });
+
+      expect(ev.status).toBe('completed');
+      expect(sawCursor).toBe(true);
+      expect(sawLiveFrame).toBe(true);
+      expect(ev.actionsExecuted.length).toBeGreaterThanOrEqual(2);
+      expect(ev.deadControls.some((d) => d.label.includes('Broken Save Button'))).toBe(true);
+      expect(ev.pageErrors.some((p) => p.message.includes('Exploded on button click'))).toBe(true);
+      expect(ev.networkRecords.some((n) => n.url.includes('/does-not-exist.png') && n.status === 404)).toBe(true);
+      expect(ev.pagesVisited.some((u) => u.includes('/pricing'))).toBe(true);
+
+      const mobile = ev.viewportMetrics.find((v) => v.viewport === 'mobile');
+      expect(mobile?.overflowX).toBeGreaterThan(200);
+      expect(mobile?.brokenImages.length).toBeGreaterThanOrEqual(1);
+      expect(mobile?.screenshotBase64?.length).toBeGreaterThan(1000);
+      expect(liveActions.length).toBeGreaterThan(0);
+    },
+    45_000
+  );
+});

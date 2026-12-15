@@ -23,6 +23,14 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@probe/schemas', '@probe/database'],
+  serverExternalPackages: [
+    'playwright',
+    'playwright-core',
+    '@probe/worker',
+    '@probe/runner',
+    '@probe/ai',
+    '@probe/scoring',
+  ],
   outputFileTracingRoot: path.join(__dirname, '../../'),
   images: {
     unoptimized: true,

@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { subscribeToLiveRun } from '@/lib/server/live-runner';
 import { getRun } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -20,28 +21,93 @@ export async function GET(
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     start(controller) {
-      const send = (event: string, data: unknown) => {
-        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed
+        }
       };
+
+      const send = (event: string, data: unknown) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          close();
+        }
+      };
+
       send('status', {
         runId: run.id,
         status: run.status,
         targetUrl: run.targetUrl,
         timestamp: new Date().toISOString(),
       });
-      const heartbeat = setInterval(async () => {
-        const latest = await getRun(id).catch(() => undefined);
-        if (!latest || req.signal.aborted) {
+
+      if (run.status === 'completed' && run.report) {
+        send('complete', {
+          runId: run.id,
+          overallScore: run.report.overallScore,
+          issueCount: run.report.issues.length,
+        });
+        close();
+        return;
+      }
+
+      if (run.status === 'cancelled' || run.status === 'failed' || run.status === 'blocked_bot_protection') {
+        send(run.status === 'blocked_bot_protection' ? 'blocked' : run.status, {
+          runId: run.id,
+          status: run.status,
+        });
+        close();
+        return;
+      }
+
+      const unsubscribe = subscribeToLiveRun(id, (msg) => {
+        send(msg.event, msg.data);
+        if (
+          msg.event === 'complete' ||
+          msg.event === 'blocked' ||
+          msg.event === 'cancelled' ||
+          msg.event === 'failed'
+        ) {
+          unsubscribe();
           clearInterval(heartbeat);
-          try { controller.close(); } catch { /* stream closed */ }
+          close();
+        }
+      });
+
+      const heartbeat = setInterval(async () => {
+        if (req.signal.aborted || closed) {
+          clearInterval(heartbeat);
+          unsubscribe();
+          close();
+          return;
+        }
+        const latest = await getRun(id).catch(() => undefined);
+        if (!latest) return;
+        if (latest.status === 'completed' && latest.report) {
+          send('complete', {
+            runId: id,
+            overallScore: latest.report.overallScore,
+            issueCount: latest.report.issues.length,
+          });
+          clearInterval(heartbeat);
+          unsubscribe();
+          close();
           return;
         }
         send('heartbeat', { runId: id, status: latest.status, ts: Date.now() });
-      }, 15_000);
+      }, 5_000);
 
       req.signal.addEventListener('abort', () => {
         clearInterval(heartbeat);
-        try { controller.close(); } catch { /* stream closed */ }
+        unsubscribe();
+        close();
       });
     },
   });

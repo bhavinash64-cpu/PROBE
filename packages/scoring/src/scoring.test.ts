@@ -11,7 +11,11 @@ function baseEvidence(): RawScanEvidence {
     startedAt: '2026-12-15T00:00:00.000Z',
     completedAt: '2026-12-15T00:00:10.000Z',
     durationMs: 10_000,
+    pagesVisited: ['https://example.com/'],
     actionsExecuted: [],
+    deadControls: [],
+    overlaps: [],
+    heavyAssets: [],
     consoleRecords: [],
     pageErrors: [],
     networkRecords: [],
@@ -91,5 +95,19 @@ describe('@probe/scoring', () => {
       ],
     });
     expect(report.issues).toHaveLength(0);
+  });
+
+  it('flags unresponsive dead buttons, poor LCP, and insecure cookies', () => {
+    const ev = baseEvidence();
+    ev.deadControls = [
+      { label: 'Export PDF', selector: 'button[aria/text="Export PDF"]', url: ev.targetUrl, reason: 'No DOM or network change.' },
+    ];
+    ev.performance = { ttfbMs: 150, lcpMs: 4200, cls: 0.02, domContentLoadedMs: 600 };
+    ev.cookieFindings = [{ name: 'sid', missingFlags: ['HttpOnly', 'Secure'] }];
+    const report = normalizeAndScore('run_glitches', ev);
+    expect(report.issues.some((i) => i.title.includes('Unresponsive button'))).toBe(true);
+    expect(report.issues.some((i) => i.title.includes('Slow Largest Contentful Paint'))).toBe(true);
+    expect(report.issues.some((i) => i.title.includes('Cookie "sid"'))).toBe(true);
+    expect(report.overallScore!).toBeLessThan(100);
   });
 });

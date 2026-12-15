@@ -80,6 +80,8 @@ export const artifacts = pgTable(
       .references(() => runs.id, { onDelete: 'cascade' }),
     artifactType: text('artifact_type').notNull(),
     storageKey: text('storage_key').notNull(),
+    mimeType: text('mime_type'),
+    contentBase64: text('content_base64'),
     viewport: text('viewport'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

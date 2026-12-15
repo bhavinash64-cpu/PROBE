@@ -8,11 +8,24 @@ export interface ScanProgressEvent {
     | 'screenshots'
     | 'performance_seo'
     | 'security'
+    | 'ai_critic'
     | 'complete'
     | 'blocked';
   message: string;
   progress: number;
   timestamp: string;
+  currentUrl?: string;
+  viewport?: Viewport['name'];
+  action?: string;
+  cursor?: { x: number; y: number };
+  screenshotBase64?: string;
+  counts?: {
+    pagesVisited: number;
+    actionsRun: number;
+    consoleErrors: number;
+    networkFailures: number;
+    deadControls: number;
+  };
 }
 
 export interface ScanOptions {
@@ -20,8 +33,11 @@ export interface ScanOptions {
   executionMode?: ExecutionMode;
   viewports?: Viewport[];
   maxActions?: number;
+  maxPages?: number;
   timeoutMs?: number;
   captureScreenshots?: boolean;
+  captureLiveFrames?: boolean;
+  signal?: AbortSignal;
   onProgress?: (event: ScanProgressEvent) => void;
 }
 
@@ -61,6 +77,26 @@ export interface ViewportMetrics {
   brokenImages: string[];
   smallTapTargets: number;
   screenshotBase64?: string;
+}
+
+export interface DeadControlRecord {
+  label: string;
+  selector: string;
+  url: string;
+  reason: string;
+}
+
+export interface OverlapRecord {
+  firstLabel: string;
+  secondLabel: string;
+  url: string;
+  viewport: Viewport['name'];
+}
+
+export interface HeavyAssetRecord {
+  url: string;
+  resourceType: string;
+  sizeKb: number;
 }
 
 export interface HeaderFinding {
@@ -108,7 +144,11 @@ export interface RawScanEvidence {
   startedAt: string;
   completedAt: string;
   durationMs: number;
+  pagesVisited: string[];
   actionsExecuted: string[];
+  deadControls: DeadControlRecord[];
+  overlaps: OverlapRecord[];
+  heavyAssets: HeavyAssetRecord[];
   consoleRecords: ConsoleRecord[];
   pageErrors: PageErrorRecord[];
   networkRecords: NetworkRecord[];

@@ -4,6 +4,7 @@ import {
   detectBotInterstitial,
   isDestructiveLabel,
   isHydrationError,
+  isSkippedCrawlUrl,
   scanClientSecrets,
 } from './detectors.js';
 
@@ -55,5 +56,13 @@ describe('@probe/runner detectors', () => {
     expect(priv).toBeDefined();
     expect(priv?.preview).not.toContain('AbCdEfGhIjKlMnOpQrSt'); // redacted
     expect(pub).toBeDefined();
+  });
+
+  it('filters crawl links safely within origin and skips destructive or external routes', () => {
+    expect(isSkippedCrawlUrl('/pricing', 'https://app.example.com')).toBe('https://app.example.com/pricing');
+    expect(isSkippedCrawlUrl('/logout', 'https://app.example.com')).toBeNull();
+    expect(isSkippedCrawlUrl('https://evil.com/phish', 'https://app.example.com')).toBeNull();
+    expect(isSkippedCrawlUrl('#section', 'https://app.example.com')).toBeNull();
+    expect(isSkippedCrawlUrl('mailto:hi@example.com', 'https://app.example.com')).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
-import { getDb, projects, runs } from '@probe/database';
+import { and, desc, eq } from 'drizzle-orm';
+import { artifacts, getDb, issues, projects, runs, usage } from '@probe/database';
 import type { AuditReport, ExecutionMode, RunStatus } from '@probe/schemas';
 
 export interface StoredProject {
@@ -22,16 +22,42 @@ export interface StoredRun {
   report?: AuditReport;
 }
 
+export interface StoredArtifact {
+  id: string;
+  runId: string;
+  artifactType: string;
+  storageKey: string;
+  viewport?: string;
+  mimeType: string;
+  contentBase64: string;
+  expiresAt: string;
+}
+
+export interface UsageSummary {
+  totalRunsLogged: number;
+  totalComputeMs: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+}
+
 interface MemoryStore {
   projects: Map<string, StoredProject>;
   runs: Map<string, StoredRun>;
+  artifacts: Map<string, StoredArtifact>;
+  usage: Array<{ runId: string; computeUsageMs: number; modelInputTokens: number; modelOutputTokens: number }>;
   rateHits: Map<string, number[]>;
 }
 
 const g = globalThis as unknown as { __probeStore?: MemoryStore };
 function getMem(): MemoryStore {
   if (!g.__probeStore) {
-    g.__probeStore = { projects: new Map(), runs: new Map(), rateHits: new Map() };
+    g.__probeStore = {
+      projects: new Map(),
+      runs: new Map(),
+      artifacts: new Map(),
+      usage: [],
+      rateHits: new Map(),
+    };
   }
   return g.__probeStore;
 }
@@ -276,7 +302,126 @@ export async function saveCompletedReport(report: AuditReport): Promise<StoredRu
       },
     })
     .returning();
+
+  if (report.issues.length > 0) {
+    for (const iss of report.issues) {
+      await db
+        .insert(issues)
+        .values({
+          id: `${report.runId}_${iss.id}`,
+          runId: report.runId,
+          category: iss.category,
+          severity: iss.severity,
+          title: iss.title,
+          description: iss.description,
+          confidence: iss.confidence,
+          source: iss.source,
+          evidence: iss.evidence,
+          suggestedFix: iss.suggestedFix,
+          copyFixPrompt: iss.copyFixPrompt,
+          sourceLocation: iss.sourceLocation ?? null,
+        })
+        .onConflictDoNothing();
+    }
+  }
+
   return mapRunRow(inserted[0]!);
+}
+
+export async function saveArtifacts(runId: string, items: StoredArtifact[]): Promise<void> {
+  if (items.length === 0) return;
+  if (!isDbConfigured()) {
+    const store = getMem().artifacts;
+    for (const item of items) {
+      store.set(`${runId}:${item.id}`, item);
+    }
+    return;
+  }
+  const db = getDb();
+  for (const item of items) {
+    await db
+      .insert(artifacts)
+      .values({
+        id: item.id,
+        runId,
+        artifactType: item.artifactType,
+        storageKey: item.storageKey,
+        viewport: item.viewport ?? null,
+        mimeType: item.mimeType,
+        contentBase64: item.contentBase64,
+        expiresAt: new Date(item.expiresAt),
+      })
+      .onConflictDoUpdate({
+        target: artifacts.id,
+        set: {
+          contentBase64: item.contentBase64,
+          mimeType: item.mimeType,
+          expiresAt: new Date(item.expiresAt),
+        },
+      });
+  }
+}
+
+export async function getArtifact(runId: string, artifactId: string): Promise<StoredArtifact | undefined> {
+  if (!isDbConfigured()) {
+    return getMem().artifacts.get(`${runId}:${artifactId}`);
+  }
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(artifacts)
+    .where(and(eq(artifacts.id, artifactId), eq(artifacts.runId, runId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row || !row.contentBase64) return undefined;
+  return {
+    id: row.id,
+    runId: row.runId,
+    artifactType: row.artifactType,
+    storageKey: row.storageKey,
+    ...(row.viewport ? { viewport: row.viewport } : {}),
+    mimeType: row.mimeType ?? 'image/jpeg',
+    contentBase64: row.contentBase64,
+    expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+export async function saveUsageRecord(
+  runId: string,
+  metrics: { computeUsageMs: number; modelInputTokens: number; modelOutputTokens: number }
+): Promise<void> {
+  if (!isDbConfigured()) {
+    getMem().usage.push({ runId, ...metrics });
+    return;
+  }
+  const db = getDb();
+  await db.insert(usage).values({
+    id: newId('usg'),
+    runId,
+    computeUsageMs: Math.round(metrics.computeUsageMs),
+    modelInputTokens: Math.round(metrics.modelInputTokens),
+    modelOutputTokens: Math.round(metrics.modelOutputTokens),
+  });
+}
+
+export async function getUsageSummary(): Promise<UsageSummary> {
+  if (!isDbConfigured()) {
+    const list = getMem().usage;
+    return {
+      totalRunsLogged: list.length,
+      totalComputeMs: list.reduce((s, r) => s + r.computeUsageMs, 0),
+      totalInputTokens: list.reduce((s, r) => s + r.modelInputTokens, 0),
+      totalOutputTokens: list.reduce((s, r) => s + r.modelOutputTokens, 0),
+    };
+  }
+  const db = getDb();
+  const rows = await db.select().from(usage).limit(500);
+  return {
+    totalRunsLogged: rows.length,
+    totalComputeMs: rows.reduce((s, r) => s + r.computeUsageMs, 0),
+    totalInputTokens: rows.reduce((s, r) => s + r.modelInputTokens, 0),
+    totalOutputTokens: rows.reduce((s, r) => s + r.modelOutputTokens, 0),
+  };
 }
 
 export async function updateRunStatus(
