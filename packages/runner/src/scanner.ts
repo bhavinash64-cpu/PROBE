@@ -1,5 +1,6 @@
+import dns from 'node:dns/promises';
 import { chromium, type Browser, type Page } from 'playwright';
-import { DEFAULT_VIEWPORTS, validateTargetUrl } from '@probe/schemas';
+import { DEFAULT_VIEWPORTS, resolveAndValidateTargetUrl } from '@probe/schemas';
 import {
   auditSecurityHeaders,
   detectBotInterstitial,
@@ -200,7 +201,14 @@ async function inspectViewportDom(
 
 export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidence> {
   const mode = options.executionMode ?? 'safe_cloud';
-  const validation = validateTargetUrl(options.targetUrl, mode);
+  const validation = await resolveAndValidateTargetUrl(
+    options.targetUrl,
+    mode,
+    async (host) => {
+      const records = await dns.lookup(host, { all: true });
+      return records.map((r) => r.address);
+    }
+  );
   if (!validation.ok) {
     throw new Error(`${validation.code}: ${validation.message}`);
   }
@@ -266,6 +274,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       viewport: { width: viewports[0]?.width ?? 1440, height: viewports[0]?.height ?? 900 },
       userAgent: USER_AGENT,
       ignoreHTTPSErrors: mode !== 'safe_cloud',
+      ...(options.storageStatePath && mode !== 'safe_cloud' ? { storageState: options.storageStatePath } : {}),
     });
     context.setDefaultTimeout(ACTION_TIMEOUT_MS);
 
@@ -624,6 +633,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           await page.mouse.click(inp.x, inp.y);
           await page.keyboard.type('probe-test', { delay: 15 });
           await waitForDomStability(page, 200, 600);
+          if (options.stressMode && mode !== 'safe_cloud') {
+            await page.keyboard.press('Control+A').catch(() => {});
+            await page.keyboard.type(`<script>"'& ${'x'.repeat(120)}`, { delay: 2 });
+            await waitForDomStability(page, 200, 500);
+          }
           await page.keyboard.press('Control+A').catch(() => {});
           await page.keyboard.press('Backspace').catch(() => {});
           const actLabel = `Typed safe input "${inp.placeholder}"`;
@@ -795,6 +809,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
       if (options.captureLiveFrames) {
         await removeBotCursor(page);
+      }
+
+      if (options.stressMode && mode !== 'safe_cloud' && rIdx === 1) {
+        await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+        await waitForDomStability(page, 200, 700);
+        await page.goForward({ waitUntil: 'domcontentloaded' }).catch(() => null);
+        await waitForDomStability(page, 200, 700);
+        actionsExecuted.push('Verified SPA history back/forward stability');
       }
     }
 

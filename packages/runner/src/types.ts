@@ -37,6 +37,8 @@ export interface ScanOptions {
   timeoutMs?: number;
   captureScreenshots?: boolean;
   captureLiveFrames?: boolean;
+  stressMode?: boolean;
+  storageStatePath?: string;
   signal?: AbortSignal;
   onProgress?: (event: ScanProgressEvent) => void;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RawScanEvidence } from '@probe/runner';
-import { normalizeAndScore } from './index.js';
+import { compareAuditReports, normalizeAndScore } from './index.js';
 
 function baseEvidence(): RawScanEvidence {
   return {
@@ -109,5 +109,23 @@ describe('@probe/scoring', () => {
     expect(report.issues.some((i) => i.title.includes('Slow Largest Contentful Paint'))).toBe(true);
     expect(report.issues.some((i) => i.title.includes('Cookie "sid"'))).toBe(true);
     expect(report.overallScore!).toBeLessThan(100);
+  });
+
+  it('computes resolved issues, new regressions, and score deltas across two runs', () => {
+    const evBefore = baseEvidence();
+    evBefore.securityHeaders = [
+      { header: 'Content-Security-Policy', present: false, severity: 'warning', message: 'Missing CSP' },
+    ];
+    const before = normalizeAndScore('run_before', evBefore);
+
+    const evAfter = baseEvidence();
+    evAfter.deadControls = [
+      { label: 'Export PDF', selector: 'button', url: evAfter.targetUrl, reason: 'No change' },
+    ];
+    const after = normalizeAndScore('run_after', evAfter);
+
+    const diff = compareAuditReports(before, after);
+    expect(diff.resolvedIssues.some((i) => i.title.includes('Content-Security-Policy'))).toBe(true);
+    expect(diff.regressedIssues.some((i) => i.title.includes('Unresponsive button'))).toBe(true);
   });
 });

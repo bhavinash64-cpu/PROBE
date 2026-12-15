@@ -130,3 +130,63 @@ export function validateTargetUrl(
   parsed.hash = '';
   return { ok: true, url: parsed.toString(), hostname: parsed.hostname, isLocalhost: isLocal };
 }
+
+export type HostIpLookupFn = (hostname: string) => Promise<string[]>;
+
+/**
+ * Layer 2 SSRF defense: resolves hostname DNS records and rejects domains
+ * resolving to loopback, RFC1918 private networks, link-local, or metadata IPs
+ * (preventing DNS rebinding attacks before worker dispatch or browser launch).
+ */
+export async function resolveAndValidateTargetUrl(
+  rawInput: string,
+  mode: ExecutionMode = 'safe_cloud',
+  lookupIps: HostIpLookupFn
+): Promise<UrlValidationResult> {
+  const base = validateTargetUrl(rawInput, mode);
+  if (!base.ok) return base;
+  if (mode !== 'safe_cloud') return base;
+
+  // Raw IP literals are already checked synchronously above
+  if (isPrivateOrReservedIp(base.hostname)) {
+    return {
+      ok: false,
+      code: 'SSRF_BLOCKED',
+      message: 'Private, loopback, and reserved IP ranges are blocked for cloud scans.',
+    };
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(base.hostname) || base.hostname.includes(':')) {
+    return base;
+  }
+
+  let resolvedIps: string[];
+  try {
+    resolvedIps = await lookupIps(base.hostname);
+  } catch {
+    return {
+      ok: false,
+      code: 'INVALID_URL',
+      message: `Could not resolve DNS records for ${base.hostname}.`,
+    };
+  }
+
+  if (resolvedIps.length === 0) {
+    return {
+      ok: false,
+      code: 'INVALID_URL',
+      message: `No public DNS records returned for ${base.hostname}.`,
+    };
+  }
+
+  for (const ip of resolvedIps) {
+    if (isPrivateOrReservedIp(ip)) {
+      return {
+        ok: false,
+        code: 'SSRF_BLOCKED',
+        message: `DNS resolution for ${base.hostname} pointed to restricted internal IP (${ip}).`,
+      };
+    }
+  }
+
+  return base;
+}

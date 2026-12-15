@@ -401,6 +401,16 @@ function ReportInner() {
                 <p className="text-xs leading-relaxed text-foreground">{selectedIssue.suggestedFix}</p>
               </div>
 
+              {selectedIssue.sourceLocation ? (
+                <div className="rounded-xl border border-border bg-surface px-3 py-2 font-mono text-[11px]">
+                  <span className="text-muted-foreground">Source hint: </span>
+                  <span className="text-foreground">
+                    {selectedIssue.sourceLocation.filePath}
+                    {selectedIssue.sourceLocation.startLine ? `:${selectedIssue.sourceLocation.startLine}` : ''}
+                  </span>
+                </div>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isPrivateOrReservedIp, validateTargetUrl } from './url-guard.js';
+import {
+  isPrivateOrReservedIp,
+  resolveAndValidateTargetUrl,
+  validateTargetUrl,
+} from './url-guard.js';
 
 describe('validateTargetUrl (SSRF & protocol safety)', () => {
   it('accepts valid public https URLs and normalizes bare domains', () => {
@@ -63,5 +67,29 @@ describe('validateTargetUrl (SSRF & protocol safety)', () => {
     expect(isPrivateOrReservedIp('93.184.216.34')).toBe(false);
     expect(isPrivateOrReservedIp('172.32.0.1')).toBe(false);
     expect(isPrivateOrReservedIp('172.16.0.1')).toBe(true);
+  });
+
+  it('blocks DNS rebinding resolving a public-looking hostname to private or metadata IPs', async () => {
+    const blocked = await resolveAndValidateTargetUrl(
+      'https://rebind.attacker.example/',
+      'safe_cloud',
+      async () => ['169.254.169.254']
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.code).toBe('SSRF_BLOCKED');
+
+    const loopback = await resolveAndValidateTargetUrl(
+      'https://local.attacker.example/',
+      'safe_cloud',
+      async () => ['93.184.216.34', '127.0.0.1']
+    );
+    expect(loopback.ok).toBe(false);
+
+    const safe = await resolveAndValidateTargetUrl(
+      'https://example.com/',
+      'safe_cloud',
+      async () => ['93.184.216.34']
+    );
+    expect(safe.ok).toBe(true);
   });
 });

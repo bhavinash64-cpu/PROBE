@@ -1,6 +1,7 @@
+import dns from 'node:dns/promises';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { ExecutionModeSchema, validateTargetUrl } from '@probe/schemas';
+import { ExecutionModeSchema, resolveAndValidateTargetUrl } from '@probe/schemas';
 import { dispatchCloudRun } from '@/lib/server/live-runner';
 import { checkRateLimit, createRun, isDbConfigured, listAllRuns } from '@/lib/server/store';
 
@@ -44,7 +45,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const urlCheck = validateTargetUrl(parsed.data.url, parsed.data.executionMode);
+  const urlCheck = await resolveAndValidateTargetUrl(
+    parsed.data.url,
+    parsed.data.executionMode,
+    async (host) => {
+      const records = await dns.lookup(host, { all: true });
+      return records.map((r) => r.address);
+    }
+  );
   if (!urlCheck.ok) {
     return NextResponse.json({ error: urlCheck.code, message: urlCheck.message }, { status: 400 });
   }

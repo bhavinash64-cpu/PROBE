@@ -51,6 +51,11 @@ function HistoryInner() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
+  const [diffDetail, setDiffDetail] = useState<{
+    resolvedIssues: Array<{ id: string; title: string; severity: string }>;
+    regressedIssues: Array<{ id: string; title: string; severity: string }>;
+    persistingCount: number;
+  } | null>(null);
 
   const projectFilter = searchParams?.get('project') ?? 'all';
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'queued' | 'failed'>('all');
@@ -84,6 +89,21 @@ function HistoryInner() {
     .filter((r): r is R2Run => r !== undefined)
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const [older, newer] = pair;
+  const olderId = older?.id ?? '';
+  const newerId = newer?.id ?? '';
+
+  useEffect(() => {
+    if (!comparing || !olderId || !newerId) {
+      setDiffDetail(null);
+      return;
+    }
+    fetch(`/api/runs/compare?before=${encodeURIComponent(olderId)}&after=${encodeURIComponent(newerId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { comparison?: typeof diffDetail } | null) => {
+        setDiffDetail(d?.comparison ?? null);
+      })
+      .catch(() => setDiffDetail(null));
+  }, [comparing, olderId, newerId]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
@@ -263,6 +283,36 @@ function HistoryInner() {
                 <span className="text-xs font-medium">Net Score Change</span>
                 <DeltaBadge before={older.overallScore} after={newer.overallScore} />
               </div>
+
+              {diffDetail ? (
+                <div className="space-y-2 rounded-2xl border border-border bg-card p-4 text-xs">
+                  <div className="flex items-center justify-between font-mono">
+                    <span className="text-success">✓ {diffDetail.resolvedIssues.length} resolved</span>
+                    <span className="text-destructive">! {diffDetail.regressedIssues.length} new regression(s)</span>
+                    <span className="text-muted-foreground">{diffDetail.persistingCount} unchanged</span>
+                  </div>
+                  {diffDetail.resolvedIssues.length > 0 ? (
+                    <div className="border-t border-border/60 pt-2">
+                      <p className="font-semibold text-success">Resolved:</p>
+                      <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                        {diffDetail.resolvedIssues.slice(0, 4).map((iss) => (
+                          <li key={iss.id} className="truncate">• {iss.title}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {diffDetail.regressedIssues.length > 0 ? (
+                    <div className="border-t border-border/60 pt-2">
+                      <p className="font-semibold text-destructive">New Regressions:</p>
+                      <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                        {diffDetail.regressedIssues.slice(0, 4).map((iss) => (
+                          <li key={iss.id} className="truncate">• {iss.title}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="flex justify-end gap-2">
                 <Link

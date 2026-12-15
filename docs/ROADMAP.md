@@ -35,29 +35,32 @@
 - [x] Legacy `demo-data.ts` / `lovable` prototype tags removed from `/app/*` routes
 - [x] Marketing landing page (`/`) + trust pages (`/privacy`, `/terms`, `/bot`) built
 - [ ] **PROBE PRECISION SYSTEM 1.0 UI Redesign (Stages B–E)** — replace copied `r2` chat-clone shell (`r2-shell.tsx` / greeting bubble) with an original glitch-hunting developer QA identity (`#4E5BFF`, `#C9F26F`, `Geist` Sans & Mono, `248px`/`72px` sidebar, `64px` topbar, clean `Overview` KPI dashboard + evidence-first `Scan Report` + `Issue Inspector`)
-- [ ] Real background cloud Playwright dispatch (`POST /api/runs` → worker → SSE live progress stream + real stored screenshots rendered in UI)
+- [x] Real background Playwright + Gemini (`gemini-3.5-flash-lite` + OpenRouter fallback) dispatch via `POST /api/runs` → SSE live stream & persisted Neon screenshot artifacts (`/api/runs/[id]/artifacts/[artifactId]`)
 
 ## Phase 4 — Probe CLI (Core Built; Pairing & Publish Pending)
 - [x] `packages/cli` (`@probe/cli`) runnable against `localhost` with zero tunnel (`96 → 100/100` live self-audit proven)
 - [x] `--upload` telemetry round-trip to Neon PostgreSQL (`POST /api/cli/telemetry`)
 - [x] `--local-only` privacy mode & secret redaction before upload
 - [ ] Publish `@probe/cli` (`npx probe`) to npm registry
-- [ ] Device-code pairing flow (`POST /api/cli/session`) & optional `--storage-state` auth support
+- [x] Device-code pairing flow (`POST /api/cli/session`) & optional `--storage-state` auth support
+- [x] Local `--stress` mode (double-click, edge inputs, SPA history back/forward checks)
 
 ## Phase 5 — Fix & Verify (Partial)
 - [x] Copy Fix Prompt generator (`buildCopyFixPrompt`) & button inside `/app/reports/[scanId]`
 - [x] Before/After run comparison modal (`/app/history` 2-run score delta)
 - [x] Shareable `/app/reports/[scanId]` URLs
-- [ ] Local repository source mapping (`sourceLocation` file & line matching)
-- [ ] Reviewable unified diff patch proposals + developer approval workflow
-- [ ] Per-issue resolved vs regressed breakdown & screenshot diff comparison in UI
+- [x] Local repository source mapping (`--repo <dir>` read-only correlation + `.env` exclusion)
+- [ ] Reviewable unified diff patch apply UI + developer approval workflow
+- [x] Per-issue resolved vs regressed diff (`GET /api/runs/compare` + `/app/history` Compare dialog)
+- [ ] Side-by-side screenshot diff comparison slider in UI
 
 ## Phase 6 — Hardening & Operations (Scaffolded; Deployment Pending)
 - [x] Worker service (`apps/worker`) & isolated Playwright Dockerfile (`Dockerfile.worker`) built
 - [x] In-memory rate limiting (`20 req/min` on `POST /api/runs`) & SSRF URL validator tested
-- [ ] Deploy Redis + BullMQ live worker host + network egress filtering + DNS rebinding proxy check
-- [ ] Object storage (`Cloudflare R2` / Neon-compatible artifact store) screenshot persistence & TTL expiry
-- [ ] Per-run token/compute logging into `usage` PostgreSQL table & real `$/run` COGS measurement
+- [x] Async DNS rebinding SSRF guard (`resolveAndValidateTargetUrl` on API & Playwright runner)
+- [ ] Deploy Redis + BullMQ live dedicated worker container + network egress firewall
+- [ ] Object storage (`Cloudflare R2` / cloud bucket) screenshot offloading & TTL cleanup job
+- [x] Per-run token/compute logging into Neon `usage` table (`computeUsageMs`, `modelInputTokens`, `modelOutputTokens`)
 
 ## Phase 7 — Private Beta (Upcoming)
 - [ ] Complete PROBE PRECISION SYSTEM 1.0 (Stages B–E) & verify Desktop / Tablet / Mobile + Light / Dark screenshots

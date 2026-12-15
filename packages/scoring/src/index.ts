@@ -667,3 +667,67 @@ function safePathname(rawUrl: string): string {
     return rawUrl.slice(0, 48);
   }
 }
+
+export interface ReportComparison {
+  beforeRunId: string;
+  afterRunId: string;
+  overallBefore: number | null;
+  overallAfter: number | null;
+  overallDelta: number | null;
+  categoryDeltas: Array<{
+    category: Category;
+    before: number | null;
+    after: number | null;
+    delta: number | null;
+  }>;
+  resolvedIssues: Issue[];
+  regressedIssues: Issue[];
+  persistingCount: number;
+}
+
+function issueFingerprint(issue: Issue): string {
+  return `${issue.category}:${issue.title.toLowerCase().trim()}`;
+}
+
+export function compareAuditReports(before: AuditReport, after: AuditReport): ReportComparison {
+  const beforeMap = new Map(before.issues.map((i) => [issueFingerprint(i), i]));
+  const afterMap = new Map(after.issues.map((i) => [issueFingerprint(i), i]));
+
+  const resolvedIssues: Issue[] = [];
+  for (const [k, iss] of beforeMap.entries()) {
+    if (!afterMap.has(k)) resolvedIssues.push(iss);
+  }
+
+  const regressedIssues: Issue[] = [];
+  let persistingCount = 0;
+  for (const [k, iss] of afterMap.entries()) {
+    if (!beforeMap.has(k)) regressedIssues.push(iss);
+    else persistingCount++;
+  }
+
+  const categoryDeltas = (Object.keys(SCORING_WEIGHTS) as Category[]).map((cat) => {
+    const b = before.categoryScores.find((c) => c.category === cat)?.score ?? null;
+    const a = after.categoryScores.find((c) => c.category === cat)?.score ?? null;
+    return {
+      category: cat,
+      before: b,
+      after: a,
+      delta: b !== null && a !== null ? a - b : null,
+    };
+  });
+
+  return {
+    beforeRunId: before.runId,
+    afterRunId: after.runId,
+    overallBefore: before.overallScore,
+    overallAfter: after.overallScore,
+    overallDelta:
+      before.overallScore !== null && after.overallScore !== null
+        ? after.overallScore - before.overallScore
+        : null,
+    categoryDeltas,
+    resolvedIssues,
+    regressedIssues,
+    persistingCount,
+  };
+}

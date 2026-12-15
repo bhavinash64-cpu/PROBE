@@ -6,12 +6,16 @@ import { validateTargetUrl, type ExecutionMode, type Issue } from '@probe/schema
 import { runProbeScan } from '@probe/runner';
 import { buildCopyFixPrompt, normalizeAndScore } from '@probe/scoring';
 import { analyzeScreenshotWithGemini } from '@probe/ai';
+import { mapIssuesToLocalRepo } from './repo-fixer.js';
 
 interface CliArgs {
   command: 'scan' | 'help';
   url?: string;
   localOnly: boolean;
   noAi: boolean;
+  stress: boolean;
+  storageState?: string;
+  repo?: string;
   output?: string;
   upload?: string;
   failOn: 'critical' | 'warning' | 'none';
@@ -22,12 +26,23 @@ interface CliArgs {
 function parseArgs(argv: string[]): CliArgs {
   const args = argv.slice(2);
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h' || args[0] === 'help') {
-    return { command: 'help', localOnly: false, noAi: false, failOn: 'none', maxActions: 18, maxPages: 3 };
+    return {
+      command: 'help',
+      localOnly: false,
+      noAi: false,
+      stress: false,
+      failOn: 'none',
+      maxActions: 18,
+      maxPages: 3,
+    };
   }
 
   let url: string | undefined;
   let localOnly = false;
   let noAi = false;
+  let stress = false;
+  let storageState: string | undefined;
+  let repo: string | undefined;
   let output: string | undefined;
   let upload: string | undefined;
   let failOn: CliArgs['failOn'] = 'none';
@@ -42,6 +57,12 @@ function parseArgs(argv: string[]): CliArgs {
       localOnly = true;
     } else if (a === '--no-ai') {
       noAi = true;
+    } else if (a === '--stress') {
+      stress = true;
+    } else if (a === '--storage-state' && args[i + 1]) {
+      storageState = args[++i];
+    } else if (a === '--repo' && args[i + 1]) {
+      repo = args[++i];
     } else if (a === '--output' && args[i + 1]) {
       output = args[++i];
     } else if (a === '--upload' && args[i + 1]) {
@@ -60,7 +81,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  return { command: 'scan', url, localOnly, noAi, output, upload, failOn, maxActions, maxPages };
+  return { command: 'scan', url, localOnly, noAi, stress, storageState, repo, output, upload, failOn, maxActions, maxPages };
 }
 
 function printHelp(): void {
@@ -71,14 +92,17 @@ Usage:
   probe scan <url> [options]
 
 Options:
-  --local-only            Run locally with zero telemetry uploaded
-  --no-ai                 Skip Gemini visual critique even if GEMINI_API_KEY is set
-  --output <file.json>    Write full JSON report to disk
-  --upload <apiBaseUrl>   Upload report & screenshots to Probe dashboard
-  --max-actions <n>       Max live bot mouse clicks/probes (default: 18)
-  --max-pages <n>         Max same-origin pages crawled (default: 3)
-  --fail-on <level>       Exit non-zero on critical | warning | none (default: none)
-  -h, --help              Show help
+  --local-only              Run locally with zero telemetry uploaded
+  --stress                  Enable Stress Mode on localhost/local_only (double-click, input edge strings, history checks)
+  --storage-state <file>    Path to Playwright storageState auth JSON (local/staging only)
+  --repo <dir>              Map detected issues to local source files/lines + unified diff hints (read-only)
+  --no-ai                   Skip Gemini/OpenRouter visual critique
+  --output <file.json>      Write full JSON report to disk
+  --upload <apiBaseUrl>     Upload report & screenshots to Probe dashboard
+  --max-actions <n>         Max live bot mouse clicks/probes (default: 18)
+  --max-pages <n>           Max same-origin pages crawled (default: 3)
+  --fail-on <level>         Exit non-zero on critical | warning | none (default: none)
+  -h, --help                Show help
 `);
 }
 
@@ -96,17 +120,24 @@ async function main(): Promise<void> {
       ? 'local_dev'
       : 'safe_cloud';
 
+  if (parsed.stress && mode === 'safe_cloud') {
+    console.error('Refused: --stress mode is restricted to localhost / --local-only targets to protect public apps.');
+    process.exit(1);
+  }
+
   const check = validateTargetUrl(parsed.url, mode);
   if (!check.ok) {
     console.error(`Error [${check.code}]: ${check.message}`);
     process.exit(1);
   }
 
-  console.log(`\nProbe™ CLI  •  mode=${mode}  •  target=${check.url}\n`);
+  console.log(`\nProbe™ CLI  •  mode=${mode}${parsed.stress ? ' (STRESS)' : ''}  •  target=${check.url}\n`);
   const evidence = await runProbeScan({
     targetUrl: check.url,
     executionMode: mode,
     captureScreenshots: true,
+    stressMode: parsed.stress,
+    storageStatePath: parsed.storageState ? path.resolve(process.cwd(), parsed.storageState) : undefined,
     maxActions: parsed.maxActions,
     maxPages: parsed.maxPages,
     onProgress: (ev) => {
@@ -122,54 +153,69 @@ async function main(): Promise<void> {
 
   const runId = `cli_${crypto.randomBytes(6).toString('hex')}`;
   const aiIssues: Issue[] = [];
-  if (!parsed.noAi && !parsed.localOnly && process.env.GEMINI_API_KEY) {
-    console.log('  [ 95%] Running grounded Gemini Visual Critic...');
+  let aiTokens = 0;
+
+  if (!parsed.noAi && !parsed.localOnly && (process.env.GEMINI_API_KEY || process.env.OPENROUTER_API_KEY)) {
+    console.log('  [ 95%] Running grounded AI Visual Critic...');
     for (const vp of evidence.viewportMetrics) {
       if (!vp.screenshotBase64 || (vp.viewport !== 'desktop' && vp.viewport !== 'mobile')) continue;
-      try {
-        const ai = await analyzeScreenshotWithGemini({
-          url: evidence.targetUrl,
-          viewport: `${vp.viewport} (${vp.width}×${vp.height})`,
-          domFacts: {
-            overflowX: vp.overflowX,
-            brokenImages: vp.brokenImages.length,
-            smallTapTargets: vp.smallTapTargets,
-          },
-          screenshotBase64: vp.screenshotBase64,
-        });
-        if (ai.critique) {
-          ai.critique.issues.forEach((item, idx) => {
-            aiIssues.push({
-              id: `ai_${vp.viewport}_${idx}`,
-              category: 'ui_ux',
-              severity: item.severity,
+      const ai = await analyzeScreenshotWithGemini({
+        url: evidence.targetUrl,
+        viewport: `${vp.viewport} (${vp.width}×${vp.height})`,
+        domFacts: {
+          overflowX: vp.overflowX,
+          brokenImages: vp.brokenImages.length,
+          smallTapTargets: vp.smallTapTargets,
+        },
+        screenshotBase64: vp.screenshotBase64,
+      });
+      aiTokens += ai.inputTokens + ai.outputTokens;
+      if (ai.skippedReason && !ai.critique) {
+        console.log(`         (${vp.viewport} AI skipped: ${ai.skippedReason})`);
+      }
+      if (ai.critique) {
+        ai.critique.issues.forEach((item, idx) => {
+          aiIssues.push({
+            id: `ai_${vp.viewport}_${idx}`,
+            category: 'ui_ux',
+            severity: item.severity,
+            title: item.title,
+            description: item.description,
+            url: evidence.targetUrl,
+            viewport: vp.viewport,
+            timestamp: evidence.completedAt,
+            confidence: item.confidence,
+            source: 'ai_grounded',
+            evidence: [{ type: 'screenshot', summary: item.evidenceSummary }],
+            suggestedFix: item.suggestedFix,
+            copyFixPrompt: buildCopyFixPrompt({
               title: item.title,
-              description: item.description,
+              severity: item.severity,
               url: evidence.targetUrl,
-              viewport: vp.viewport,
-              timestamp: evidence.completedAt,
-              confidence: item.confidence,
-              source: 'ai_grounded',
-              evidence: [{ type: 'screenshot', summary: item.evidenceSummary }],
+              viewport: `${vp.width}×${vp.height}`,
+              evidenceSummary: item.evidenceSummary,
               suggestedFix: item.suggestedFix,
-              copyFixPrompt: buildCopyFixPrompt({
-                title: item.title,
-                severity: item.severity,
-                url: evidence.targetUrl,
-                viewport: `${vp.width}×${vp.height}`,
-                evidenceSummary: item.evidenceSummary,
-                suggestedFix: item.suggestedFix,
-              }),
-            });
+            }),
           });
-        }
-      } catch {
-        // AI critic failure does not abort deterministic report
+        });
       }
     }
   }
 
   const report = normalizeAndScore(runId, evidence, { aiIssues });
+
+  if (parsed.repo) {
+    const repoAbs = path.resolve(process.cwd(), parsed.repo);
+    const { mappedIssues, proposals } = await mapIssuesToLocalRepo(repoAbs, report.issues);
+    report.issues = mappedIssues;
+    if (proposals.length > 0) {
+      console.log(`\nLocal Code Fixer (${proposals.length} file hint(s) mapped read-only):`);
+      for (const p of proposals.slice(0, 6)) {
+        console.log(`  • ${p.location.filePath}:${p.location.startLine ?? 1} — ${p.issueTitle}`);
+      }
+    }
+  }
+
   const screenshots = evidence.viewportMetrics
     .filter((vp): vp is typeof vp & { screenshotBase64: string } => Boolean(vp.screenshotBase64))
     .map((vp, idx) => ({
@@ -194,6 +240,7 @@ async function main(): Promise<void> {
   if (report.scoreCapApplied) console.log(`  Score Cap     : ${report.scoreCapApplied}`);
   console.log(`  Pages Crawled : ${evidence.pagesVisited.length}`);
   console.log(`  Bot Actions   : ${evidence.actionsExecuted.length} (${evidence.deadControls.length} dead button(s))`);
+  console.log(`  AI Tokens     : ${aiTokens}`);
   console.log(`  Issues Found  : ${report.issues.length}`);
   console.log(`  Duration      : ${(evidence.durationMs / 1000).toFixed(1)}s`);
   console.log(`────────────────────────────────────────────────────`);
@@ -206,7 +253,8 @@ async function main(): Promise<void> {
   if (report.issues.length > 0) {
     console.log(`\nTop Issues:`);
     for (const iss of report.issues.slice(0, 10)) {
-      console.log(`  [${iss.severity.toUpperCase()}] ${iss.title}`);
+      const loc = iss.sourceLocation ? ` [${iss.sourceLocation.filePath}:${iss.sourceLocation.startLine ?? 1}]` : '';
+      console.log(`  [${iss.severity.toUpperCase()}] ${iss.title}${loc}`);
     }
   }
 
