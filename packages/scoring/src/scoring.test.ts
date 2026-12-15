@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import type { RawScanEvidence } from '@probe/runner';
+import { normalizeAndScore } from './index.js';
+
+function baseEvidence(): RawScanEvidence {
+  return {
+    targetUrl: 'https://example.com/',
+    finalUrl: 'https://example.com/',
+    executionMode: 'safe_cloud',
+    status: 'completed',
+    startedAt: '2026-12-15T00:00:00.000Z',
+    completedAt: '2026-12-15T00:00:10.000Z',
+    durationMs: 10_000,
+    actionsExecuted: [],
+    consoleRecords: [],
+    pageErrors: [],
+    networkRecords: [],
+    viewportMetrics: [
+      { viewport: 'desktop', width: 1440, height: 900, scrollWidth: 1440, overflowX: 0, brokenImages: [], smallTapTargets: 0 },
+    ],
+    securityHeaders: [],
+    cookieFindings: [],
+    secretFindings: [],
+    mixedContentUrls: [],
+    sourceMapUrls: [],
+    seo: { title: 'Example', description: 'Desc', canonical: 'https://example.com', ogTitle: 'Example', ogImage: '', twitterCard: '', h1Count: 1, imagesMissingAlt: 0 },
+    performance: { ttfbMs: 120, lcpMs: 900, cls: 0.01, domContentLoadedMs: 400 },
+  };
+}
+
+describe('@probe/scoring', () => {
+  it('scores a clean site at 100/100', () => {
+    const report = normalizeAndScore('run_clean', baseEvidence());
+    expect(report.overallScore).toBe(100);
+    expect(report.issues).toHaveLength(0);
+    expect(report.scoreCapApplied).toBeUndefined();
+  });
+
+  it('deduplicates repeated identical console errors', () => {
+    const ev = baseEvidence();
+    ev.consoleRecords = [
+      { type: 'error', text: 'Failed to load font', url: 'https://example.com/', isHydration: false, timestamp: ev.completedAt },
+      { type: 'error', text: 'Failed to load font', url: 'https://example.com/', isHydration: false, timestamp: ev.completedAt },
+    ];
+    const report = normalizeAndScore('run_dedup', ev);
+    expect(report.issues).toHaveLength(1);
+    expect(report.issues[0]?.copyFixPrompt).toContain('Fix this verified issue found by Probe');
+  });
+
+  it('caps overall score at 59 for confirmed exposed private secret', () => {
+    const ev = baseEvidence();
+    ev.secretFindings = [
+      { rule: 'Stripe Live Secret Key', classification: 'private_secret', preview: 'sk_live...XYZ' },
+    ];
+    const report = normalizeAndScore('run_secret', ev);
+    expect(report.overallScore).toBeLessThanOrEqual(59);
+    expect(report.scoreCapApplied).toContain('security');
+  });
+
+  it('marks missing performance & SEO data as not_tested (never passing)', () => {
+    const ev = baseEvidence();
+    ev.performance = null;
+    ev.seo = null;
+    const report = normalizeAndScore('run_partial', ev);
+    const perf = report.categoryScores.find((c) => c.category === 'performance');
+    const seo = report.categoryScores.find((c) => c.category === 'seo_a11y');
+    expect(perf?.status).toBe('not_tested');
+    expect(perf?.score).toBeNull();
+    expect(seo?.status).toBe('not_tested');
+    expect(seo?.score).toBeNull();
+  });
+
+  it('drops low-confidence AI observations (< 0.75)', () => {
+    const ev = baseEvidence();
+    const report = normalizeAndScore('run_ai_filter', ev, {
+      aiIssues: [
+        {
+          id: 'ai_low',
+          category: 'ui_ux',
+          severity: 'polish',
+          title: 'Slightly subjective font choice',
+          description: 'Maybe try another font',
+          url: ev.targetUrl,
+          timestamp: ev.completedAt,
+          confidence: 0.45,
+          source: 'ai_grounded',
+          evidence: [{ type: 'screenshot', summary: 'desktop' }],
+          suggestedFix: 'Keep as is',
+          copyFixPrompt: 'n/a',
+        },
+      ],
+    });
+    expect(report.issues).toHaveLength(0);
+  });
+});

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <rect width="1200" height="900" fill="#FFFFFF"/>
+
+  <!-- 01: The Fault Line (Sheared Block) -->
+  <g transform="translate(80, 70)">
+    <polygon points="10,12 108,12 66,76 10,76" fill="#000000"/>
+    <polygon points="82,58 140,58 140,122 40,122" fill="#000000"/>
+  </g>
+
+  <!-- 02: The Caliper (Vernier Jaws) -->
+  <g transform="translate(360, 70)">
+    <path d="M12,18 H62 V54 H38 V96 H62 V132 H12 Z" fill="#000000"/>
+    <path d="M138,18 H88 V54 H112 V96 H88 V132 H138 Z" fill="#000000"/>
+    <rect x="69" y="54" width="12" height="42" fill="#000000"/>
+  </g>
+
+  <!-- 03: The Displaced Unit (Missing Pixel) -->
+  <g transform="translate(640, 70)">
+    <rect x="14" y="18" width="34" height="34" fill="#000000"/>
+    <rect x="56" y="18" width="34" height="34" fill="#000000"/>
+    <rect x="108" y="8" width="34" height="34" fill="#000000"/>
+    <rect x="14" y="60" width="34" height="34" fill="#000000"/>
+    <rect x="56" y="60" width="34" height="34" fill="#000000"/>
+    <rect x="98" y="60" width="34" height="34" fill="#000000"/>
+    <rect x="14" y="102" width="34" height="34" fill="#000000"/>
+    <rect x="56" y="102" width="34" height="34" fill="#000000"/>
+    <rect x="98" y="102" width="34" height="34" fill="#000000"/>
+  </g>
+
+  <!-- 04: The Keyhole Slot (Inspection Aperture) -->
+  <g transform="translate(920, 70)">
+    <path fill-rule="evenodd" d="M16,18 H134 V136 H16 Z M58,46 H92 V108 H76 V70 H58 Z" fill="#000000"/>
+  </g>
+
+  <!-- 05: The Cantilever (Stress Overhang) -->
+  <g transform="translate(80, 355)">
+    <rect x="18" y="24" width="114" height="32" fill="#000000"/>
+    <rect x="18" y="56" width="38" height="78" fill="#000000"/>
+    <rect x="98" y="68" width="34" height="22" fill="#000000"/>
+  </g>
+
+  <!-- 06: The Notch (Structural Monolith) -->
+  <g transform="translate(360, 355)">
+    <path d="M22,14 H128 V92 H68 V138 H22 Z" fill="#000000"/>
+    <rect x="68" y="42" width="30" height="22" fill="#FFFFFF"/>
+  </g>
+
+  <!-- 07: The Short Tine (Out-of-Tune Fork) -->
+  <g transform="translate(640, 355)">
+    <path d="M24,18 H54 V102 H96 V46 H126 V134 H24 Z" fill="#000000"/>
+  </g>
+
+  <!-- 08: The Cross-Section (Sliced Layers) -->
+  <g transform="translate(920, 355)">
+    <polygon points="16,22 134,22 116,48 16,48" fill="#000000"/>
+    <polygon points="16,60 100,60 82,86 16,86" fill="#000000"/>
+    <polygon points="16,98 134,98 116,124 16,124" fill="#000000"/>
+  </g>
+
+  <!-- 09: The Diagonal Gate (Asymmetric Brackets) -->
+  <g transform="translate(80, 640)">
+    <path d="M14,20 H84 V50 H44 V104 H14 Z" fill="#000000"/>
+    <path d="M136,130 H66 V100 H106 V46 H136 Z" fill="#000000"/>
+  </g>
+
+  <!-- 10: The Dip (Interrupted Baseline) -->
+  <g transform="translate(360, 640)">
+    <polygon points="8,58 58,58 75,112 92,58 142,58 142,84 106,84 85,134 65,134 44,84 8,84" fill="#000000"/>
+  </g>
+
+  <!-- 11: The Vernier Scale (Four Calibration Ticks) -->
+  <g transform="translate(640, 640)">
+    <rect x="18" y="34" width="20" height="96" fill="#000000"/>
+    <rect x="52" y="14" width="20" height="116" fill="#000000"/>
+    <rect x="86" y="58" width="20" height="72" fill="#000000"/>
+    <rect x="120" y="34" width="20" height="96" fill="#000000"/>
+  </g>
+
+  <!-- 12: The Jogged Seam (Before / After Split) -->
+  <g transform="translate(920, 640)">
+    <polygon points="14,18 68,18 68,70 48,70 48,132 14,132" fill="#000000"/>
+    <polygon points="84,18 136,18 136,132 64,132 64,86 84,86" fill="#000000"/>
+  </g>
+</svg>

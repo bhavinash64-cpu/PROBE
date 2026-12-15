@@ -1,0 +1,142 @@
+{
+  "schemaVersion": "1.0",
+  "runId": "cli_2353eeb2f110",
+  "targetUrl": "http://localhost:3100/",
+  "executionMode": "local_only",
+  "status": "completed",
+  "startedAt": "2026-12-15T00:23:11.081Z",
+  "completedAt": "2026-12-15T00:23:27.444Z",
+  "overallScore": 96,
+  "categoryScores": [
+    {
+      "category": "reliability",
+      "score": 100,
+      "weight": 0.3,
+      "status": "measured"
+    },
+    {
+      "category": "ui_ux",
+      "score": 97,
+      "weight": 0.25,
+      "status": "measured"
+    },
+    {
+      "category": "performance",
+      "score": 100,
+      "weight": 0.2,
+      "status": "measured"
+    },
+    {
+      "category": "security",
+      "score": 81,
+      "weight": 0.15,
+      "status": "measured"
+    },
+    {
+      "category": "seo_a11y",
+      "score": 100,
+      "weight": 0.1,
+      "status": "measured"
+    }
+  ],
+  "issues": [
+    {
+      "id": "iss_1f1489fe1c",
+      "category": "ui_ux",
+      "severity": "polish",
+      "title": "6 small tap targets (<44px) on mobile",
+      "description": "6 visible interactive controls measure smaller than 44×44px on 390×844 mobile.",
+      "url": "http://localhost:3100/",
+      "viewport": "mobile",
+      "timestamp": "2026-12-15T00:23:27.444Z",
+      "confidence": 1,
+      "source": "deterministic",
+      "evidence": [
+        {
+          "type": "dom_metric",
+          "summary": "6 controls < 44x44px"
+        }
+      ],
+      "suggestedFix": "Increase interactive button/link padding or min-h/min-w to at least 44×44px for touch comfort.",
+      "copyFixPrompt": "Fix this verified issue found by Probe:\n- Title: 6 small tap targets (<44px) on mobile\n- Severity: POLISH\n- URL: http://localhost:3100/ (390×844)\n- Evidence: 6 small controls\n- Suggested Fix: Increase interactive button/link padding or min-h/min-w to at least 44×44px for touch comfort.\n\nConstraints: Fix the root cause cleanly without breaking existing behavior, add or update a test if appropriate, and verify the issue no longer reproduces."
+    },
+    {
+      "id": "iss_22e9193a4e",
+      "category": "security",
+      "severity": "warning",
+      "title": "Missing Content-Security-Policy header",
+      "description": "Missing Content-Security-Policy (CSP) header.",
+      "url": "http://localhost:3100/",
+      "timestamp": "2026-12-15T00:23:27.444Z",
+      "confidence": 1,
+      "source": "deterministic",
+      "evidence": [
+        {
+          "type": "header",
+          "summary": "Missing Content-Security-Policy (CSP) header."
+        }
+      ],
+      "suggestedFix": "Add the Content-Security-Policy HTTP response header in middleware or hosting config.",
+      "copyFixPrompt": "Fix this verified issue found by Probe:\n- Title: Missing Content-Security-Policy header\n- Severity: WARNING\n- URL: http://localhost:3100/\n- Evidence: Missing Content-Security-Policy (CSP) header.\n- Suggested Fix: Add the Content-Security-Policy HTTP response header in middleware or hosting config.\n\nConstraints: Fix the root cause cleanly without breaking existing behavior, add or update a test if appropriate, and verify the issue no longer reproduces."
+    },
+    {
+      "id": "iss_e129de4974",
+      "category": "security",
+      "severity": "polish",
+      "title": "Missing X-Frame-Options header",
+      "description": "Missing X-Frame-Options or CSP frame-ancestors clickjacking protection.",
+      "url": "http://localhost:3100/",
+      "timestamp": "2026-12-15T00:23:27.444Z",
+      "confidence": 1,
+      "source": "deterministic",
+      "evidence": [
+        {
+          "type": "header",
+          "summary": "Missing X-Frame-Options or CSP frame-ancestors clickjacking protection."
+        }
+      ],
+      "suggestedFix": "Add the X-Frame-Options HTTP response header in middleware or hosting config.",
+      "copyFixPrompt": "Fix this verified issue found by Probe:\n- Title: Missing X-Frame-Options header\n- Severity: POLISH\n- URL: http://localhost:3100/\n- Evidence: Missing X-Frame-Options or CSP frame-ancestors clickjacking protection.\n- Suggested Fix: Add the X-Frame-Options HTTP response header in middleware or hosting config.\n\nConstraints: Fix the root cause cleanly without breaking existing behavior, add or update a test if appropriate, and verify the issue no longer reproduces."
+    },
+    {
+      "id": "iss_1b6cf4915a",
+      "category": "security",
+      "severity": "polish",
+      "title": "Missing X-Content-Type-Options header",
+      "description": "Missing X-Content-Type-Options: nosniff header.",
+      "url": "http://localhost:3100/",
+      "timestamp": "2026-12-15T00:23:27.444Z",
+      "confidence": 1,
+      "source": "deterministic",
+      "evidence": [
+        {
+          "type": "header",
+          "summary": "Missing X-Content-Type-Options: nosniff header."
+        }
+      ],
+      "suggestedFix": "Add the X-Content-Type-Options HTTP response header in middleware or hosting config.",
+      "copyFixPrompt": "Fix this verified issue found by Probe:\n- Title: Missing X-Content-Type-Options header\n- Severity: POLISH\n- URL: http://localhost:3100/\n- Evidence: Missing X-Content-Type-Options: nosniff header.\n- Suggested Fix: Add the X-Content-Type-Options HTTP response header in middleware or hosting config.\n\nConstraints: Fix the root cause cleanly without breaking existing behavior, add or update a test if appropriate, and verify the issue no longer reproduces."
+    },
+    {
+      "id": "iss_960b9d721c",
+      "category": "security",
+      "severity": "polish",
+      "title": "Missing Referrer-Policy header",
+      "description": "Missing Referrer-Policy header.",
+      "url": "http://localhost:3100/",
+      "timestamp": "2026-12-15T00:23:27.444Z",
+      "confidence": 1,
+      "source": "deterministic",
+      "evidence": [
+        {
+          "type": "header",
+          "summary": "Missing Referrer-Policy header."
+        }
+      ],
+      "suggestedFix": "Add the Referrer-Policy HTTP response header in middleware or hosting config.",
+      "copyFixPrompt": "Fix this verified issue found by Probe:\n- Title: Missing Referrer-Policy header\n- Severity: POLISH\n- URL: http://localhost:3100/\n- Evidence: Missing Referrer-Policy header.\n- Suggested Fix: Add the Referrer-Policy HTTP response header in middleware or hosting config.\n\nConstraints: Fix the root cause cleanly without breaking existing behavior, add or update a test if appropriate, and verify the issue no longer reproduces."
+    }
+  ],
+  "artifacts": [],
+  "summary": "Found 5 deduplicated issue(s) across 5 measured categories."
+}

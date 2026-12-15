@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Probe™ — Interactive Dec 26 Launch Tracker</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #fafafa;
+      --card: #ffffff;
+      --text: #0a0a0a;
+      --muted: #666666;
+      --border: #e5e5e5;
+      --accent: #0a0a0a;
+      --accent-fg: #ffffff;
+      --bar-bg: #ececec;
+      --done: #16a34a;
+      --gate: #d97706;
+    }
+    html.dark {
+      --bg: #0a0a0a;
+      --surface: #111113;
+      --card: #141417;
+      --text: #fafafa;
+      --muted: #9a9aa3;
+      --border: #26262a;
+      --accent: #fafafa;
+      --accent-fg: #0a0a0a;
+      --bar-bg: #232327;
+      --done: #22c55e;
+      --gate: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .hdr-inner {
+      max-width: 1120px; margin: 0 auto; padding: 14px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; letter-spacing: -0.02em; }
+    .brand sup { font-size: 8px; color: var(--muted); margin-left: 1px; }
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button, .pill {
+      font: inherit; font-size: 12px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 6px 11px; border-radius: 7px; transition: 120ms ease;
+    }
+    button:hover { background: var(--surface); }
+    button.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 20px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .kpi .val { font-size: 26px; font-weight: 600; letter-spacing: -0.03em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .overall-bar { height: 8px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; margin-top: 14px; }
+    .overall-bar > div { height: 100%; background: var(--done); width: 0%; transition: width 240ms ease; }
+    .chart-box {
+      margin-top: 20px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+    }
+    .chart-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 14px; display: flex; justify-content: space-between; }
+    .chart-scroll { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+    .day-col {
+      min-width: 72px; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px;
+      cursor: pointer; padding: 8px 4px; border-radius: 8px; border: 1px solid transparent;
+    }
+    .day-col:hover { background: var(--surface); border-color: var(--border); }
+    .bar-track {
+      width: 24px; height: 110px; background: var(--bar-bg); border-radius: 6px;
+      display: flex; align-items: flex-end; overflow: hidden;
+    }
+    .bar-fill { width: 100%; background: var(--done); border-radius: 6px; transition: height 260ms ease; }
+    .bar-pct { font-size: 11px; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--muted); }
+    .bar-lbl { font-size: 11px; font-weight: 600; }
+    .bar-date { font-size: 10px; color: var(--muted); }
+    .toolbar {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 22px 0 14px;
+    }
+    .toolbar input {
+      flex: 1; min-width: 200px; font: inherit; font-size: 13px;
+      padding: 7px 12px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text);
+    }
+    .day-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      margin-bottom: 14px; overflow: hidden; scroll-margin-top: 82px;
+    }
+    .day-head {
+      padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; cursor: pointer; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .day-head.collapsed { border-bottom: none; }
+    .day-title { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .tag {
+      font-size: 11px; font-family: ui-monospace, monospace; padding: 2px 7px;
+      border-radius: 5px; border: 1px solid var(--border); color: var(--muted);
+    }
+    .mini-prog { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+    .mini-bar { width: 88px; height: 6px; background: var(--bar-bg); border-radius: 99px; overflow: hidden; }
+    .mini-bar > div { height: 100%; background: var(--done); transition: width 220ms ease; }
+    .tasks { padding: 6px 8px; }
+    .task {
+      display: flex; align-items: flex-start; gap: 12px; padding: 9px 10px;
+      border-radius: 7px; cursor: pointer; transition: background 100ms;
+    }
+    .task:hover { background: var(--surface); }
+    .task input[type="checkbox"] {
+      width: 16px; height: 16px; margin-top: 2px; accent-color: var(--done); cursor: pointer; flex-shrink: 0;
+    }
+    .task .id {
+      font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
+      min-width: 44px; padding-top: 2px;
+    }
+    .task .txt { font-size: 13.5px; flex: 1; }
+    .task.done .txt { text-decoration: line-through; color: var(--muted); }
+    .task.gate { border-left: 2px solid var(--gate); background: color-mix(in srgb, var(--gate) 7%, transparent); margin: 4px 0; }
+    .task.gate .id { color: var(--gate); font-weight: 600; }
+    .hidden { display: none !important; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 32px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="hdr-inner">
+      <div class="brand">
+        <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+          <path d="M32 10C19.85 10 10 19.85 10 32C10 35.1 10.64 38.05 11.8 40.72L18.1 37.9C17.39 36.07 17 34.08 17 32C17 23.72 23.72 17 32 17C40.28 17 47 23.72 47 32C47 40.28 40.28 47 32 47C29.9 47 27.9 46.57 26.08 45.79L23.3 52.18C25.98 53.35 28.92 54 32 54C44.15 54 54 44.15 54 32C54 19.85 44.15 10 32 10Z" fill="currentColor"/>
+          <polygon points="4,56 14,60 32,32" fill="currentColor" opacity="0.6"/>
+          <circle cx="32" cy="32" r="4.5" fill="currentColor"/>
+        </svg>
+        <span>Probe<sup>TM</sup> Launch Tracker</span>
+      </div>
+      <div class="controls">
+        <button id="themeBtn">Light / Dark</button>
+        <button id="exportBtn">Copy Markdown</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="kpis">
+      <div class="kpi"><div class="label">Overall Progress</div><div class="val" id="kpiPct">0%</div></div>
+      <div class="kpi"><div class="label">Completed</div><div class="val" id="kpiDone">0 / 0</div></div>
+      <div class="kpi"><div class="label">Remaining</div><div class="val" id="kpiLeft">0</div></div>
+      <div class="kpi"><div class="label">Launch Target</div><div class="val" style="font-size:20px;">Dec 26, 2026</div></div>
+    </div>
+    <div class="overall-bar"><div id="overallFill"></div></div>
+
+    <div class="chart-box">
+      <div class="chart-title">
+        <span>Scrollable Daily Completion Chart (Click any bar to jump)</span>
+        <span id="daysDoneLabel">0 / 12 days complete</span>
+      </div>
+      <div class="chart-scroll" id="chart"></div>
+    </div>
+
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Search tasks (e.g. Playwright, SSRF, CLI, Gemini, logo)..." />
+      <button class="filter active" data-f="all">All</button>
+      <button class="filter" data-f="pending">Pending</button>
+      <button class="filter" data-f="done">Done</button>
+      <button class="filter" data-f="gate">Test Gates</button>
+      <button id="toggleAll">Collapse All</button>
+    </div>
+
+    <div id="days"></div>
+    <footer>Progress auto-saves in your browser (localStorage). Official Probe™ Dec 26 Birthday Launch Plan.</footer>
+  </div>
+
+  <script>
+    const DAYS = [
+      { id: 'd1', short: 'D1', date: 'Dec 15', title: 'Day 1 — Foundation, Node LTS & Next.js Shell', tasks: [
+        ['P1.1', 'Install Node.js LTS & fix node/npm on Windows', false, true],
+        ['P1.2', 'Rename TESTING folder → probe (after closing IDE)', false, false],
+        ['P1.3', 'Initialize Git repo (git init)', false, true],
+        ['P1.4', 'Scaffold apps/web (Next.js App Router + TS + Tailwind v4)', false, true],
+        ['P1.5', 'Copy 46 shadcn/ui components from lovable-v2', false, true],
+        ['P1.6', 'Copy theme-provider.tsx, styles/globals.css, utils.ts', false, true],
+        ['P1.7', 'Integrate official Probe™ logo (brand/LOGOS.png)', false, true],
+        ['P1.8', 'Build logo.tsx matching broken-ring aperture mark', false, true],
+        ['P1.9', 'Create /api/health endpoint', false, true],
+        ['P1.10', 'Wire @probe/schemas workspace package', false, true],
+        ['GATE', 'Test Gate: typecheck (0 errors) + next build PASS', true, true],
+      ]},
+      { id: 'd2', short: 'D2', date: 'Dec 16', title: 'Day 2 — Full UI Port (lovable-v2 → Next.js App Router)', tasks: [
+        ['P2.1', 'Port landing sections: bento, check-matrix, scroll-story', false, false],
+        ['P2.2', 'Port live-scan-demo, desktop-showcase, terminal-demo', false, false],
+        ['P2.3', 'Port workbench shell (sidebar, status-bar, tab-strip)', false, false],
+        ['P2.4', 'Port command-menu, agent-panel, mission-composer', false, false],
+        ['P2.5', 'Port /app & /app/new-scan pages', false, false],
+        ['P2.6', 'Port /app/live (2-column Live Audit view)', false, false],
+        ['P2.7', 'Port /app/reports/[scanId] + finding-inspector + evidence', false, false],
+        ['P2.8', 'Port /app/history, /app/projects, /app/cli, /app/settings', false, false],
+        ['P2.9', 'Replace TanStack router calls with next/link & useRouter', false, false],
+        ['P2.10', 'Verify Light/Dark themes + 390px mobile layout', false, false],
+        ['GATE', 'Test Gate: All 9 routes render cleanly with 0 TS errors', true, false],
+      ]},
+      { id: 'd3', short: 'D3', date: 'Dec 17', title: 'Day 3 — Database (Neon PG + Drizzle) & API Layer', tasks: [
+        ['P3.1', 'Create packages/database with Drizzle + Neon client', false, false],
+        ['P3.2', 'Define tables: users, projects, runs, issues, artifacts, usage', false, false],
+        ['P3.3', 'Generate & run initial Drizzle migration on Neon', false, false],
+        ['P3.4', 'Add URL validator + private-IP blocker in @probe/schemas', false, false],
+        ['P3.5', 'Implement POST /api/runs', false, false],
+        ['P3.6', 'Implement GET /api/runs/[id] & /report', false, false],
+        ['P3.7', 'Implement POST /api/runs/[id]/cancel & /retry', false, false],
+        ['P3.8', 'Implement /api/projects & /api/projects/[id]/runs', false, false],
+        ['P3.9', 'Implement SSE progress stream /api/runs/[id]/events', false, false],
+        ['P3.10', 'Add rate limiting & structured API errors', false, false],
+        ['GATE', 'Test Gate: Vitest API tests + live Neon CRUD smoke test', true, false],
+      ]},
+      { id: 'd4', short: 'D4', date: 'Dec 18', title: 'Day 4 — Playwright Core Scanner (Part 1)', tasks: [
+        ['P4.1', 'Scaffold packages/runner (Playwright + TS)', false, false],
+        ['P4.2', 'Build isolated browser launcher (timeouts, block heavy media)', false, false],
+        ['P4.3', 'Attach console, pageerror, requestfailed, response listeners', false, false],
+        ['P4.4', 'Implement SPA DOM stability wait helper', false, false],
+        ['P4.5', 'Implement Interstitial / CAPTCHA detector (early abort)', false, false],
+        ['P4.6', 'Capture Desktop (1440), Tablet (768), Mobile (390) WebP', false, false],
+        ['P4.7', 'Deterministic DOM checks: overflow, broken imgs, clipping', false, false],
+        ['P4.8', 'Detect React / Next / Vue hydration mismatches', false, false],
+        ['P4.9', 'Detect slow APIs (>1500ms), 4xx/5xx, CORS failures', false, false],
+        ['P4.10', 'Output structured JSON matching @probe/schemas', false, false],
+        ['GATE', 'Test Gate: 3 buggy fixture apps captured with 100% accuracy', true, false],
+      ]},
+      { id: 'd5', short: 'D5', date: 'Dec 19', title: 'Day 5 — Safe Explorer, Perf, SEO & Passive Security', tasks: [
+        ['P5.1', 'Build Safe Mode link/button/tab/modal explorer (max 25)', false, false],
+        ['P5.2', 'Blocklist delete/pay/buy/checkout/logout/reset', false, false],
+        ['P5.3', 'Block DELETE/PUT/PATCH mutations in Safe Mode', false, false],
+        ['P5.4', 'Capture CWV: LCP, CLS, INP, TTFB via PerformanceObserver', false, false],
+        ['P5.5', 'Audit asset weight, oversized images, width/height attrs', false, false],
+        ['P5.6', 'Audit SEO: title, description, canonical, OG/Twitter, h1/alt', false, false],
+        ['P5.7', 'Integrate @axe-core/playwright contrast & tap targets (<44px)', false, false],
+        ['P5.8', 'Check headers: CSP, HSTS, X-Frame-Options, XCTO', false, false],
+        ['P5.9', 'Check cookie flags (HttpOnly/Secure/SameSite) & .map', false, false],
+        ['P5.10', 'Secret regex scanner (public keys vs private secrets)', false, false],
+        ['GATE', 'Test Gate: Zero destructive clicks + passive header/secret checks', true, false],
+      ]},
+      { id: 'd6', short: 'D6', date: 'Dec 20', title: 'Day 6 — Scoring Engine & Gemini AI (@google/genai)', tasks: [
+        ['P6.1', 'Build packages/scoring normalization pipeline', false, false],
+        ['P6.2', 'Consolidate cross-module duplicate findings', false, false],
+        ['P6.3', 'Weighted score (30/25/20/15/10) + hard Critical caps', false, false],
+        ['P6.4', 'Mark unavailable checks explicitly as not_tested', false, false],
+        ['P6.5', 'Build packages/ai wrapper using @google/genai', false, false],
+        ['P6.6', 'Grounded Visual & Mobile Critic prompt (DOM + WebP)', false, false],
+        ['P6.7', 'Zod validate AI JSON & drop confidence < 0.75', false, false],
+        ['P6.8', 'Plain-English error clustering & root-cause summary', false, false],
+        ['P6.9', 'Copy Fix Prompt generator (Cursor/Antigravity/Claude)', false, false],
+        ['P6.10', 'Log per-run token usage into usage table', false, false],
+        ['GATE', 'Test Gate: Scoring Vitest suite + live Gemini screenshot test', true, false],
+      ]},
+      { id: 'd7', short: 'D7', date: 'Dec 21', title: 'Day 7 — Worker, Redis/BullMQ, R2 & Live End-to-End', tasks: [
+        ['P7.1', 'Create apps/worker standalone Node.js service', false, false],
+        ['P7.2', 'Wire Redis + BullMQ queue between web & worker', false, false],
+        ['P7.3', 'Integrate Cloudflare R2 presigned uploads (30-day expiry)', false, false],
+        ['P7.4', 'Stream worker events via Redis Pub/Sub → SSE', false, false],
+        ['P7.5', 'Replace demo-data.ts with live DB queries', false, false],
+        ['P7.6', 'Wire Issue Inspector to real screenshots + bounding boxes', false, false],
+        ['P7.7', 'Wire one-click Copy Fix Prompt button', false, false],
+        ['P7.8', 'Implement Re-run & Compare (Before/After diff)', false, false],
+        ['P7.9', 'Shareable /reports/[scanId] link + dynamic OG card', false, false],
+        ['P7.10', 'Full end-to-end live URL scan test', false, false],
+        ['GATE', 'Test Gate: 3 real URLs complete in <2 min end-to-end', true, false],
+      ]},
+      { id: 'd8', short: 'D8', date: 'Dec 22', title: 'Day 8 — Probe CLI (Localhost Zero-Tunnel)', tasks: [
+        ['P8.1', 'Scaffold packages/cli (npx probe)', false, false],
+        ['P8.2', 'Run shared Playwright runner on localhost:3000/5173', false, false],
+        ['P8.3', 'Add --local-only offline privacy mode', false, false],
+        ['P8.4', 'Redact secrets/tokens before any upload', false, false],
+        ['P8.5', 'Build /api/cli/session & /api/cli/telemetry', false, false],
+        ['P8.6', 'Wire /app/cli live device pairing screen', false, false],
+        ['P8.7', 'Add --repo . local file/line mapping (no full repo upload)', false, false],
+        ['P8.8', 'Output unified diff proposals (approval required)', false, false],
+        ['P8.9', 'Support --storage-state auth.json', false, false],
+        ['P8.10', 'Clean terminal output with Probe summary + report link', false, false],
+        ['GATE', 'Test Gate: Audit local buggy app in uploaded & local-only modes', true, false],
+      ]},
+      { id: 'd9', short: 'D9', date: 'Dec 23', title: 'Day 9 — Auth, SSRF Hardening & Docker Isolation', tasks: [
+        ['P9.1', 'Integrate GitHub OAuth sign-in', false, false],
+        ['P9.2', 'Enforce Free/Pro quotas (usage table)', false, false],
+        ['P9.3', 'Anonymous 1-run trial guard + Turnstile', false, false],
+        ['P9.4', 'Worker Dockerfile with RAM/CPU caps & Chrome reaper', false, false],
+        ['P9.5', 'SSRF egress proxy (block 127.0.0.1, RFC1918, 169.254.169.254)', false, false],
+        ['P9.6', 'Verify 5s action / 90s run timeouts & concurrency caps', false, false],
+        ['P9.7', 'Unpredictable private report IDs + visibility toggle', false, false],
+        ['P9.8', 'Transparent User-Agent (ProbeQA-Bot/1.0) & opt-out', false, false],
+        ['P9.9', 'Run SSRF & invalid-scheme security test suite', false, false],
+        ['P9.10', 'Add structured logging & crash recovery', false, false],
+        ['GATE', 'Test Gate: All SSRF blocked; 10 concurrent jobs zero OOM', true, false],
+      ]},
+      { id: 'd10', short: 'D10', date: 'Dec 24', title: 'Day 10 — Prod Deploy, 15 Real Audits & Polish', tasks: [
+        ['P10.1', 'Deploy apps/web to Vercel production', false, false],
+        ['P10.2', 'Deploy apps/worker Docker image to isolated host', false, false],
+        ['P10.3', 'Verify prod Redis, Neon, R2, and Gemini keys', false, false],
+        ['P10.4', 'Run 15 real authorized web app audits', false, false],
+        ['P10.5', 'Review findings manually → hit >=90% precision', false, false],
+        ['P10.6', 'Measure real $/run COGS (compute + storage + AI)', false, false],
+        ['P10.7', 'Fix top desktop & 390px mobile UI rough edges', false, false],
+        ['P10.8', 'Polish official Probe™ logo, favicons, OG cards', false, false],
+        ['P10.9', 'Add 3 permission-approved sample reports to landing', false, false],
+        ['P10.10', 'Record 45s demo video (scan → fix in Cursor → score jump)', false, false],
+        ['GATE', 'Test Gate: Production smoke test green on desktop & mobile', true, false],
+      ]},
+      { id: 'd11', short: 'D11', date: 'Dec 25', title: 'Day 11 — Code Freeze, Docs & Final QA', tasks: [
+        ['P11.1', 'Code freeze (bug fixes only)', false, false],
+        ['P11.2', 'Finalize Privacy Policy, ToS, and bot opt-out page', false, false],
+        ['P11.3', 'Finalize CLI README & web onboarding guide', false, false],
+        ['P11.4', 'Draft launch posts: X, LinkedIn, Show HN, Reddit', false, false],
+        ['P11.5', 'Verify feedback/waitlist widget works', false, false],
+        ['P11.6', 'Check backups, spend alerts & R2 expiry rules', false, false],
+        ['P11.7', 'Run full Vitest + Playwright E2E regression', false, false],
+        ['P11.8', 'Fresh-user flow test (signup → scan → fix prompt → CLI)', false, false],
+        ['P11.9', 'Dry-run CLI package (npm pack)', false, false],
+        ['P11.10', 'Final GO / NO-GO founder sign-off', false, false],
+        ['GATE', 'Test Gate: Zero blocker bugs open — ready for Dec 26!', true, false],
+      ]},
+      { id: 'd12', short: '🎂', date: 'Dec 26', title: 'LAUNCH DAY — Probe™ Birthday Launch!', tasks: [
+        ['L1', 'Publish Probe CLI package & verify live web URL', false, false],
+        ['L2', 'Post X launch thread ("Drop your URL for a Probe score")', false, false],
+        ['L3', 'Share in Cursor / Lovable / Bolt / Antigravity communities', false, false],
+        ['L4', 'Monitor worker queue, error logs & Gemini spend live', false, false],
+        ['L5', 'Celebrate Day 1 of your own company — Happy Birthday!', false, false],
+      ]},
+    ];
+
+    const KEY = 'probe_dec26_tracker_v1';
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const state = saved || {};
+    if (!saved) {
+      DAYS.forEach(d => d.tasks.forEach(([id, , , pre], i) => {
+        if (pre) state[`${d.id}_${i}`] = true;
+      }));
+    }
+
+    let filter = 'all';
+    let collapsed = {};
+
+    function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+
+    function render() {
+      let total = 0, done = 0, daysDone = 0;
+      const q = document.getElementById('search').value.trim().toLowerCase();
+      const chartEl = document.getElementById('chart');
+      const daysEl = document.getElementById('days');
+      chartEl.innerHTML = '';
+      daysEl.innerHTML = '';
+
+      DAYS.forEach(day => {
+        let dt = day.tasks.length, dd = 0;
+        day.tasks.forEach((_, i) => { if (state[`${day.id}_${i}`]) dd++; });
+        total += dt; done += dd;
+        if (dd === dt) daysDone++;
+        const pct = Math.round((dd / dt) * 100);
+
+        const col = document.createElement('div');
+        col.className = 'day-col';
+        col.innerHTML = `
+          <div class="bar-pct">${pct}%</div>
+          <div class="bar-track"><div class="bar-fill" style="height:${pct}%"></div></div>
+          <div class="bar-lbl">${day.short}</div>
+          <div class="bar-date">${day.date}</div>`;
+        col.onclick = () => document.getElementById(day.id)?.scrollIntoView({ behavior: 'smooth' });
+        chartEl.appendChild(col);
+
+        const visibleTasks = day.tasks.map((t, i) => ({ t, i })).filter(({ t, i }) => {
+          const isDone = !!state[`${day.id}_${i}`];
+          if (filter === 'pending' && isDone) return false;
+          if (filter === 'done' && !isDone) return false;
+          if (filter === 'gate' && !t[2]) return false;
+          if (q && !(t[0] + ' ' + t[1] + ' ' + day.title).toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        if (visibleTasks.length === 0 && (q || filter !== 'all')) return;
+
+        const card = document.createElement('div');
+        card.className = 'day-card';
+        card.id = day.id;
+        const isCol = !!collapsed[day.id];
+        card.innerHTML = `
+          <div class="day-head ${isCol ? 'collapsed' : ''}">
+            <div class="day-title">${day.title} <span class="tag">${day.date}</span></div>
+            <div class="mini-prog">
+              <div class="mini-bar"><div style="width:${pct}%"></div></div>
+              <span class="tag">${dd}/${dt}</span>
+            </div>
+          </div>`;
+        card.querySelector('.day-head').onclick = () => { collapsed[day.id] = !collapsed[day.id]; render(); };
+
+        if (!isCol) {
+          const list = document.createElement('div');
+          list.className = 'tasks';
+          visibleTasks.forEach(({ t, i }) => {
+            const k = `${day.id}_${i}`;
+            const isDone = !!state[k];
+            const row = document.createElement('label');
+            row.className = `task ${isDone ? 'done' : ''} ${t[2] ? 'gate' : ''}`;
+            row.innerHTML = `<input type="checkbox" ${isDone ? 'checked' : ''} /><span class="id">${t[0]}</span><span class="txt">${t[1]}</span>`;
+            row.querySelector('input').onchange = (e) => {
+              state[k] = e.target.checked;
+              save();
+              render();
+            };
+            list.appendChild(row);
+          });
+          card.appendChild(list);
+        }
+        daysEl.appendChild(card);
+      });
+
+      const overall = total ? Math.round((done / total) * 100) : 0;
+      document.getElementById('kpiPct').textContent = overall + '%';
+      document.getElementById('kpiDone').textContent = `${done} / ${total}`;
+      document.getElementById('kpiLeft').textContent = total - done;
+      document.getElementById('overallFill').style.width = overall + '%';
+      document.getElementById('daysDoneLabel').textContent = `${daysDone} / ${DAYS.length} days complete`;
+    }
+
+    document.querySelectorAll('.filter').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.filter').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        filter = btn.dataset.f;
+        render();
+      };
+    });
+    document.getElementById('search').oninput = render;
+    document.getElementById('themeBtn').onclick = () => document.documentElement.classList.toggle('dark');
+    document.getElementById('toggleAll').onclick = (e) => {
+      const anyOpen = DAYS.some(d => !collapsed[d.id]);
+      DAYS.forEach(d => collapsed[d.id] = anyOpen);
+      e.target.textContent = anyOpen ? 'Expand All' : 'Collapse All';
+      render();
+    };
+    document.getElementById('resetBtn').onclick = () => {
+      if (confirm('Reset all checkboxes?')) { localStorage.removeItem(KEY); location.reload(); }
+    };
+    document.getElementById('exportBtn').onclick = async () => {
+      const lines = ['# Probe™ Launch Tracker Progress', ''];
+      DAYS.forEach(d => {
+        lines.push(`## ${d.title} (${d.date})`);
+        d.tasks.forEach((t, i) => lines.push(`- [${state[`${d.id}_${i}`] ? 'x' : ' '}] **${t[0]}** ${t[1]}`));
+        lines.push('');
+      });
+      await navigator.clipboard.writeText(lines.join('\n'));
+      alert('Copied Markdown progress checklist to clipboard!');
+    };
+
+    render();
+  </script>
+</body>
+</html>

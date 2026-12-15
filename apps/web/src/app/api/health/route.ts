@@ -1,0 +1,30 @@
+import { NextResponse } from 'next/server';
+import { isDbConfigured, pingDatabase } from '@/lib/server/store';
+
+export const runtime = 'nodejs';
+
+export async function GET() {
+  let dbStatus: 'connected' | 'not_configured' | 'error' = 'not_configured';
+  if (isDbConfigured()) {
+    try {
+      await pingDatabase();
+      dbStatus = 'connected';
+    } catch {
+      dbStatus = 'error';
+    }
+  }
+  return NextResponse.json(
+    {
+      ok: dbStatus !== 'error',
+      service: 'probe-web',
+      version: '0.1.0',
+      database: dbStatus,
+      ai: {
+        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
+      },
+      timestamp: new Date().toISOString(),
+    },
+    { status: dbStatus === 'error' ? 503 : 200 }
+  );
+}

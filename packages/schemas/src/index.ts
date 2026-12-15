@@ -1,0 +1,162 @@
+import { z } from 'zod';
+
+/**
+ * Shared Probe domain contracts (v1.0).
+ * Used identically by Probe Web, Cloud Workers, Probe CLI, Scoring, and AI modules.
+ */
+
+export const ExecutionModeSchema = z.enum(['safe_cloud', 'local_dev', 'local_only']);
+export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
+
+export const RunStatusSchema = z.enum([
+  'queued',
+  'running',
+  'analyzing',
+  'completed',
+  'blocked_bot_protection',
+  'failed',
+  'cancelled',
+]);
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+export const SeveritySchema = z.enum(['critical', 'warning', 'polish']);
+export type Severity = z.infer<typeof SeveritySchema>;
+
+export const CategorySchema = z.enum([
+  'reliability',
+  'ui_ux',
+  'performance',
+  'security',
+  'seo_a11y',
+]);
+export type Category = z.infer<typeof CategorySchema>;
+
+export const ViewportSchema = z.object({
+  name: z.enum(['desktop', 'tablet', 'mobile']),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type Viewport = z.infer<typeof ViewportSchema>;
+
+export const DEFAULT_VIEWPORTS: Viewport[] = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'mobile', width: 390, height: 844 },
+];
+
+export const AuditUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Only http:// and https:// URLs are allowed.' }
+  );
+
+export const SourceLocationSchema = z.object({
+  filePath: z.string().min(1),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+});
+export type SourceLocation = z.infer<typeof SourceLocationSchema>;
+
+export const EvidenceSchema = z.object({
+  type: z.enum([
+    'console_error',
+    'page_error',
+    'network_response',
+    'dom_metric',
+    'screenshot',
+    'header',
+    'cookie',
+    'bundle_match',
+    'cwv_metric',
+  ]),
+  summary: z.string().min(1),
+  selector: z.string().optional(),
+  requestUrl: z.string().optional(),
+  statusCode: z.number().int().optional(),
+  stackTrace: z.string().optional(),
+  artifactId: z.string().optional(),
+  boundingBox: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+    })
+    .optional(),
+});
+export type Evidence = z.infer<typeof EvidenceSchema>;
+
+export const IssueSchema = z.object({
+  id: z.string().min(1),
+  category: CategorySchema,
+  severity: SeveritySchema,
+  title: z.string().min(1),
+  description: z.string().min(1),
+  url: z.string().url(),
+  viewport: ViewportSchema.shape.name.optional(),
+  timestamp: z.string().datetime(),
+  /** 1.0 = deterministic browser measurement; < 1.0 = AI-assisted observation */
+  confidence: z.number().min(0).max(1),
+  source: z.enum(['deterministic', 'ai_grounded']),
+  evidence: z.array(EvidenceSchema).min(1),
+  suggestedFix: z.string().min(1),
+  copyFixPrompt: z.string().min(1),
+  sourceLocation: SourceLocationSchema.optional(),
+});
+export type Issue = z.infer<typeof IssueSchema>;
+
+export const CategoryScoreSchema = z.object({
+  category: CategorySchema,
+  /** null means Not Tested (missing measurements must never count as passing) */
+  score: z.number().min(0).max(100).nullable(),
+  weight: z.number().min(0).max(1),
+  status: z.enum(['measured', 'partial', 'not_tested']),
+  notes: z.string().optional(),
+});
+export type CategoryScore = z.infer<typeof CategoryScoreSchema>;
+
+export const ArtifactSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(['screenshot_webp', 'har_summary', 'dom_snapshot', 'report_json']),
+  storageKey: z.string().min(1),
+  viewport: ViewportSchema.shape.name.optional(),
+  expiresAt: z.string().datetime(),
+});
+export type Artifact = z.infer<typeof ArtifactSchema>;
+
+export const AuditReportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  runId: z.string().min(1),
+  projectId: z.string().min(1).optional(),
+  targetUrl: AuditUrlSchema,
+  executionMode: ExecutionModeSchema,
+  status: RunStatusSchema,
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime().optional(),
+  overallScore: z.number().min(0).max(100).nullable(),
+  scoreCapApplied: z.string().optional(),
+  categoryScores: z.array(CategoryScoreSchema),
+  issues: z.array(IssueSchema),
+  artifacts: z.array(ArtifactSchema),
+  summary: z.string().optional(),
+});
+export type AuditReport = z.infer<typeof AuditReportSchema>;
+
+/** Official Probe v1.0 scoring weights (must sum to 1.0) */
+export const SCORING_WEIGHTS: Record<Category, number> = {
+  reliability: 0.3,
+  ui_ux: 0.25,
+  performance: 0.2,
+  security: 0.15,
+  seo_a11y: 0.1,
+};
+export * from './url-guard.js';

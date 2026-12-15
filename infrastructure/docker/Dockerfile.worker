@@ -1,0 +1,21 @@
+# Isolated Probe Playwright Worker
+# Run with strict memory/CPU caps and egress-filtered network (SSRF protection).
+FROM mcr.microsoft.com/playwright:v1.51.0-noble AS runner
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+COPY packages ./packages
+COPY apps/worker ./apps/worker
+
+RUN npm ci --omit=dev --ignore-scripts
+RUN npm run build --workspace=@probe/schemas \
+ && npm run build --workspace=@probe/runner \
+ && npm run build --workspace=@probe/scoring \
+ && npm run build --workspace=@probe/ai \
+ && npm run build --workspace=@probe/worker
+
+USER pwuser
+
+CMD ["node", "apps/worker/dist/index.js"]

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>probe — Brand Identity Board</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 48px 32px 96px;
+      font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+      background: #FFFFFF;
+      color: #0A0A0A;
+      max-width: 1200px;
+      margin-inline: auto;
+    }
+    h1 { font-size: 32px; letter-spacing: -0.03em; margin: 0 0 8px; }
+    h2 { font-size: 18px; letter-spacing: -0.02em; margin: 48px 0 16px; border-top: 1px solid #E5E5E5; padding-top: 24px; }
+    .meta { color: #525252; font-size: 14px; margin-bottom: 32px; }
+    .sheet { width: 100%; border: 1px solid #E5E5E5; display: block; background: #FFF; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+    .card { border: 1px solid #E5E5E5; padding: 20px; }
+    .card h3 { margin: 0 0 16px; font-size: 15px; }
+    .row { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    .box { border: 1px solid #E5E5E5; padding: 8px; display: inline-flex; align-items: center; justify-content: center; }
+    .box.dark { background: #000; border-color: #000; }
+    .wordmark { width: 100%; max-width: 280px; border: 1px solid #E5E5E5; }
+    .winner { border: 2px solid #000; }
+    .badge { display: inline-block; font-size: 11px; font-weight: 600; background: #000; color: #FFF; padding: 3px 8px; margin-left: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .label { font-size: 11px; color: #525252; font-family: ui-monospace, SFMono-Regular, monospace; }
+  </style>
+</head>
+<body>
+  <h1>probe — Brand Identity Contact Sheet & Finalists</h1>
+  <p class="meta">Flat vector • Pure black & white • Zero gradients, glows, or clichés • Tested down to 16×16 pixels</p>
+
+  <h2>Phase 4 — 12-Symbol Contact Sheet (01–12)</h2>
+  <img class="sheet" src="./contact-sheet-12.svg" alt="12 probe logo symbols contact sheet" />
+
+  <h2>Phase 5 — Top 3 Finalists (Refined Lockups & 16×16 Test)</h2>
+  <div class="grid">
+    <div class="card winner">
+      <h3>01 • The Fault Line <span class="badge">Winner</span></h3>
+      <div class="row">
+        <span class="box"><img src="./finalists/01-fault-line/symbol-black.svg" width="72" height="72" alt="Fault Line black" /></span>
+        <span class="box dark"><img src="./finalists/01-fault-line/symbol-white.svg" width="72" height="72" alt="Fault Line white" /></span>
+        <img src="./finalists/01-fault-line/app-icon.svg" width="72" height="72" alt="Fault Line app icon" />
+      </div>
+      <div class="row">
+        <img class="wordmark" src="./finalists/01-fault-line/wordmark-black.svg" alt="probe wordmark" />
+      </div>
+      <div class="row">
+        <span class="box"><img src="./finalists/01-fault-line/favicon-16.svg" width="16" height="16" alt="16px favicon" /></span>
+        <span class="label">16×16 favicon test</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>02 • The Caliper</h3>
+      <div class="row">
+        <span class="box"><img src="./finalists/02-caliper/symbol-black.svg" width="72" height="72" alt="Caliper black" /></span>
+        <span class="box dark"><img src="./finalists/02-caliper/symbol-white.svg" width="72" height="72" alt="Caliper white" /></span>
+        <img src="./finalists/02-caliper/app-icon.svg" width="72" height="72" alt="Caliper app icon" />
+      </div>
+      <div class="row">
+        <img class="wordmark" src="./finalists/02-caliper/wordmark-black.svg" alt="probe wordmark" />
+      </div>
+      <div class="row">
+        <span class="box"><img src="./finalists/02-caliper/favicon-16.svg" width="16" height="16" alt="16px favicon" /></span>
+        <span class="label">16×16 favicon test</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>03 • The Notch</h3>
+      <div class="row">
+        <span class="box"><img src="./finalists/03-notch/symbol-black.svg" width="72" height="72" alt="Notch black" /></span>
+        <span class="box dark"><img src="./finalists/03-notch/symbol-white.svg" width="72" height="72" alt="Notch white" /></span>
+        <img src="./finalists/03-notch/app-icon.svg" width="72" height="72" alt="Notch app icon" />
+      </div>
+      <div class="row">
+        <img class="wordmark" src="./finalists/03-notch/wordmark-black.svg" alt="probe wordmark" />
+      </div>
+      <div class="row">
+        <span class="box"><img src="./finalists/03-notch/favicon-16.svg" width="16" height="16" alt="16px favicon" /></span>
+        <span class="label">16×16 favicon test</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

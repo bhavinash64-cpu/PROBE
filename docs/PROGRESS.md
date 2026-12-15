@@ -1,0 +1,147 @@
+# Probe — Progress Log
+
+## 2026-12-14 — Session 2 (Official Logo, `versions/lovable-v2` Audit & 11-Day Launch Plan)
+### Completed
+- Verified uploaded official **Probe™** logo at `brand/LOGOS.png` (broken-ring aperture + light-beam core mark, dark & light app icons, tagline *"Find what breaks before your users do."*, flow bar `Scan | Analyze | Fix | Ship Confidently`).
+- Inspected `versions/`:
+  - `Probe-windows(lovable-v1)` (earlier TanStack Start prototype)
+  - `Probe-windows(lovable-v2)` (full React 19 + TypeScript + Tailwind v4 + shadcn/ui + Electron UI prototype — **selected as our UI source to migrate to Next.js App Router**)
+  - `Probe-windows(lovable-v3)` (compiled Electron Windows build)
+- Created complete **11-Day Birthday Launch Plan (Dec 15 → Dec 26, 2026)** in [LAUNCH_PLAN_DEC26.md](./LAUNCH_PLAN_DEC26.md) with 10–11 phases + daily test gates per day.
+
+### Blockers Remaining Before Day 1 Execution
+1. Install Node.js 22 LTS on this machine (`node.cmd` points to missing runtime).
+2. Rename `TESTING` → `probe` after closing IDE folder.
+
+## 2026-12-14 — Session 1 (Foundation & Visual Planning)
+- Created interactive **FigJam Board** at https://www.figma.com/board/cTTNkG8m3jawojCD44dDWS.
+- Created founding documentation suite under `docs/` (`PRD.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`, `SECURITY.md`, `BACKLOG.md`, `PROGRESS.md`, `WEEKLY_REPORT.md`, `RESEARCH.md`).
+- Scaffolded Phase 0 monorepo config (`package.json`, `tsconfig.base.json`, `.env.example`, `.gitignore`) and `packages/schemas`.
+- Completed Brand Identity exploration & vector SVG contact sheet under `brand/`.
+
+### Day 1 Test Gate — PASSED (2026-12-14)
+- Installed **Node.js `v26.15.0`** (LTS) via `winget` (`OpenJS.NodeJS.LTS`).
+- Ran `git init` in workspace.
+- Scaffolded `apps/web` (`@probe/web`) on **Next.js 15.5.29 App Router + React 19 + TypeScript + Tailwind v4**.
+- Copied all **46 `shadcn/ui` components**, `use-mobile.tsx`, `utils.ts`, and `public/*` assets from `versions/Probe-windows(lovable-v2)`.
+- Integrated official **Probe™** logo (`brand/LOGOS.png` → `apps/web/public/brand/logo.png` + `src/components/probe/logo.tsx`).
+- Installed 6 missing `shadcn/ui` peer packages and fixed `react-day-picker` v9 `month_grid` key in `calendar.tsx`.
+- **Verified Green:**
+  - `npm.cmd run build --workspace=@probe/schemas` → exit 0
+  - `npm.cmd run typecheck` → exit 0 (0 errors in `@probe/web` and `@probe/schemas`)
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (`✓ Compiled successfully in 3.4s`: `/`, `/_not-found`, `/api/health`)
+
+### Day 2 Test Gate — PASSED (2026-12-15)
+- Removed **all** `lovable` references (skipped `lovable-error-reporting.ts` & `__root.tsx`; verified 0 matches inside `apps/web`).
+- Ported full `versions/Probe-windows(lovable-v2)` UI onto **Next.js 15.5.29 App Router + TypeScript + Tailwind v4 (`oklch` design system)**:
+  - All `lib/probe/*` helpers & `queries.ts` (`@tanstack/react-query`)
+  - All `components/probe/*`, `landing/*`, and `workbench/*` (keeping custom official **Probe™** `logo.tsx`!)
+  - Replaced all `@tanstack/react-router` usage with `next/link` & `next/navigation`
+  - Built all **9 routes** + workbench `app/layout.tsx` (`/`, `/app`, `/app/new-scan`, `/app/live`, `/app/reports/[scanId]`, `/app/history`, `/app/projects`, `/app/cli`, `/app/settings`)
+- **Verified Green:**
+  - `npm.cmd run typecheck` → exit 0 (0 errors in `@probe/web` and `@probe/schemas`)
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (`✓ Generating static pages (12/12)`)
+
+### Day 3 Test Gate — PASSED (2026-12-15)
+- Added SSRF-safe URL validator `packages/schemas/src/url-guard.ts` (blocks non-HTTP(S), credentials, loopback, RFC1918, link-local/metadata, CGNAT, IPv6 private ranges) + Vitest suite (`url-guard.test.ts`).
+- Scaffolded `packages/database` (`@probe/database`) with **Drizzle ORM + Neon Serverless PostgreSQL** covering all 6 PRD tables (`users`, `projects`, `runs`, `issues`, `artifacts`, `usage`) + `drizzle.config.ts`.
+- Implemented all core REST + SSE API routes in `apps/web/src/app/api/*`:
+  - `POST /api/runs` (rate-limited + Zod + SSRF-guarded)
+  - `GET /api/runs/[id]` • `GET /api/runs/[id]/report` • `POST /api/runs/[id]/cancel` • `POST /api/runs/[id]/retry`
+  - `GET /api/runs/[id]/events` (live `text/event-stream` SSE endpoint)
+  - `GET /api/projects` • `POST /api/projects` • `GET /api/projects/[id]/runs`
+- **Verified Green:**
+  - `npm.cmd run build --workspace=@probe/schemas` & `@probe/database` → exit 0
+  - `npm.cmd run test --workspace=@probe/schemas` → **7/7 Vitest tests passed (17ms)**
+  - `npm.cmd run typecheck` (all 3 workspaces) → exit 0 (0 errors)
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (`14/14` pages + 9 API routes)
+
+### Day 4 (+ Day 5 Core Detectors) Test Gate — PASSED (2026-12-15)
+- Built `packages/runner` (`@probe/runner`) — shared Playwright testing engine for both Cloud Workers and Localhost CLI:
+  - `src/types.ts` — full strongly typed `ScanOptions`, `RawScanEvidence`, `NetworkRecord`, `ViewportMetrics`, `SeoMetrics`, `PerformanceMetrics`, `HeaderFinding`, `SecretFinding`.
+  - `src/detectors.ts` — Safe Mode destructive-action blocklist, React/Next hydration error detector, anti-bot/CAPTCHA interstitial early-exit detector, passive security header auditor, redacted client-secret scanner (distinguishing `private_secret` vs `public_client_key`).
+  - `src/scanner.ts` — real Playwright runner (`runProbeScan`) with pre-navigation listeners, SPA DOM stability helper, `DELETE`/`PUT`/`PATCH` blocking in Safe Mode, multi-viewport metrics/screenshots (`1440×900`, `768×1024`, `390×844`), Core Web Vitals (`LCP`/`CLS`/`TTFB`), SEO audit, cookie flags, mixed content, source maps, and bounded Safe Mode exploration.
+  - `src/detectors.test.ts` — Vitest unit test suite.
+- **Verified Green:**
+  - `npm.cmd run build --workspace=@probe/runner` → exit 0
+  - `npm.cmd run test --workspace=@probe/runner` → **5/5 Vitest tests passed (26ms)**
+  - `npm.cmd run typecheck` (all 4 workspaces: `@probe/web`, `@probe/database`, `@probe/runner`, `@probe/schemas`) → exit 0 (0 errors)
+
+### Day 6 Test Gate — PASSED (2026-12-15)
+- Built `packages/scoring` (`@probe/scoring`):
+  - Evidence-backed normalization from `RawScanEvidence` → `AuditReport`.
+  - Cross-module deduplication, `buildCopyFixPrompt()` (Cursor/Antigravity/Claude ready), weighted scoring (`30/25/20/15/10`), `not_tested` integrity rule, hard penalty cap (`59`) for critical security exposures / uncaught crashes / `5xx`, and `confidence >= 0.75` AI gate.
+  - `src/scoring.test.ts` — Vitest suite.
+- Built `packages/ai` (`@probe/ai`):
+  - Official `@google/genai` SDK wrapper (`analyzeScreenshotWithGemini`) with DOM-grounded prompting, strict Zod JSON validation, `>= 0.75` confidence filtering, token usage accounting, and safe skip when `GEMINI_API_KEY` is unset.
+- **Verified Green:**
+  - `npm.cmd run build --workspace=@probe/scoring` & `@probe/ai` → exit 0
+  - `npm.cmd run test` → **17/17 Vitest tests passed** (`@probe/runner` 5/5, `@probe/schemas` 7/7, `@probe/scoring` 5/5)
+  - `npm.cmd run typecheck` (all 6 workspaces) → exit 0 (0 errors)
+
+### Day 7 & Day 8 Test Gate — PASSED (2026-12-15)
+- Built `packages/cli` (`@probe/cli`):
+  - `bin: probe` running shared `@probe/runner` + `@probe/scoring` locally with zero tunnels.
+  - Flags: `--local-only` (zero telemetry), `--output <file.json>`, `--fail-on <critical|warning|none>`.
+- Built `apps/worker` (`@probe/worker`) + `infrastructure/docker/Dockerfile.worker`:
+  - Full `executeProbeJob()` pipeline wiring `@probe/runner` + `@probe/ai` (`@google/genai`) + `@probe/scoring`.
+  - Isolated Playwright Docker image (`USER pwuser`).
+- **Verified Green:**
+  - `npm.cmd run build --workspace=@probe/cli` & `@probe/worker` → exit 0
+  - `node packages/cli/dist/index.js --help` → exit 0
+  - `node apps/worker/dist/index.js` → `{"service":"probe-worker","status":"ready","redisConfigured":false,"geminiConfigured":false}`
+  - `npm.cmd run typecheck` (all **8 workspaces**) → exit 0 (0 errors)
+
+### First Real End-to-End Dogfood Audit — PASSED (2026-12-15)
+- Downloaded Playwright Chromium `160.0.8195.19` + headless shell.
+- Started live production `@probe/web` on `http://localhost:3100` (`/api/health` → `{"ok":true,"service":"probe-web"}`).
+- Executed **`node packages/cli/dist/index.js scan http://localhost:3100 --local-only --output probe-self-audit.json`**.
+- **Real Results (`CLI_EXIT=0`, `16.4s`):**
+  - **Overall Score: `96 / 100`** (`reliability 100`, `ui_ux 97`, `performance 100`, `security 81`, `seo_a11y 100`)
+  - **5 real issues caught:** 6 small tap targets (`<44px`) on mobile, missing `Content-Security-Policy`, missing `X-Frame-Options`, missing `X-Content-Type-Options`, missing `Referrer-Policy`.
+  - Saved full JSON report to `probe-self-audit.json`.
+
+### First Real Before/After Fix Verification — `96 → 100` (2026-12-15)
+- Added `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: strict-origin-when-cross-origin` in `apps/web/next.config.ts`.
+- Enlarged mobile tap targets (`min-h-11` / `44px`) in `apps/web/src/app/page.tsx`.
+- Rebuilt `@probe/web` (`14/14` pages clean) and re-ran `probe scan http://localhost:3100 --local-only --output probe-self-audit-after.json`.
+- **Verified Jump (`14.2s`):**
+  - Overall: **`96 → 100 / 100`**
+  - Issues: **`5 → 0`**
+  - Security: **`81 → 100`** • UI/UX: **`97 → 100`** • Reliability: `100` • Performance: `100` • SEO/A11y: `100`
+
+### Launch Readiness Pack — PASSED (2026-12-15)
+- Added trust & compliance pages in `@probe/web`: `/privacy`, `/terms`, `/bot` (`ProbeQA-Bot/1.0` transparency + opt-out) and linked them in the landing footer.
+- Created `docs/LAUNCH_KIT_DEC26.md` (X/Twitter launch thread, Show HN draft, Reddit draft, 45s demo shot list anchored on verified `96 → 100` self-audit).
+- **Verified Green:**
+  - `npm.cmd run typecheck` (all **8 workspaces**) → exit 0 (0 errors)
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (**17/17 pages + 9 API/SSE routes**)
+
+### Neon PostgreSQL Live Wiring & E2E Proof — PASSED (2026-12-15)
+- Stored pooled `DATABASE_URL`, direct `DATABASE_URL_UNPOOLED`, `NEON_REST_URL`, `GEMINI_API_KEY`, and `OPENROUTER_API_KEY` inside git-ignored `.env.local` and `apps/web/.env.local`.
+- Updated `packages/database/drizzle.config.ts` to use `DATABASE_URL_UNPOOLED` for migrations (per `neon-postgres` skill).
+- Pushed schema live to Neon (`drizzle-kit push --force` → `[✓] Changes applied`).
+- Wired `@probe/database` into `@probe/web` (`store.ts`, `/api/health`, `/api/runs`, `/api/runs/[id]`, `/api/runs/[id]/report`, `/api/runs/[id]/cancel`, `/api/runs/[id]/retry`, `/api/runs/[id]/events`, `/api/projects`, `/api/projects/[id]/runs`).
+- **Verified Green End-to-End:**
+  - `typecheck` (0 errors) + `next build` (`17/17` pages)
+  - `GET /api/health` → `database: "connected"`, `geminiConfigured: true`, `openRouterConfigured: true`
+  - `POST /api/runs` → `storage: "neon_postgres"` (`run_f1d9c774783d2c2f`)
+  - `GET /api/runs/[id]` → read back live from Neon
+  - `POST /api/runs/[id]/cancel` → persisted `status: "cancelled"` in Neon
+  - `GET /api/projects` → `example.com` persisted in Neon
+  - `POST /api/runs` (`169.254.169.254`) → `SSRF_CHECK: BLOCKED (400)`
+
+### CLI Telemetry → Neon PostgreSQL Round-Trip — PASSED (2026-12-15)
+- Added `GET /api/runs` (`listAllRuns`) and `POST /api/cli/telemetry` (`saveCompletedReport` with strict `AuditReportSchema` validation) backed by Neon PostgreSQL.
+- **Verified Green (`10.6s` compile, `18/18` pages):**
+  - `TELEMETRY_UPLOAD`: `storage=neon_postgres runId=cli_cd3184b50a47 score=100 reportUrl=/app/reports/cli_cd3184b50a47`
+  - `LIST_RUNS`: `storage=neon_postgres count=2`
+  - `READ_REPORT`: `score=100 status=completed target=http://localhost:3100/`
+
+### One-Command CLI → Neon → Live Web Report — PASSED (2026-12-15)
+- Added `--upload <apiBaseUrl>` to `packages/cli/src/index.ts`.
+- Wired `apps/web/src/app/app/reports/[scanId]/page.tsx` to load live `cli_*` / `run_*` reports directly from Neon via `GET /api/runs/[id]/report` with one-click **Copy Fix Prompt**.
+- **Verified Green End-to-End:**
+  - `typecheck` (all **8 workspaces**) → exit 0 (0 errors)
+  - `next build` → exit 0 (`18/18` pages + `10` API/SSE routes)
+  - `probe scan http://localhost:3100 --upload http://localhost:3100` → **`Overall Score: 100/100`** → **`Uploaded (neon_postgres) → http://localhost:3100/app/reports/cli_55bbda005849`**

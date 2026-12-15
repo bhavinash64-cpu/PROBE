@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 88" width="360" height="88">
+  <rect width="360" height="88" fill="#FFFFFF"/>
+  <g transform="translate(16,12) scale(0.5)">
+    <path d="M22,16 H108 V82 H60 V114 H22 Z" fill="#000000"/>
+    <rect x="60" y="38" width="24" height="22" fill="#FFFFFF"/>
+  </g>
+  <text x="94" y="61" font-family="Inter, Geist, Helvetica Neue, Arial, sans-serif" font-size="52" font-weight="600" letter-spacing="-2.4" fill="#000000">probe</text>
+</svg>

@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { ExecutionModeSchema, validateTargetUrl } from '@probe/schemas';
+import { checkRateLimit, createRun, isDbConfigured, listAllRuns } from '@/lib/server/store';
+
+export const runtime = 'nodejs';
+
+export async function GET() {
+  return NextResponse.json({
+    runs: await listAllRuns(),
+    storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev',
+  });
+}
+
+const CreateRunBodySchema = z.object({
+  url: z.string().min(1),
+  executionMode: ExecutionModeSchema.optional().default('safe_cloud'),
+});
+
+export async function POST(req: NextRequest) {
+  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  if (!checkRateLimit(`runs:${clientIp}`, 20, 60_000)) {
+    return NextResponse.json(
+      { error: 'RATE_LIMITED', message: 'Too many scan requests. Try again shortly.' },
+      { status: 429 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
+  }
+
+  const parsed = CreateRunBodySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'VALIDATION_ERROR', message: 'Missing or invalid url.', issues: parsed.error.issues },
+      { status: 400 }
+    );
+  }
+
+  const urlCheck = validateTargetUrl(parsed.data.url, parsed.data.executionMode);
+  if (!urlCheck.ok) {
+    return NextResponse.json({ error: urlCheck.code, message: urlCheck.message }, { status: 400 });
+  }
+
+  const run = await createRun(urlCheck.url, parsed.data.executionMode);
+  return NextResponse.json(
+    { run, storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev' },
+    { status: 201 }
+  );
+}

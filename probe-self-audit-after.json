@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0",
+  "runId": "cli_cd3184b50a47",
+  "targetUrl": "http://localhost:3100/",
+  "executionMode": "local_only",
+  "status": "completed",
+  "startedAt": "2026-12-15T00:25:50.956Z",
+  "completedAt": "2026-12-15T00:26:05.202Z",
+  "overallScore": 100,
+  "categoryScores": [
+    {
+      "category": "reliability",
+      "score": 100,
+      "weight": 0.3,
+      "status": "measured"
+    },
+    {
+      "category": "ui_ux",
+      "score": 100,
+      "weight": 0.25,
+      "status": "measured"
+    },
+    {
+      "category": "performance",
+      "score": 100,
+      "weight": 0.2,
+      "status": "measured"
+    },
+    {
+      "category": "security",
+      "score": 100,
+      "weight": 0.15,
+      "status": "measured"
+    },
+    {
+      "category": "seo_a11y",
+      "score": 100,
+      "weight": 0.1,
+      "status": "measured"
+    }
+  ],
+  "issues": [],
+  "artifacts": [],
+  "summary": "Found 0 deduplicated issue(s) across 5 measured categories."
+}
