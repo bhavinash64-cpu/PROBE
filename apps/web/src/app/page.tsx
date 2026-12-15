@@ -5,7 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, Terminal, Globe, ArrowRight, Activity, Wrench, CheckCircle2 } from 'lucide-react';
 import { ProbeLogo } from '@/components/probe/logo';
+import { LiveScanDemo } from '@/components/probe/landing/live-scan-demo';
+import { ScrollStory } from '@/components/probe/landing/scroll-story';
+import { FeatureBento } from '@/components/probe/landing/bento';
+import { CheckMatrix } from '@/components/probe/landing/check-matrix';
 import { DesktopShowcase } from '@/components/probe/landing/desktop-showcase';
+import { TerminalDemo } from '@/components/probe/terminal-demo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -39,9 +44,9 @@ export default function HomePage() {
             <a href="#workflow" className="hidden sm:inline-flex min-h-11 items-center hover:text-foreground transition-colors">
               Workflow
             </a>
-            <Link href="/app/cli" className="hidden sm:inline-flex min-h-11 items-center hover:text-foreground transition-colors">
+            <a href="#cli" className="hidden sm:inline-flex min-h-11 items-center hover:text-foreground transition-colors">
               CLI
-            </Link>
+            </a>
             <Link href="/app" className="inline-flex min-h-11 items-center px-2 hover:text-foreground transition-colors">
               Workspace
             </Link>
@@ -118,9 +123,9 @@ export default function HomePage() {
             ) : (
               <div className="rounded-lg border border-border bg-card p-4 text-left font-mono text-sm flex items-center justify-between gap-3">
                 <code className="truncate text-foreground">
-                  $ npx probe http://localhost:3000 --repo .
+                  $ probe scan http://localhost:3000 --local-only
                 </code>
-                <Button asChild size="sm" variant="outline">
+                <Button asChild size="sm" variant="outline" className="min-h-11">
                   <Link href="/app/cli">Setup CLI</Link>
                 </Button>
               </div>
@@ -149,9 +154,45 @@ export default function HomePage() {
               </div>
             ))}
           </div>
+
+          {/* Interactive Hero Preview */}
+          <div className="relative mt-16 max-w-5xl mx-auto">
+            <LiveScanDemo />
+          </div>
         </section>
 
+        <ScrollStory />
+        <FeatureBento />
+        <CheckMatrix />
         <DesktopShowcase />
+
+        {/* CLI Terminal Section */}
+        <section id="cli" className="border-t border-border px-6 py-24">
+          <div className="max-w-5xl mx-auto grid gap-10 lg:grid-cols-2 items-center">
+            <div className="space-y-4">
+              <p className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-primary">
+                <span className="h-px w-6 bg-brand" /> Localhost CLI
+              </p>
+              <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight">
+                Audit localhost with zero tunnels.
+              </h2>
+              <p className="text-muted-foreground leading-relaxed">
+                Run Probe directly on your machine against <code>localhost:3000</code> or <code>5173</code>. Keep everything offline with <code>--local-only</code> or upload straight to a shareable report with <code>--upload</code>.
+              </p>
+              <div className="pt-2 flex flex-wrap gap-3">
+                <Button asChild size="lg" className="min-h-11">
+                  <Link href="/app/cli">
+                    CLI Documentation <ArrowRight className="size-4" />
+                  </Link>
+                </Button>
+                <Button asChild size="lg" variant="outline" className="min-h-11">
+                  <Link href="/app">Open Workspace</Link>
+                </Button>
+              </div>
+            </div>
+            <TerminalDemo />
+          </div>
+        </section>
       </main>
 
       {/* Footer */}
@@ -159,9 +200,9 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>Probe™ — Independent developer-tools SaaS • Find what breaks before your users do.</span>
           <div className="flex items-center gap-5">
-            <Link href="/privacy" className="hover:text-foreground transition-colors">Privacy</Link>
-            <Link href="/terms" className="hover:text-foreground transition-colors">Terms</Link>
-            <Link href="/bot" className="hover:text-foreground transition-colors font-mono text-[11px]">ProbeQA-Bot</Link>
+            <Link href="/privacy" className="inline-flex min-h-11 items-center hover:text-foreground transition-colors">Privacy</Link>
+            <Link href="/terms" className="inline-flex min-h-11 items-center hover:text-foreground transition-colors">Terms</Link>
+            <Link href="/bot" className="inline-flex min-h-11 items-center hover:text-foreground transition-colors font-mono text-[11px]">ProbeQA-Bot</Link>
           </div>
         </div>
       </footer>
