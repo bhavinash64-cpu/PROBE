@@ -1,0 +1,17 @@
+node_modules
+.git
+.next
+dist
+dist-win
+coverage
+*.tsbuildinfo
+*.log
+.env
+.env.*
+playwright-report
+test-results
+versions
+temp(reference) delete at last
+apps/desktop/src
+apps/desktop/out
+apps/desktop/build

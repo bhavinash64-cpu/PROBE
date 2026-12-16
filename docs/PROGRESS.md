@@ -259,3 +259,9 @@
 - **Verified Green:**
   - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed (`@probe/runner` E2E explicitly verified `Active Tab`, `Toggle Style`, and `Jump Down` scroll button are not falsely flagged while `Broken Save Button` is still caught).
   - Re-running `node packages/cli/dist/index.js scan https://portfoliobhavinash.vercel.app --no-ai` jumped cleanly from `79/100` (`7` dead-button false positives) to **88 / 100** (`reliability 80`, `30.9s`, zero duplicate section/navbar clicks).
+
+### Cloud Run & Vercel Deployment Build Hardening (PR `feat/windows-desktop-and-code-review` — 2026-12-16)
+- **Root `.dockerignore`:** Added `.dockerignore` excluding `node_modules`, `.next`, `dist`, `dist-win` (Windows installer binary), `.git`, and `.env*` files so `gcloud builds submit` never uploads local secrets or ~1GB+ build caches.
+- **Multi-stage Worker Image (`infrastructure/docker/Dockerfile.worker`):** Replaced single-stage `npm ci --omit=dev && npm run build` (which lacked `typescript`) with a Node 22 builder stage compiling `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/ai`, and `@probe/worker` into `dist/`, followed by a lean `mcr.microsoft.com/playwright:v1.51.0-noble` runtime stage scoped via `--workspace` flags and non-root `USER pwuser`.
+- **Docker Web & Vercel Monorepo Build (`infrastructure/docker/Dockerfile.web`, `apps/web/vercel.json`):** Scoped `Dockerfile.web` workspace installs (skipping Electron `@probe/desktop`) and added `vercel.json` `buildCommand` to pre-compile the 7 workspace packages before `next build`.
+- **Verified Green:** Executed exact `apps/web/vercel.json` monorepo build + `next build` (**31 routes**), `10/10` workspaces `typecheck`, and **38/38** Vitest tests after final edit.

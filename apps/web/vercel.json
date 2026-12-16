@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "buildCommand": "cd ../.. && npm run build --workspace=@probe/schemas --workspace=@probe/database --workspace=@probe/runner --workspace=@probe/ai --workspace=@probe/scoring --workspace=@probe/reviewer --workspace=@probe/worker && npm run build --workspace=@probe/web",
   "functions": {
     "src/app/api/runs/**": {
       "maxDuration": 60
