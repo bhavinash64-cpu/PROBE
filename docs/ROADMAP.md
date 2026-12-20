@@ -51,16 +51,19 @@
 - [x] Copy Fix Prompt generator (`buildCopyFixPrompt`) & button inside `/app/reports/[scanId]`
 - [x] Before/After run comparison modal (`/app/history` 2-run score delta)
 - [x] Shareable `/app/reports/[scanId]` URLs
+- [x] Public read-only viral scorecard (`/r/[scanId]`) & dynamic Shields-style README badge (`GET /api/runs/[id]/badge.svg`)
+- [x] One-click **Copy All Fixes** master prompt in Reports & Code Review (`/app/reports/[scanId]`, `/app/code-review`)
+- [x] GitHub public repository/file Code Review (`reviewGitHubTarget`, `POST /api/code-review` `github` mode, `/app/code-review` GitHub tab) & drop-in GitHub Actions PR gate workflow (`/app/cli`)
 - [x] Local repository source mapping (`--repo <dir>` read-only correlation + `.env` exclusion)
 - [x] CLI `--patch-out <file.patch>` unified diff export & developer-approved `--apply` (`applyProposalsWithApproval` requiring explicit TTY `[y/N]` confirmation)
 - [x] Per-issue resolved vs regressed diff (`GET /api/runs/compare` + `/app/history` Compare dialog)
-- [ ] Side-by-side screenshot diff comparison slider in UI
+- [x] Side-by-side screenshot diff comparison slider in UI (`GET /api/runs/compare` `screenshotPairs` + draggable Desktop/Tablet/Mobile diff slider in `/app/history`)
 
 ## Phase 6 — Hardening & Operations (Application Hardening Complete; External Infra Pending)
 - [x] Worker service (`apps/worker`) with `BoundedWorkerPool` concurrency limiting, `SIGINT`/`SIGTERM` shutdown, `estimateAuditCostUsd`, 3 Vitest tests, & `Dockerfile.worker`
 - [x] In-memory rate limiting (`20 req/min` on `POST /api/runs`) & SSRF URL validator tested
 - [x] Async DNS rebinding SSRF guard (`resolveAndValidateTargetUrl`) + Playwright `page.route` sub-request & redirect egress firewall + hard `timeoutMs` watchdog
-- [x] Application-layer bounded worker pool (`dispatchCloudRun` max 3 concurrent browsers) & Neon expired-artifact TTL cleanup (`purgeExpiredArtifacts` + `DELETE /api/runs/[id]`); external Redis + hosted container deployment pending
+- [x] Application-layer bounded worker pool (`dispatchCloudRun` max 3 concurrent browsers) + isolated remote HTTP/NDJSON worker service (`startWorkerHttpServer` + `PROBE_WORKER_URL` dispatch + `vercel.json` + `docker-compose.yml`) & Neon expired-artifact TTL cleanup (`purgeExpiredArtifacts` + `DELETE /api/runs/[id]`)
 - [x] Neon screenshot persistence + TTL expiry cleanup (`expiresAt < NOW()`); external Cloudflare R2 bucket swap optional post-beta
 - [x] Per-run token/compute logging into Neon `usage` table + `estimatedCostUsd` telemetry on `/api/health`
 

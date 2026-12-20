@@ -2,16 +2,45 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } f
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { reviewSourceDirectory } from '@probe/reviewer';
 import { runProbeScan } from '@probe/runner';
 import { normalizeAndScore } from '@probe/scoring';
 import { validateTargetUrl } from '@probe/schemas';
 
 const _dirname =
-  typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+  typeof __dirname !== 'undefined' ? __dirname : path.resolve(process.cwd(), 'dist');
 const ASSETS_DIR = path.resolve(_dirname, '..', 'assets');
-const APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'http://localhost:3000/app';
+const DEFAULT_APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'http://localhost:3000/app';
+
+function getDesktopConfigPath(): string {
+  return path.join(app.getPath('userData'), 'probe-desktop.json');
+}
+
+function getConfiguredAppUrl(): string {
+  if (process.env.PROBE_DESKTOP_URL?.trim()) return process.env.PROBE_DESKTOP_URL.trim();
+  try {
+    const raw = fs.readFileSync(getDesktopConfigPath(), 'utf8');
+    const parsed = JSON.parse(raw) as { serverUrl?: string };
+    if (parsed.serverUrl && /^https?:\/\//i.test(parsed.serverUrl)) {
+      return parsed.serverUrl;
+    }
+  } catch {
+    // Use default localhost workspace URL
+  }
+  return DEFAULT_APP_URL;
+}
+
+function saveConfiguredAppUrl(nextUrl: string): string {
+  const normalized = new URL(nextUrl);
+  if (normalized.protocol !== 'http:' && normalized.protocol !== 'https:') {
+    throw new Error('Only http:// or https:// URLs are supported.');
+  }
+  const clean = normalized.toString().replace(/\/$/, '');
+  const target = clean.endsWith('/app') ? clean : `${clean}/app`;
+  fs.mkdirSync(path.dirname(getDesktopConfigPath()), { recursive: true });
+  fs.writeFileSync(getDesktopConfigPath(), JSON.stringify({ serverUrl: target }, null, 2), 'utf8');
+  return target;
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -108,22 +137,16 @@ function createWindow(): void {
   win.once('ready-to-show', reveal);
   setTimeout(reveal, 10_000);
 
-  win.webContents.on('did-fail-load', async () => {
-    await win.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(`
-        <body style="font-family:system-ui;background:#F7F8FA;color:#171B25;display:grid;place-items:center;height:100vh;margin:0;">
-          <div style="background:#fff;border:1px solid #E4E7EC;border-radius:12px;padding:28px;max-width:440px;text-align:center;">
-            <h2 style="margin:0 0 8px;">Probe Web Engine Offline</h2>
-            <p style="font-size:13px;color:#667085;margin:0 0 18px;">Start Probe server at ${APP_URL} or set PROBE_DESKTOP_URL, then click Retry.</p>
-            <button onclick="location.href='${APP_URL}'" style="background:#4E5BFF;color:#fff;border:0;border-radius:8px;padding:9px 18px;font-weight:600;cursor:pointer;">Retry Connection</button>
-          </div>
-        </body>
-      `)}`
-    );
+  win.webContents.on('did-fail-load', async (_e, _code, _desc, validatedURL) => {
+    if (!validatedURL.startsWith('http')) return;
+    const studioPath = path.join(ASSETS_DIR, 'offline-studio.html');
+    if (fs.existsSync(studioPath)) {
+      await win.loadFile(studioPath);
+    }
     reveal();
   });
 
-  void win.loadURL(APP_URL);
+  void win.loadURL(getConfiguredAppUrl());
 }
 
 function registerIpcHandlers(): void {
@@ -133,6 +156,13 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     electronVersion: process.versions.electron,
   }));
+
+  ipcMain.handle('probe:get-server-url', () => getConfiguredAppUrl());
+
+  ipcMain.handle('probe:set-server-url', (_event, nextUrl: string) => {
+    const saved = saveConfiguredAppUrl(nextUrl);
+    return saved;
+  });
 
   ipcMain.handle('probe:pick-folder', async () => {
     const res = await dialog.showOpenDialog({
@@ -215,10 +245,20 @@ function setupTray(): void {
         },
       },
       {
-        label: 'Code Review',
+        label: 'Code Review (Connected)',
         click: () => {
           if (mainWindow && !mainWindow.isDestroyed()) {
-            void mainWindow.loadURL(`${new URL(APP_URL).origin}/app/code-review`);
+            void mainWindow.loadURL(`${new URL(getConfiguredAppUrl()).origin}/app/code-review`);
+            mainWindow.show();
+          }
+        },
+      },
+      {
+        label: 'Standalone Offline Studio',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            const studioPath = path.join(ASSETS_DIR, 'offline-studio.html');
+            if (fs.existsSync(studioPath)) void mainWindow.loadFile(studioPath);
             mainWindow.show();
           }
         },
@@ -239,7 +279,8 @@ app.setAsDefaultProtocolClient('probe');
 
 app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(new URL(APP_URL).origin)) {
+    const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
+    if (/^https?:\/\//i.test(url) && !url.startsWith(configuredOrigin)) {
       void shell.openExternal(url);
       return { action: 'deny' };
     }

@@ -1,20 +1,22 @@
 import { NextResponse } from 'next/server';
 import { estimateAuditCostUsd } from '@probe/worker';
-import { getUsageSummary, isDbConfigured, pingDatabase } from '@/lib/server/store';
+import { getUsageSummary, isDbConfigured } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
 export async function GET() {
   let dbStatus: 'connected' | 'not_configured' | 'error' = 'not_configured';
+  let usage: Awaited<ReturnType<typeof getUsageSummary>> | null = null;
   if (isDbConfigured()) {
     try {
-      await pingDatabase();
+      usage = await getUsageSummary();
       dbStatus = 'connected';
     } catch {
       dbStatus = 'error';
     }
+  } else {
+    usage = await getUsageSummary().catch(() => null);
   }
-  const usage = dbStatus === 'error' ? null : await getUsageSummary().catch(() => null);
   const estimatedCostUsd = usage
     ? estimateAuditCostUsd({
         durationMs: usage.totalComputeMs,

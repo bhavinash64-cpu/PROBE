@@ -47,15 +47,22 @@ export function DesktopShowcase() {
           <h2 className="mt-3 text-3xl font-semibold tracking-tight text-balance sm:text-5xl sm:leading-[1.08]">
             An agent workspace, <span className="text-gradient">in its own window.</span>
           </h2>
-          <p className="mt-4 text-base text-muted-foreground text-pretty sm:text-lg">Tell Probe what to check, watch its plan tick off, and open the report in a tab. On Mac and Windows.</p>
-          <div className="mt-7 flex justify-center">
+          <p className="mt-4 text-base text-muted-foreground text-pretty sm:text-lg">
+            Inspect localhost in our native Windows app, pick any local codebase for instant security &amp; bug review, or open any report in a tab.
+          </p>
+          <div className="mt-7 flex flex-wrap justify-center gap-3">
             <Magnetic>
               <Button asChild size="lg" className="active:scale-95">
                 <Link href="/app">
-                  Open the app <ArrowRight />
+                  Open workspace <ArrowRight />
                 </Link>
               </Button>
             </Magnetic>
+            <Button asChild size="lg" variant="outline" className="min-h-11">
+              <Link href="/app/code-review">
+                Code Reviewer
+              </Link>
+            </Button>
           </div>
         </Reveal>
 

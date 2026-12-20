@@ -1,4 +1,4 @@
-import type { ScanProgressEvent } from '@probe/runner';
+import type { AgentFindingEvent, ScanProgressEvent, SwarmAgentId, SwarmCursorPoint } from '@probe/runner';
 import { createWorkerPool, executeProbeJob, type ProbeWorkerJob, type ProbeWorkerResult } from '@probe/worker';
 import {
   saveArtifacts,
@@ -18,6 +18,9 @@ interface ActiveRunState {
   controller: AbortController;
   listeners: Set<(msg: LiveStreamMessage) => void>;
   recentActions: string[];
+  agentLogs: Partial<Record<SwarmAgentId, string[]>>;
+  agentFindings: Partial<Record<SwarmAgentId, AgentFindingEvent[]>>;
+  cursors: SwarmCursorPoint[];
   lastProgress: ScanProgressEvent | null;
   lastFrameBase64: string | null;
   terminal: LiveStreamMessage | null;
@@ -91,7 +94,10 @@ export function subscribeToLiveRun(
         data: {
           ...state.lastProgress,
           ...(state.lastFrameBase64 ? { screenshotBase64: state.lastFrameBase64 } : {}),
-          recentActions: state.recentActions.slice(-12),
+          cursors: state.cursors,
+          agentLogs: state.agentLogs,
+          agentFindings: state.agentFindings,
+          recentActions: state.recentActions.slice(-20),
         },
       });
     }
@@ -115,6 +121,59 @@ export function cancelCloudRun(runId: string): boolean {
   return true;
 }
 
+async function executeRemoteWorkerJob(
+  workerBaseUrl: string,
+  job: Omit<ProbeWorkerJob, 'signal' | 'onProgress'>,
+  signal: AbortSignal,
+  onProgress: (ev: ScanProgressEvent) => void
+): Promise<ProbeWorkerResult> {
+  const endpoint = `${workerBaseUrl.replace(/\/$/, '')}/execute`;
+  const secret = process.env.PROBE_WORKER_SECRET?.trim();
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    },
+    body: JSON.stringify(job),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`REMOTE_WORKER_HTTP_${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let finalResult: ProbeWorkerResult | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nlIdx = buf.indexOf('\n');
+    while (nlIdx >= 0) {
+      const line = buf.slice(0, nlIdx).trim();
+      buf = buf.slice(nlIdx + 1);
+      if (line) {
+        const msg = JSON.parse(line) as
+          | { type: 'progress'; event: ScanProgressEvent }
+          | { type: 'result'; result: ProbeWorkerResult }
+          | { type: 'error'; message: string };
+        if (msg.type === 'progress') onProgress(msg.event);
+        else if (msg.type === 'error') throw new Error(msg.message);
+        else if (msg.type === 'result') finalResult = msg.result;
+      }
+      nlIdx = buf.indexOf('\n');
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error('REMOTE_WORKER_NO_RESULT');
+  }
+  return finalResult;
+}
+
 export function dispatchCloudRun(
   run: StoredRun,
   options?: {
@@ -122,6 +181,7 @@ export function dispatchCloudRun(
     maxPages?: number;
     viewports?: Array<'desktop' | 'tablet' | 'mobile'>;
     skipAi?: boolean;
+    skipSecurity?: boolean;
     aiProvider?: 'auto' | 'openrouter' | 'nvidia';
     agentRole?: string;
   }
@@ -135,6 +195,9 @@ export function dispatchCloudRun(
     controller,
     listeners: new Set(),
     recentActions: [],
+    agentLogs: {},
+    agentFindings: {},
+    cursors: [],
     lastProgress: null,
     lastFrameBase64: null,
     terminal: null,
@@ -154,7 +217,7 @@ export function dispatchCloudRun(
         },
       });
 
-      const result = await getRunPool().enqueue({
+      const jobPayload: Omit<ProbeWorkerJob, 'signal' | 'onProgress'> = {
         runId: run.id,
         projectId: run.projectId,
         targetUrl: run.targetUrl,
@@ -163,27 +226,52 @@ export function dispatchCloudRun(
         maxPages: options?.maxPages ?? 3,
         viewports: options?.viewports,
         skipAi: options?.skipAi,
+        skipSecurity: options?.skipSecurity ?? true,
         aiProvider: options?.aiProvider,
         agentRole: options?.agentRole,
         captureLiveFrames: true,
-        signal: controller.signal,
-        onProgress: (ev) => {
-          state.lastProgress = ev;
-          if (ev.screenshotBase64) {
-            state.lastFrameBase64 = ev.screenshotBase64;
-          }
-          if (ev.action) {
-            state.recentActions.push(ev.action);
-          }
-          broadcast(state, {
-            event: 'progress',
-            data: {
-              ...ev,
-              recentActions: state.recentActions.slice(-12),
-            },
+      };
+      const handleProgress = (ev: ScanProgressEvent) => {
+        state.lastProgress = ev;
+        if (ev.screenshotBase64) {
+          state.lastFrameBase64 = ev.screenshotBase64;
+        }
+        if (ev.cursors && ev.cursors.length > 0) {
+          state.cursors = ev.cursors;
+        }
+        if (ev.action) {
+          state.recentActions.push(ev.action);
+        }
+        if (ev.agentId) {
+          const list = state.agentLogs[ev.agentId] ?? [];
+          list.push(ev.action ?? ev.message);
+          state.agentLogs[ev.agentId] = list.slice(-24);
+        }
+        if (ev.finding) {
+          const flist = state.agentFindings[ev.finding.agentId] ?? [];
+          flist.push(ev.finding);
+          state.agentFindings[ev.finding.agentId] = flist.slice(-20);
+        }
+        broadcast(state, {
+          event: 'progress',
+          data: {
+            ...ev,
+            cursors: state.cursors,
+            agentLogs: state.agentLogs,
+            agentFindings: state.agentFindings,
+            recentActions: state.recentActions.slice(-20),
+          },
+        });
+      };
+
+      const remoteWorkerUrl = process.env.PROBE_WORKER_URL?.trim();
+      const result = remoteWorkerUrl
+        ? await executeRemoteWorkerJob(remoteWorkerUrl, jobPayload, controller.signal, handleProgress)
+        : await getRunPool().enqueue({
+            ...jobPayload,
+            signal: controller.signal,
+            onProgress: handleProgress,
           });
-        },
-      });
 
       if (controller.signal.aborted) {
         await updateRunStatus(run.id, 'cancelled');

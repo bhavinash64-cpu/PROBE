@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 
 import { Panel, ScoreRing, TONE_TEXT } from '@/components/probe/primitives';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
 import { cn } from '@/lib/utils';
 
@@ -73,6 +74,25 @@ function buildMarkdownReport(report: AuditReport): string {
   return lines.join('\n');
 }
 
+function buildBatchFixPrompt(report: AuditReport): string {
+  const ordered = [...report.issues].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+  const lines: string[] = [
+    `Fix the verified issues discovered by Probe on ${report.targetUrl} (Overall Score: ${report.overallScore ?? 'Not Tested'}/100):`,
+    ``,
+  ];
+  for (const [idx, iss] of ordered.slice(0, 12).entries()) {
+    lines.push(
+      `${idx + 1}. [${iss.severity.toUpperCase()}] ${iss.title}`,
+      `   - Evidence: ${iss.description}`,
+      ...(iss.sourceLocation ? [`   - Source Hint: ${iss.sourceLocation.filePath}${iss.sourceLocation.startLine ? `:${iss.sourceLocation.startLine}` : ''}`] : []),
+      `   - Recommended Fix: ${iss.suggestedFix}`,
+      ``
+    );
+  }
+  lines.push('Preserve existing tests/types and re-run Probe verification after applying these fixes.');
+  return lines.join('\n');
+}
+
 function ReportInner() {
   const params = useParams<{ scanId: string }>();
   const router = useRouter();
@@ -85,6 +105,7 @@ function ReportInner() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<FindingsTab>('confirmed');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const q = searchParams?.get('q') ?? '';
   const sev = (searchParams?.get('sev') ?? '') as Severity | '';
@@ -270,15 +291,24 @@ function ReportInner() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {report.issues.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(buildBatchFixPrompt(report));
+                  toast.success(`Copied fix prompt for all ${Math.min(report.issues.length, 12)} prioritized issue(s)`);
+                }}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
+              >
+                <ClipboardCopy className="size-3.5 text-primary" /> Copy All Fixes
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(window.location.href);
-                toast.success('Shareable report URL copied');
-              }}
+              onClick={() => setShareOpen(true)}
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
             >
-              <Share2 className="size-3.5" /> Share
+              <Share2 className="size-3.5" /> Share &amp; Badge
             </button>
             <button
               type="button"
@@ -636,6 +666,92 @@ function ReportInner() {
           ) : null}
         </div>
       )}
+
+      {/* Share & README Badge Dialog */}
+      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
+        <DialogContent className="max-w-lg bg-card p-6">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold">Share Public Scorecard &amp; README Badge</DialogTitle>
+            <DialogDescription className="text-xs">
+              Publish this verified pre-flight scorecard cleanly or embed a live SVG badge in your GitHub README.
+            </DialogDescription>
+          </DialogHeader>
+          {(() => {
+            const origin = typeof window !== 'undefined' ? window.location.origin : 'https://probeqa.dev';
+            const publicUrl = `${origin}/r/${encodeURIComponent(report.runId)}`;
+            const badgeUrl = `${origin}/api/runs/${encodeURIComponent(report.runId)}/badge.svg`;
+            const mdBadge = `[![Probe Score](${badgeUrl})](${publicUrl})`;
+            return (
+              <div className="space-y-4 pt-2">
+                <div className="flex items-center justify-between rounded-lg border border-border bg-secondary/40 px-4 py-3">
+                  <span className="text-xs font-medium text-muted-foreground">Live SVG Preview</span>
+                  <img
+                    src={`/api/runs/${encodeURIComponent(report.runId)}/badge.svg`}
+                    alt="Probe Score Badge"
+                    className="h-6"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Public Scorecard URL
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      readOnly
+                      value={publicUrl}
+                      className="h-9 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(publicUrl);
+                        toast.success('Copied public scorecard URL');
+                      }}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary px-3 text-xs font-medium hover:bg-tertiary"
+                    >
+                      <ClipboardCopy className="size-3.5" /> Copy
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    GitHub README Markdown Badge
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      readOnly
+                      value={mdBadge}
+                      className="h-9 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(mdBadge);
+                        toast.success('Copied GitHub README Markdown badge');
+                      }}
+                      className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+                    >
+                      <ClipboardCopy className="size-3.5" /> Copy Badge
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <Link
+                    href={`/r/${encodeURIComponent(report.runId)}`}
+                    target="_blank"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3.5 text-xs font-medium hover:bg-secondary"
+                  >
+                    <ExternalLink className="size-3.5" /> Open Public Card
+                  </Link>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

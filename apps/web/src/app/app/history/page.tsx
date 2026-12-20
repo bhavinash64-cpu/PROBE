@@ -83,7 +83,10 @@ function HistoryInner() {
     resolvedIssues: Array<{ id: string; title: string; severity: string }>;
     regressedIssues: Array<{ id: string; title: string; severity: string }>;
     persistingCount: number;
+    screenshotPairs?: Array<{ viewport: 'desktop' | 'tablet' | 'mobile'; beforeUrl: string | null; afterUrl: string | null }>;
   } | null>(null);
+  const [diffViewport, setDiffViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [sliderPos, setSliderPos] = useState(50);
 
   const projectFilter = searchParams?.get('project') ?? 'all';
 
@@ -134,14 +137,23 @@ function HistoryInner() {
     setCompareError(null);
     fetch(`/api/runs/compare?before=${encodeURIComponent(olderId)}&after=${encodeURIComponent(newerId)}`)
       .then(async (r) => {
-        const d = (await r.json().catch(() => null)) as { comparison?: typeof diffDetail; message?: string } | null;
+        const d = (await r.json().catch(() => null)) as {
+          comparison?: Omit<NonNullable<typeof diffDetail>, 'screenshotPairs'>;
+          screenshotPairs?: NonNullable<typeof diffDetail>['screenshotPairs'];
+          message?: string;
+        } | null;
         if (!active) return;
         if (!r.ok || !d?.comparison) {
           setCompareError(d?.message ?? 'Detailed category delta unavailable for one of these runs.');
           setDiffDetail(null);
           return;
         }
-        setDiffDetail(d.comparison);
+        const pairs = d.screenshotPairs ?? [];
+        setDiffDetail({ ...d.comparison, screenshotPairs: pairs });
+        if (pairs.length > 0 && !pairs.some((p) => p.viewport === diffViewport)) {
+          setDiffViewport(pairs[0]!.viewport);
+        }
+        setSliderPos(50);
       })
       .catch(() => {
         if (active) setCompareError('Unable to reach comparison endpoint.');
@@ -353,7 +365,7 @@ function HistoryInner() {
 
       {/* Before / After Comparison Dialog */}
       <Dialog open={comparing} onOpenChange={setComparing}>
-        <DialogContent className="max-w-2xl bg-card p-6">
+        <DialogContent className="max-w-3xl max-h-[86vh] overflow-y-auto bg-card p-6">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">Before &amp; After Run Comparison</DialogTitle>
             <DialogDescription className="text-xs">
@@ -443,6 +455,109 @@ function HistoryInner() {
                   )}
                 </div>
               )}
+
+              {diffDetail?.screenshotPairs && diffDetail.screenshotPairs.length > 0 && (() => {
+                const activePair =
+                  diffDetail.screenshotPairs.find((p) => p.viewport === diffViewport) ?? diffDetail.screenshotPairs[0]!;
+                return (
+                  <div className="space-y-2.5 rounded-lg border border-border bg-background p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">Visual Screenshot Diff</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Drag slider to compare Before (left) vs After (right) layout captures.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 rounded-md border border-border bg-secondary p-0.5">
+                        {diffDetail.screenshotPairs.map((pair) => (
+                          <button
+                            key={pair.viewport}
+                            type="button"
+                            onClick={() => setDiffViewport(pair.viewport)}
+                            className={cn(
+                              'cursor-pointer rounded px-2.5 py-1 text-[11px] font-medium capitalize transition-colors',
+                              activePair.viewport === pair.viewport
+                                ? 'bg-card text-foreground shadow-2xs'
+                                : 'text-muted-foreground hover:text-foreground'
+                            )}
+                          >
+                            {pair.viewport}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {activePair.beforeUrl && activePair.afterUrl ? (
+                      <div className="space-y-2">
+                        <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-border bg-secondary/40 select-none">
+                          <img
+                            src={activePair.afterUrl}
+                            alt={`After ${activePair.viewport} capture`}
+                            className="h-full w-full object-contain object-top"
+                          />
+                          <div
+                            className="absolute inset-0 overflow-hidden"
+                            style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
+                          >
+                            <img
+                              src={activePair.beforeUrl}
+                              alt={`Before ${activePair.viewport} capture`}
+                              className="h-full w-full object-contain object-top"
+                            />
+                          </div>
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary shadow-[0_0_0_1px_rgba(255,255,255,0.6)]"
+                            style={{ left: `${sliderPos}%` }}
+                          >
+                            <div className="absolute top-1/2 -left-3 -translate-y-1/2 rounded-full border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground shadow-sm">
+                              ↔
+                            </div>
+                          </div>
+                          <span className="pointer-events-none absolute top-2 left-2 rounded bg-background/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-foreground border border-border">
+                            BEFORE
+                          </span>
+                          <span className="pointer-events-none absolute top-2 right-2 rounded bg-primary/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary-foreground">
+                            AFTER
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono text-[11px] text-muted-foreground">Before</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={sliderPos}
+                            onChange={(e) => setSliderPos(Number(e.target.value))}
+                            aria-label="Before and after visual comparison slider"
+                            className="w-full accent-primary cursor-pointer"
+                          />
+                          <span className="font-mono text-[11px] text-muted-foreground">After</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3 text-[11px]">
+                        <div className="rounded border border-border bg-secondary/30 p-2 text-center">
+                          <p className="mb-1.5 font-mono font-semibold text-muted-foreground">BEFORE</p>
+                          {activePair.beforeUrl ? (
+                            <img src={activePair.beforeUrl} alt="Before capture" className="mx-auto max-h-48 rounded object-contain" />
+                          ) : (
+                            <p className="py-10 text-muted-foreground">No screenshot saved for Before run</p>
+                          )}
+                        </div>
+                        <div className="rounded border border-border bg-secondary/30 p-2 text-center">
+                          <p className="mb-1.5 font-mono font-semibold text-muted-foreground">AFTER</p>
+                          {activePair.afterUrl ? (
+                            <img src={activePair.afterUrl} alt="After capture" className="mx-auto max-h-48 rounded object-contain" />
+                          ) : (
+                            <p className="py-10 text-muted-foreground">No screenshot saved for After run</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="flex justify-end gap-2">
                 <Link

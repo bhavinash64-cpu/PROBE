@@ -21,6 +21,7 @@ const CreateRunBodySchema = z.object({
   maxPages: z.number().int().min(1).max(8).optional(),
   viewports: z.array(z.enum(['desktop', 'tablet', 'mobile'])).min(1).optional(),
   skipAi: z.boolean().optional(),
+  skipSecurity: z.boolean().optional(),
   aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional(),
   agentRole: z.string().max(64).optional(),
 });
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest) {
     maxPages: parsed.data.maxPages,
     viewports: parsed.data.viewports,
     skipAi: parsed.data.skipAi,
+    skipSecurity: parsed.data.skipSecurity ?? true,
     aiProvider: parsed.data.aiProvider,
     agentRole: parsed.data.agentRole,
   });

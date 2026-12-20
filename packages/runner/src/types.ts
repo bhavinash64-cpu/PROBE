@@ -1,5 +1,25 @@
 import type { ExecutionMode, Viewport } from '@probe/schemas';
 
+export type SwarmAgentId = 'explorer' | 'clicker' | 'forms' | 'layout' | 'network' | 'a11y';
+
+export interface SwarmCursorPoint {
+  agentId: SwarmAgentId;
+  label: string;
+  color: string;
+  x: number;
+  y: number;
+  action: string;
+  clicking?: boolean;
+  alert?: boolean;
+}
+
+export interface AgentFindingEvent {
+  agentId: SwarmAgentId;
+  severity: 'critical' | 'warning' | 'polish';
+  message: string;
+  timestamp: string;
+}
+
 export interface ScanProgressEvent {
   stage:
     | 'connecting'
@@ -18,6 +38,11 @@ export interface ScanProgressEvent {
   viewport?: Viewport['name'];
   action?: string;
   cursor?: { x: number; y: number };
+  agentId?: SwarmAgentId;
+  agentLabel?: string;
+  agentColor?: string;
+  cursors?: SwarmCursorPoint[];
+  finding?: AgentFindingEvent;
   screenshotBase64?: string;
   counts?: {
     pagesVisited: number;
@@ -37,6 +62,7 @@ export interface ScanOptions {
   timeoutMs?: number;
   captureScreenshots?: boolean;
   captureLiveFrames?: boolean;
+  skipSecurity?: boolean;
   stressMode?: boolean;
   storageStatePath?: string;
   signal?: AbortSignal;
@@ -160,6 +186,7 @@ export interface RawScanEvidence {
   securityHeaders: HeaderFinding[];
   cookieFindings: CookieFinding[];
   secretFindings: SecretFinding[];
+  securitySkipped?: boolean;
   mixedContentUrls: string[];
   sourceMapUrls: string[];
   blockedEgressUrls: string[];

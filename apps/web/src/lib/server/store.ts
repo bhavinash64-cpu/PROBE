@@ -83,12 +83,27 @@ export function checkRateLimit(key: string, maxRequests = 30, windowMs = 60_000)
   return true;
 }
 
-const CACHE_TTL_MS = 15_000;
+const CACHE_TTL_MS = 30_000;
+
+export interface RecentFindingRecord {
+  runId: string;
+  targetUrl: string;
+  issue: {
+    id: string;
+    severity: 'critical' | 'warning' | 'polish';
+    category: string;
+    title: string;
+    description: string;
+    timestamp: string;
+  };
+}
+
 const cacheBag = globalThis as unknown as {
   __probeReadCache?: {
     projects?: { ts: number; data: StoredProject[] };
     runs?: { ts: number; data: StoredRun[] };
     usage?: { ts: number; data: UsageSummary };
+    recentFindings?: { ts: number; data: RecentFindingRecord[] };
   };
   __probeLiveHub?: Map<string, unknown>;
 };
@@ -103,6 +118,7 @@ function invalidateReadCaches(): void {
   delete c.projects;
   delete c.runs;
   delete c.usage;
+  delete c.recentFindings;
 }
 
 function mapRunRow(row: typeof runs.$inferSelect): StoredRun {
@@ -533,6 +549,77 @@ export async function getUsageSummary(): Promise<UsageSummary> {
   };
   cache.usage = { ts: Date.now(), data: row };
   return row;
+}
+
+export async function listRecentFindings(limit = 12): Promise<RecentFindingRecord[]> {
+  if (!isDbConfigured()) {
+    const out: RecentFindingRecord[] = [];
+    for (const r of Array.from(getMem().runs.values()).sort((a, b) =>
+      b.startedAt.localeCompare(a.startedAt)
+    )) {
+      if (r.status !== 'completed' || !r.report) continue;
+      for (const iss of r.report.issues) {
+        out.push({
+          runId: r.id,
+          targetUrl: r.targetUrl,
+          issue: {
+            id: iss.id,
+            severity: iss.severity,
+            category: iss.category,
+            title: iss.title,
+            description: iss.description,
+            timestamp: iss.timestamp,
+          },
+        });
+      }
+      if (out.length >= limit) break;
+    }
+    return out.slice(0, limit);
+  }
+
+  const cache = getReadCache();
+  if (cache.recentFindings && Date.now() - cache.recentFindings.ts < CACHE_TTL_MS) {
+    return cache.recentFindings.data.slice(0, limit);
+  }
+
+  const db = getDb();
+  const rows = await db
+    .select({
+      runId: issues.runId,
+      targetUrl: runs.targetUrl,
+      id: issues.id,
+      severity: issues.severity,
+      category: issues.category,
+      title: issues.title,
+      description: issues.description,
+      createdAt: issues.createdAt,
+    })
+    .from(issues)
+    .innerJoin(runs, eq(issues.runId, runs.id))
+    .where(eq(runs.status, 'completed'))
+    .orderBy(desc(issues.createdAt))
+    .limit(Math.max(limit, 24));
+
+  const order = { critical: 0, warning: 1, polish: 2 } as const;
+  const data: RecentFindingRecord[] = rows
+    .map((r) => ({
+      runId: r.runId,
+      targetUrl: r.targetUrl,
+      issue: {
+        id: r.id,
+        severity: (r.severity === 'critical' || r.severity === 'warning' || r.severity === 'polish'
+          ? r.severity
+          : 'warning') as 'critical' | 'warning' | 'polish',
+        category: r.category,
+        title: r.title,
+        description: r.description,
+        timestamp: r.createdAt.toISOString(),
+      },
+    }))
+    .sort((a, b) => order[a.issue.severity] - order[b.issue.severity]);
+
+  cache.recentFindings = { ts: Date.now(), data };
+  return data.slice(0, limit);
 }
 
 export async function updateRunStatus(

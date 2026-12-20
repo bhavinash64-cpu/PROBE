@@ -181,3 +181,110 @@
   - `npm.cmd run build --workspace=@probe/web` → exit 0 (**22/22 routes** compiled cleanly).
   - `npm.cmd run pack:win --workspace=@probe/desktop` & `npm.cmd run dist:win --workspace=@probe/desktop` → produced verified binaries `apps/desktop/dist-win/win-unpacked/Probe.exe` (`201,233,408` bytes) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`88,958,202` bytes).
   - Live runtime verification: `node packages/cli/dist/index.js review packages/reviewer --json` (`10ms`, `2` files, `682` lines), `POST /api/code-review` (`200` on snippet & `200` on `apps/web/src/components/probe` directory: `12` files / `2,501` lines), and headless browser check on `http://localhost:3000/app/code-review` + all sidebar routes (`0` console errors, `0` HTTP `>= 400` errors, sample `59/100` + 5 findings + Copy Fix Prompt verified).
+
+### Visual Screenshot Diff Slider, Standalone Desktop Runner & Reviewer Precision Upgrade (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Visual Screenshot Diff Slider (`/api/runs/compare` + `/app/history`):** Attached matched per-viewport artifact URL pairs (`desktop`, `tablet`, `mobile`) to `GET /api/runs/compare` and built an interactive draggable Before/After overlay slider with viewport switcher inside `/app/history` Comparison Dialog (closing Phase 5 checklist).
+- **Standalone Windows Desktop UX (`apps/desktop`, `precision-shell.tsx`, `/app/new-scan`):**
+  - Removed CJS `import.meta.url` warning in `apps/desktop/src/main.ts`, persisted configurable server endpoint (`probe-desktop.json`, `probe:get-server-url` / `probe:set-server-url`), and added an interactive Workspace Connection screen when offline.
+  - Added shared `apps/web/src/lib/probe/desktop-bridge.ts`, `Desktop v0.1.0` topbar badge in `PrecisionShell`, and direct native `window.probeDesktop.runLocalScan()` execution inside `/app/new-scan` for `Local` & `Local Stress` modes (persisting telemetry automatically into Neon PostgreSQL).
+- **Code Reviewer Expansion (`@probe/reviewer` & `probe review --changed`):**
+  - Added 6 high-signal static rules (`sec-unvalidated-redirect`, `sec-unsafe-target-blank` with unified diff, `rel-unawaited-fetch-json`, `rel-react-index-key`, `a11y-clickable-div`, `maint-console-leak`), `onlyFiles` filtering, and false-positive hardening skipping `*.test.*` specs and string literals.
+  - Added `--changed` / `--diff` flag to `probe review` in `@probe/cli` using `git status --porcelain` so developers can audit only uncommitted work pre-commit.
+
+### Public Viral Scorecards, Dynamic SVG README Badges & Batch Fix Prompts (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Public Scorecard & Live README Badge (`GET /api/runs/[id]/badge.svg`, `/r/[scanId]`):**
+  - Implemented `GET /api/runs/[id]/badge.svg` rendering Shields-style SVG score badges directly from Neon PostgreSQL (`image/svg+xml`, `Cache-Control: public, max-age=300`).
+  - Built standalone public scorecard route `/r/[scanId]` outside `PrecisionShell` (displaying ScoreRing, 5 Category cards with explicit `Not Tested` support, severity breakdown, live SVG badge, and free pre-flight audit CTA).
+- **Batch Fix Prompts & Landing Tri-Surface CTA (`/app/reports/[scanId]`, `/app/code-review`, `/`, `desktop-showcase.tsx`):**
+  - Added **Copy All Fixes** prioritized prompt generation inside both `/app/reports/[scanId]` and `/app/code-review`, plus the **Share & README Badge** dialog in `/app/reports/[scanId]` (`Public Scorecard URL` + `GitHub README Markdown Badge` copy + live preview).
+  - Upgraded the Hero toggle on `/` with a **Windows Desktop** tab (`Probe.exe` + Code Reviewer CTA) and updated `DesktopShowcase`.
+- **Verified Green:**
+  - `npm.cmd run typecheck` across all **10 workspaces** → exit 0.
+  - `npm.cmd test` across all **6 test suites** → **34/34 tests passed**.
+  - `npm.cmd run build --workspace=@probe/web` → exit 0 (including `/r/[scanId]` & `/api/runs/[id]/badge.svg`).
+  - Live verification: `GET /api/runs/cli_a59fbed1c639/badge.svg` returned HTTP `200` (`probe score | 82/100`), plus headless browser check across `/` (`Windows Desktop` tab), `/app/reports/cli_a59fbed1c639` (`Copy All Fixes` + `Share & Badge` modal), and `/r/cli_a59fbed1c639` with `0` console errors and `0` HTTP `>= 400` errors.
+
+### Public GitHub Code Review, Actions CI Gate & Quota Telemetry (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **GitHub Repository Reviewer (`@probe/reviewer`, `POST /api/code-review`, `/app/code-review`):**
+  - Added strict `parseGitHubUrl()` + `reviewGitHubTarget()` supporting public `https://github.com/owner/repo`, `/tree/<ref>/<subpath>`, and `/blob/<ref>/<file>` URLs with zero SSRF exposure, 10s timeouts, and shared static + NVIDIA/OpenRouter AI review (`5/5` `@probe/reviewer` Vitest tests).
+  - Wired `mode: 'github'` with `15 req/min` rate limiting into `POST /api/code-review` and added the 3rd **GitHub Repo** tab in `/app/code-review`.
+- **GitHub Actions CI PR Gate (`/app/cli`) & Beta Quota Envelope (`/app/settings`):**
+  - Added ready-to-copy `.github/workflows/probe-qa.yml` (`probe review . --changed --fail-on critical` + preview URL `probe scan --fail-on critical`) in `/app/cli`.
+  - Added live **Workspace Beta Envelope** run counter & API rate-limit summary in `/app/settings?tab=account`.
+
+### Standalone Desktop Studio, PR Review Formatting & AI Reviewer Hardening (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Standalone Offline Windows Workbench (`apps/desktop/assets/offline-studio.html`, `src/main.ts`):**
+  - Replaced basic offline error markup with a full frameless standalone Desktop Studio exposing **Local Code Reviewer** (`window.probeDesktop.pickFolder()` + `runCodeReview()`) and **Localhost Browser QA** (`runLocalScan()`) directly inside `Probe.exe` even when no Next.js server is running, plus custom server URL switcher and tray shortcut (`100/100` self-audit via `probe review apps/desktop`).
+- **Code Review UX & AI Resilience (`/app/code-review`, `@probe/reviewer`):**
+  - Added **Copy GitHub PR Comment** Markdown table export and capped local review history (`probe-code-review-history-v1`) on `/app/code-review`.
+  - Hardened `AiFindingSchema` coercion (`line`, `confidence`, case normalization), raised OpenRouter/NVIDIA AI review timeout (`45s`, `max_tokens: 4096`), verified live OpenRouter AI deep review (`2,051` tokens, `59/100`), and fixed `390×844` mobile `min-w-0` container overflow across `/app` Overview and `/app/code-review`.
+
+### Runner Prefetch Precision Fix & Production Container Stack (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Next.js Prefetch False-Positive Filter (`@probe/runner`):** Added `isBackgroundPrefetch()` (`?_rsc=`, `next-router-prefetch`, `x-nextjs-data`, `purpose: prefetch`) in `detectors.ts` & `scanner.ts` so background link prefetches never trigger false `Slow API request` latency warnings (`9/9` `@probe/runner` tests, verified live `probe scan http://localhost:3000/app`: `reliability 100`, `ui_ux 97`, `security 100`, `seo_a11y 100`, `7` pages crawled, `18` bot actions, `0` RSC false positives).
+- **Container Stack & CLI Distribution (`infrastructure/docker/*`, `@probe/cli`):** Added `Dockerfile.web` and `docker-compose.yml` (Redis + Next.js Web + bounded Playwright Worker) and verified `npm pack --dry-run --workspace=@probe/cli` (`probe-cli-0.1.0.tgz`, `16.5 kB`, 10 files).
+
+### Overview Performance Bottleneck & Mobile Tap Fix (`87 → 100/100` — 2026-12-15)
+- **Single-Query Findings & Health Cache (`store.ts`, `/api/findings/recent`, `/api/health`, `queries.ts`, `/app`):**
+  - Replaced 5 parallel `/api/runs/:id/report` fetches on `/app` Overview with a single batched Drizzle join `listRecentFindings(12)` (`GET /api/findings/recent` + `useRecentFindings()` + 30s read cache).
+  - Eliminated redundant sequential `pingDatabase()` round-trip in `/api/health` (using `getUsageSummary()` directly to prove Neon connectivity).
+  - Enlarged all `/app` Overview & PrecisionShell tablet/mobile interactive targets to `>= 44px` (`h-11` / `min-h-11` / `size-11`).
+- **Verified Before/After Score Jump (`node packages/cli/dist/index.js scan http://localhost:3000/app --local-only --no-ai`):**
+  - Overall Score: **`87 → 100 / 100`** (`performance 40 → 100`, `ui_ux 97 → 100`, `reliability 100`, `security 100`, `seo_a11y 100`)
+  - Issues: **`7 → 0`** • Audit Duration: **`24.2s → 11.1s`** across `7` crawled pages & `18` bot clicks (`0` dead buttons).
+  - `typecheck` passed across all **10 workspaces**, **36/36** Vitest tests passed, `next build` compiled cleanly (**31 routes**).
+
+### Remote Cloud Run / Docker Worker HTTP Microservice (`apps/worker`, `live-runner.ts`, `vercel.json` — 2026-12-15)
+- **Isolated HTTP/NDJSON Streaming Worker (`apps/worker`):** Added `startWorkerHttpServer()` exposing `GET /health` & `POST /execute` (timing-safe Bearer `PROBE_WORKER_SECRET`, 256 KB cap, real-time NDJSON progress streaming, `--serve` / `PROBE_WORKER_SERVER=1` activation, graceful `SIGINT`/`SIGTERM` shutdown).
+- **Remote Web Dispatch & Hosting Config (`live-runner.ts`, `infrastructure/docker/*`, `apps/web/vercel.json`, `.env.example`):**
+  - Updated `dispatchCloudRun()` to stream jobs cleanly from `PROBE_WORKER_URL` when set (falling back to local `BoundedWorkerPool` when unset).
+  - Updated `Dockerfile.worker` (`--serve` on `8080`), `docker-compose.yml` (`PROBE_WORKER_URL: http://worker:8080`), and added `apps/web/vercel.json`.
+  - Verified: `10/10` workspaces `typecheck`, **37/37** Vitest tests (`@probe/worker` 4/4 including live HTTP `/health` + `401`/`400` checks), `next build` (**31 routes**), and live `node apps/worker/dist/index.js --serve` `/health` returning `200`.
+
+### Google Cloud Run CI/CD, HTTP NDJSON Worker E2E & Documentation (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **GCP Cloud Run Pipeline (`infrastructure/gcp/*`):** Added `cloudbuild.worker.yaml` (Artifact Registry + managed Cloud Run deployment with `2Gi` RAM, `2` vCPU, concurrency `3`, timeout `300s`) and `deploy-worker.md` step-by-step setup guide.
+- **Documentation & Launch Kit (`README.md`, `docs/LAUNCH_KIT_DEC26.md`):** Updated `README.md` for all 4 Probe surfaces (`Web`, `Windows Desktop`, `Localhost CLI`, `Code Reviewer`) and refreshed `LAUNCH_KIT_DEC26.md` with verified `87 → 100/100` workspace metrics.
+- **Verified Green:** `10/10` workspaces `typecheck` passed, **38/38** Vitest tests passed (`@probe/worker` 5/5 including live Playwright HTTP NDJSON streaming `/execute` E2E in `2782ms`), and live `GET /api/health` returned `ok: true` (`database: connected`).
+
+### Phase 7 Pre-Beta Audits & Launch Tracker Sync (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Interactive Tracker Sync (`docs/tracker.html`):** Synced Days 1–9 (`probe_dec26_tracker_v3`) to match verified shipped milestones across Web, Engine, CLI, Code Reviewer, Windows Desktop (`Probe-Setup-0.1.0.exe`), Shareable Scorecard + Badges, Visual Diff Slider, and `@probe/worker` Cloud Run microservice; Days 10–12 track remaining PR merge, cloud deployment, `@probe/cli` npm publish, beta testing, and Launch Day actions. Verified inline JS syntax compiles cleanly with `vm.Script`.
+- **Live External Safe Mode Beta Audits (`@probe/cli`):**
+  - `https://example.com` (`--no-ai`): **95 / 100** (`reliability 100, ui_ux 100, performance 100, security 71, seo_a11y 94`), `10.3s`, `7` verified findings (`100%` precision against raw HTML + response headers).
+  - `https://portfoliobhavinash.vercel.app/` (`--no-ai`): **79 / 100** (`reliability 50, ui_ux 87, performance 100, security 81, seo_a11y 100`), `32.3s` initially flagged `7` dead buttons due to scroll-shifted control signatures and navbar links navigating mid-page.
+
+### Explorer Precision Fix & Re-Verification (PR `feat/windows-desktop-and-code-review` — 2026-12-15)
+- **Root Cause & Fix (`packages/runner/src/scanner.ts`, `packages/runner/src/scanner.e2e.test.ts`):**
+  - Replaced volatile pixel-coordinate click signatures (`r.top / 10`) with normalized `(pathname|tag|label|nth)` signatures so layout shifts and scrolls never trigger duplicate re-clicks on the same control.
+  - Added scroll deltas (`window.scrollY`/`scrollX` + inner scroll container `scrollTop` sum), `innerText` FNV-1a `textHash`, stateful `classHash` (`className`, `aria-*`, `data-state`, `hidden`, `open`), and `alreadyActive` guards so smooth-scroll buttons, CSS class toggles, text swaps, and already-selected tabs are not falsely flagged as dead controls.
+  - Prioritized in-page interactive controls (`button`, `[role="button"]`, `[role="tab"]`, `summary`) ahead of internal `<a>` links and deduplicated `visitedNavTargets` so shared navbar brand links do not yank the bot off sub-routes.
+- **Verified Green:**
+  - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed (`@probe/runner` E2E explicitly verified `Active Tab`, `Toggle Style`, and `Jump Down` scroll button are not falsely flagged while `Broken Save Button` is still caught).
+  - Re-running `node packages/cli/dist/index.js scan https://portfoliobhavinash.vercel.app --no-ai` jumped cleanly from `79/100` (`7` dead-button false positives) to **88 / 100** (`reliability 80`, `30.9s`, zero duplicate section/navbar clicks).
+
+### Cloud Run & Vercel Deployment Build Hardening (PR `feat/windows-desktop-and-code-review` — 2026-12-16)
+- **Root `.dockerignore`:** Added `.dockerignore` excluding `node_modules`, `.next`, `dist`, `dist-win` (Windows installer binary), `.git`, and `.env*` files so `gcloud builds submit` never uploads local secrets or ~1GB+ build caches.
+- **Multi-stage Worker Image (`infrastructure/docker/Dockerfile.worker`):** Replaced single-stage `npm ci --omit=dev && npm run build` (which lacked `typescript`) with a Node 22 builder stage compiling `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/ai`, and `@probe/worker` into `dist/`, followed by a lean `mcr.microsoft.com/playwright:v1.51.0-noble` runtime stage scoped via `--workspace` flags and non-root `USER pwuser`.
+- **Docker Web & Vercel Monorepo Build (`infrastructure/docker/Dockerfile.web`, `apps/web/vercel.json`):** Scoped `Dockerfile.web` workspace installs (skipping Electron `@probe/desktop`) and added `vercel.json` `buildCommand` to pre-compile the 7 workspace packages before `next build`.
+- **Verified Green:** Executed exact `apps/web/vercel.json` monorepo build + `next build` (**31 routes**), `10/10` workspaces `typecheck`, and **38/38** Vitest tests after final edit.
+
+### Phase 7 Multi-Site Precision Audits, Overlap Fix & Desktop Rebuild (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Live Safe Mode Beta Audits (`@probe/cli`):**
+  - `https://httpbin.org/html`: **95 / 100** (`10.7s`, `1` page, `6` accurate security/SEO findings).
+  - `https://news.ycombinator.com`: Initially `83 / 100` (`ui_ux 37`) with `5` false-positive inline wrapped-link overlaps and `5` repeated clicks on `past`.
+  - `https://orm.drizzle.team`: **59 / 100** (hard score cap, `14.1s`, `6` pages, `12` bot actions) — caught **2 real uncaught JS crashes** (`Identifier 'toggleBurgerMenu'` and `Identifier 'changeNpmTab'` redeclaration errors) plus real mobile/tablet overlapping controls (`"How to upgrade?" & "Talk to creator"`).
+- **Scanner Fixes (`packages/runner/src/scanner.ts`, `packages/runner/src/scanner.e2e.test.ts`):**
+  - Switched `inspectViewportDom()` overlap detection from coarse `getBoundingClientRect()` to per-line `getClientRects()` so wrapped inline `<a>` links are never falsely flagged while genuinely overlapping controls remain caught (verified in Chromium E2E test + live Drizzle re-audit).
+  - Recorded both clicked link `href` destination and final landed `page.url()` in `visitedNavTargets` to stop repeated clicks on navbar links like HN's `past`.
+  - Re-audited `https://news.ycombinator.com`: jumped from `83 / 100` to **96 / 100** (`ui_ux 87`, `11` pages crawled, `10.3s`, `5/5` exact findings, zero false-positive overlaps or repeated `past` clicks).
+- **Rebuilt Downstream Packages & Windows Installer:** Rebuilt `@probe/cli`, `@probe/worker`, and `@probe/desktop` (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`, `88,974,309` bytes, `2026-12-20`) bundling the updated `@probe/runner`.
+
+### 6-Agent Colored Cursor Swarm & Paused Security Checks (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Root Cause Fixed:** Previous `/app/live` multi-agent grid dispatched 7 duplicate full `runProbeScan()` browser runs, so every tab rendered identical progress and defaulted to `Single` view.
+- **Shared 6-Agent Swarm Engine (`packages/runner`, `packages/scoring`, `apps/worker`, `apps/web/src/lib/server/live-runner.ts`):**
+  - Defined 6 distinct color-coded specialist agents (`explorer` `#4E5BFF`, `clicker` `#84CC16`, `forms` `#F59E0B`, `layout` `#06B6D4`, `network` `#F43F5E`, `a11y` `#A855F7`) running cleanly on **one shared Chromium viewport** with per-agent coordinates (`cursors[]`), `agentLogs`, and `agentFindings` streamed over SSE.
+  - Added `skipSecurity` option (defaulting to `true` in `POST /api/runs` per founder direction to pause security checks for now); `@probe/scoring` marks `security` honestly as `not_tested` (`Security checks paused for this run.`).
+- **Live Swarm UI (`apps/web/src/app/app/live/page.tsx`):**
+  - Hid the `Single` view toggle entirely; `/app/live` always renders the **6-Agent Live Swarm** with all 6 colored SVG pointer cursors, fading coordinate trails, click/alert ripple rings, interactive color legend pills, a `Security paused` badge, and a 3×2 agent card grid wired to a unique per-agent Spotlight Inspector.
+- **Verified Green & Visually Checked:**
+  - `npm run build` passed across `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, and `@probe/web` (**31 routes**).
+  - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed.
+  - Verified live in browser at `http://localhost:3000/app/live?url=https%3A%2F%2Form.drizzle.team&maxPages=2&maxActions=8&skipAi=1`: confirmed `Single` toggle absent, `Security paused` badge visible, all 6 colored cursors live over one viewport, distinct per-agent traces (`Explorer` 1 log, `Clicker` 6 logs, `Forms` 0 logs, `Layout` 4 logs / 2 overlaps, `Errors` 2 logs / 1 crash, `A11y` 2 logs / 1 note), 0 Probe console errors, and `/app/reports/run_870242b5da9ffe90` displaying **Security: Not Tested**.

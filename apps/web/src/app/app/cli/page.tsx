@@ -306,6 +306,33 @@ function CliInner() {
           ))}
         </div>
       </section>
+
+      {/* GitHub Actions CI PR Quality Gate */}
+      <section className="space-y-3">
+        <div>
+          <h3 className="text-[15px] font-semibold text-foreground">GitHub Actions PR Quality Gate</h3>
+          <p className="text-xs text-muted-foreground">
+            Run automated code review on changed PR files and verify your preview deployment before merging.
+          </p>
+        </div>
+        <Panel className="rounded-xl p-5">
+          <CodeBlock
+            label=".github/workflows/probe-qa.yml"
+            code={`name: Probe Pre-Flight QA
+on: [pull_request]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx @probe/cli review . --changed --fail-on critical
+      - run: npx @probe/cli scan \${{ vars.PREVIEW_URL }} --fail-on critical --no-ai`}
+          />
+        </Panel>
+      </section>
     </div>
   );
 }

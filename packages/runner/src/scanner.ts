@@ -4,6 +4,7 @@ import { DEFAULT_VIEWPORTS, resolveAndValidateTargetUrl, validateTargetUrl } fro
 import {
   auditSecurityHeaders,
   detectBotInterstitial,
+  isBackgroundPrefetch,
   isDestructiveLabel,
   isHydrationError,
   isSkippedCrawlUrl,
@@ -20,9 +21,69 @@ import type {
   PerformanceMetrics,
   RawScanEvidence,
   ScanOptions,
+  SecretFinding,
   SeoMetrics,
+  SwarmAgentId,
+  SwarmCursorPoint,
   ViewportMetrics,
 } from './types.js';
+
+export interface SwarmAgentSpec {
+  id: SwarmAgentId;
+  label: string;
+  title: string;
+  color: string;
+  responsibility: string;
+}
+
+export const SWARM_AGENTS: SwarmAgentSpec[] = [
+  {
+    id: 'explorer',
+    label: 'Explorer',
+    title: 'Navigation & Routes',
+    color: '#4E5BFF',
+    responsibility: 'Discovers internal links, crawls routes & verifies transitions',
+  },
+  {
+    id: 'clicker',
+    label: 'Clicker',
+    title: 'Buttons & Interactions',
+    color: '#84CC16',
+    responsibility: 'Clicks buttons, tabs & modals, flags dead controls & INP',
+  },
+  {
+    id: 'forms',
+    label: 'Forms',
+    title: 'Inputs & Search',
+    color: '#F59E0B',
+    responsibility: 'Probes search/filter inputs, focus states & safe resets',
+  },
+  {
+    id: 'layout',
+    label: 'Layout',
+    title: 'Responsive & Overlaps',
+    color: '#06B6D4',
+    responsibility: 'Sweeps 1440/768/390 viewports, overflow, clips & overlaps',
+  },
+  {
+    id: 'network',
+    label: 'Errors',
+    title: 'Console & Network',
+    color: '#F43F5E',
+    responsibility: 'Tracks crashes, hydration mismatches & 4xx/5xx/slow APIs',
+  },
+  {
+    id: 'a11y',
+    label: 'A11y',
+    title: 'A11y, SEO & Vitals',
+    color: '#A855F7',
+    responsibility: 'Checks LCP/CLS/TTFB, H1, alt text, meta & touch targets',
+  },
+];
+
+const AGENT_META: Record<SwarmAgentId, SwarmAgentSpec> = Object.fromEntries(
+  SWARM_AGENTS.map((a) => [a.id, a])
+) as Record<SwarmAgentId, SwarmAgentSpec>;
 
 const USER_AGENT = 'ProbeQA-Bot/1.0 (+https://probe.dev/bot)';
 const ACTION_TIMEOUT_MS = 5_000;
@@ -71,53 +132,68 @@ async function waitForDomStability(page: Page, quietMs = 450, maxWaitMs = 3_000)
     .catch(() => {});
 }
 
-async function attachBotCursor(page: Page): Promise<void> {
+async function syncSwarmCursorsDom(page: Page, cursors: SwarmCursorPoint[]): Promise<void> {
   await page
-    .evaluate(() => {
-      if (document.getElementById('__probe_bot_cursor__')) return;
-      const wrap = document.createElement('div');
-      wrap.id = '__probe_bot_cursor__';
-      wrap.setAttribute('aria-hidden', 'true');
-      wrap.style.cssText =
-        'position:fixed;left:24px;top:24px;z-index:2147483647;pointer-events:none;transition:left 180ms cubic-bezier(0.2,0.8,0.2,1),top 180ms cubic-bezier(0.2,0.8,0.2,1);display:flex;align-items:center;gap:6px;';
-      wrap.innerHTML = `
-        <div id="__probe_bot_ring__" style="width:20px;height:20px;border-radius:999px;border:2px solid #4E5BFF;background:rgba(201,242,111,0.38);box-shadow:0 0 0 2px rgba(255,255,255,0.85);transform:translate(-50%,-50%) scale(1);transition:transform 120ms ease;"></div>
-        <div id="__probe_bot_tag__" style="transform:translate(-6px,-50%);background:#171B25;color:#F3F5F9;font:600 10px/1 ui-monospace,monospace;padding:4px 7px;border-radius:6px;white-space:nowrap;border:1px solid #4E5BFF;box-shadow:0 2px 8px rgba(0,0,0,0.25);">Probe Bot</div>
-      `;
-      document.documentElement.appendChild(wrap);
-    })
-    .catch(() => {});
-}
-
-async function updateBotCursor(
-  page: Page,
-  x: number,
-  y: number,
-  label: string,
-  clicking: boolean
-): Promise<void> {
-  await page
-    .evaluate(
-      ({ px, py, text, active }) => {
-        const wrap = document.getElementById('__probe_bot_cursor__');
-        const ring = document.getElementById('__probe_bot_ring__');
-        const tag = document.getElementById('__probe_bot_tag__');
-        if (!wrap || !ring || !tag) return;
-        wrap.style.left = `${Math.round(px)}px`;
-        wrap.style.top = `${Math.round(py)}px`;
-        ring.style.transform = active ? 'translate(-50%,-50%) scale(1.45)' : 'translate(-50%,-50%) scale(1)';
-        ring.style.background = active ? 'rgba(201,242,111,0.72)' : 'rgba(78,91,255,0.22)';
-        tag.textContent = text.slice(0, 32) || 'Probe Bot';
-      },
-      { px: x, py: y, text: label, active: clicking }
-    )
+    .evaluate((points) => {
+      let layer = document.getElementById('__probe_swarm_cursors__');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = '__probe_swarm_cursors__';
+        layer.setAttribute('aria-hidden', 'true');
+        layer.style.cssText =
+          'position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden;';
+        document.documentElement.appendChild(layer);
+      }
+      for (const p of points) {
+        const id = `__probe_cursor_${p.agentId}__`;
+        let node = document.getElementById(id);
+        if (!node) {
+          node = document.createElement('div');
+          node.id = id;
+          node.style.cssText =
+            'position:fixed;left:0;top:0;pointer-events:none;transition:transform 220ms cubic-bezier(0.22,1,0.36,1);will-change:transform;';
+          node.innerHTML = `
+            <div data-role="ring" style="position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:999px;opacity:0;transform:scale(0.5);transition:all 180ms ease;"></div>
+            <svg width="20" height="20" viewBox="0 0 24 24" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));display:block;">
+              <path d="M3 2l7.2 19.2 2.9-7.9 7.9-2.9L3 2z" fill="${p.color}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <div data-role="tag" style="position:absolute;left:16px;top:14px;background:${p.color};color:#0B0F17;font:700 10px/1 ui-monospace,monospace;padding:3px 6px;border-radius:6px;white-space:nowrap;border:1.5px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.28);"></div>
+          `;
+          layer.appendChild(node);
+        }
+        node.style.transform = `translate3d(${Math.round(p.x)}px, ${Math.round(p.y)}px, 0)`;
+        const ring = node.querySelector('[data-role="ring"]') as HTMLDivElement | null;
+        if (ring) {
+          if (p.alert) {
+            ring.style.border = '2.5px solid #F43F5E';
+            ring.style.background = 'rgba(244,63,94,0.26)';
+            ring.style.opacity = '1';
+            ring.style.transform = 'scale(1.45)';
+          } else if (p.clicking) {
+            ring.style.border = `2px solid ${p.color}`;
+            ring.style.background = `${p.color}40`;
+            ring.style.opacity = '1';
+            ring.style.transform = 'scale(1.35)';
+          } else {
+            ring.style.opacity = '0';
+            ring.style.transform = 'scale(0.6)';
+          }
+        }
+        const tag = node.querySelector('[data-role="tag"]') as HTMLDivElement | null;
+        if (tag) {
+          const textColor = p.agentId === 'clicker' || p.agentId === 'forms' || p.agentId === 'layout' ? '#0B0F17' : '#FFFFFF';
+          tag.style.color = textColor;
+          tag.textContent = `${p.label}${p.action ? ` · ${p.action.slice(0, 22)}` : ''}`;
+        }
+      }
+    }, cursors)
     .catch(() => {});
 }
 
 async function removeBotCursor(page: Page): Promise<void> {
   await page
     .evaluate(() => {
-      document.getElementById('__probe_bot_cursor__')?.remove();
+      document.getElementById('__probe_swarm_cursors__')?.remove();
     })
     .catch(() => {});
 }
@@ -167,7 +243,7 @@ async function inspectViewportDom(
           return el.scrollWidth > el.clientWidth + 8;
         }).length;
 
-      // Detect overlapping interactive siblings/controls
+      // Detect overlapping interactive controls using per-line client rects so multi-line wrapped inline links are not falsely flagged
       const interactive = Array.from(
         document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')
       )
@@ -178,11 +254,16 @@ async function inspectViewportDom(
           return r.width >= 10 && r.height >= 10 && r.bottom > 0 && r.top < window.innerHeight;
         })
         .slice(0, 60)
-        .map((el) => ({
-          el,
-          rect: el.getBoundingClientRect(),
-          label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
-        }));
+        .map((el) => {
+          const rects = Array.from(el.getClientRects()).filter(
+            (r) => r.width >= 4 && r.height >= 4 && r.bottom > 0 && r.top < window.innerHeight
+          );
+          return {
+            el,
+            rects: rects.length > 0 ? rects : [el.getBoundingClientRect()],
+            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
+          };
+        });
 
       const overlaps: OverlapRecord[] = [];
       for (let i = 0; i < interactive.length && overlaps.length < 5; i++) {
@@ -190,12 +271,22 @@ async function inspectViewportDom(
         for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
           const b = interactive[j]!;
           if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-          const ix = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left));
-          const iy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top));
-          const interArea = ix * iy;
-          if (interArea <= 0) continue;
-          const minArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
-          if (minArea > 0 && interArea / minArea > 0.35) {
+          let foundOverlap = false;
+          for (const ra of a.rects) {
+            if (foundOverlap) break;
+            for (const rb of b.rects) {
+              const ix = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
+              const iy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
+              const interArea = ix * iy;
+              if (interArea <= 0) continue;
+              const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
+              if (minArea > 0 && interArea / minArea > 0.35) {
+                foundOverlap = true;
+                break;
+              }
+            }
+          }
+          if (foundOverlap) {
             overlaps.push({
               firstLabel: a.label,
               secondLabel: b.label,
@@ -251,10 +342,36 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const viewportMetrics: ViewportMetrics[] = [];
   let cookieFindings: CookieFinding[] = [];
   let securityHeaders = auditSecurityHeaders({}, false);
+  let secretFindings: SecretFinding[] = [];
+  const skipSecurity = options.skipSecurity === true;
   let seo: SeoMetrics | null = null;
   let performance: PerformanceMetrics | null = null;
   let worstInpMs: number | null = null;
   const scriptSamples: string[] = [];
+  const swarmCursors = new Map<SwarmAgentId, SwarmCursorPoint>();
+
+  const setSwarmCursor = async (
+    pg: Page | null,
+    agentId: SwarmAgentId,
+    x: number,
+    y: number,
+    action: string,
+    opts?: { clicking?: boolean; alert?: boolean }
+  ): Promise<SwarmCursorPoint> => {
+    const meta = AGENT_META[agentId];
+    const point: SwarmCursorPoint = {
+      agentId,
+      label: meta.label,
+      color: meta.color,
+      x: Math.round(x),
+      y: Math.round(y),
+      action: action.slice(0, 48),
+      ...(opts?.clicking ? { clicking: true } : {}),
+      ...(opts?.alert ? { alert: true } : {}),
+    };
+    swarmCursors.set(agentId, point);
+    return point;
+  };
 
   const runController = new AbortController();
   const watchdogTimer = setTimeout(() => {
@@ -300,11 +417,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     progress: number,
     extra?: Partial<Parameters<NonNullable<ScanOptions['onProgress']>>[0]>
   ) => {
+    const agentMeta = extra?.agentId ? AGENT_META[extra.agentId] : undefined;
     options.onProgress?.({
       stage,
       message,
       progress,
       timestamp: new Date().toISOString(),
+      ...(agentMeta ? { agentLabel: agentMeta.label, agentColor: agentMeta.color } : {}),
+      ...(swarmCursors.size > 0 ? { cursors: Array.from(swarmCursors.values()) } : {}),
       counts: {
         pagesVisited: pagesVisited.length,
         actionsRun: actionsExecuted.length,
@@ -435,7 +555,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       const status = res.status();
       const type = req.resourceType();
       const isApi = type === 'fetch' || type === 'xhr';
-      if (status >= 400 || (isApi && durationMs > SLOW_API_MS)) {
+      const isSlowApi = isApi && !isBackgroundPrefetch(res.url(), req.headers()) && durationMs > SLOW_API_MS;
+      if (status >= 400 || isSlowApi) {
         networkRecords.push({
           url: res.url(),
           method: req.method(),
@@ -443,7 +564,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           resourceType: type,
           durationMs,
           failed: status >= 400,
-          isSlowApi: isApi && durationMs > SLOW_API_MS,
+          isSlowApi,
           isCorsError: false,
         });
       }
@@ -521,35 +642,68 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     }
 
     checkAborted(runController.signal);
-    emit('security', 'Auditing security headers, cookies & client script exposure', 25, {
+    const errCountInit = consoleRecords.filter((c) => c.type === 'error' || c.isHydration).length + pageErrors.length;
+    const netFailInit = networkRecords.filter((n) => n.failed).length;
+    await setSwarmCursor(page, 'network', 1240, 120, errCountInit > 0 || netFailInit > 0 ? `${errCountInit} err / ${netFailInit} fail` : 'Monitoring HTTP & console', { alert: errCountInit > 0 || netFailInit > 0 });
+    emit('console_network', `Errors agent active — ${errCountInit} console/crash, ${netFailInit} failed requests`, 22, {
       currentUrl: page.url(),
+      agentId: 'network',
+      cursor: { x: 1240, y: 120 },
+      ...(errCountInit > 0 ? { finding: { agentId: 'network', severity: 'critical', message: `${errCountInit} runtime/console error(s) detected on load`, timestamp: new Date().toISOString() } } : {}),
+      ...(netFailInit > 0 ? { finding: { agentId: 'network', severity: 'warning', message: `${netFailInit} failed HTTP request(s) on load`, timestamp: new Date().toISOString() } } : {}),
     });
-    securityHeaders = auditSecurityHeaders(headers, validation.url.startsWith('https://'));
 
-    const cookies = await context.cookies();
-    cookieFindings = cookies
-      .map((c) => {
-        const missingFlags: string[] = [];
-        if (!c.httpOnly) missingFlags.push('HttpOnly');
-        if (validation.url.startsWith('https://') && !c.secure) missingFlags.push('Secure');
-        if (!c.sameSite || c.sameSite === 'None') missingFlags.push('SameSite');
-        return { name: c.name, missingFlags };
-      })
-      .filter((c) => c.missingFlags.length > 0);
+    if (!skipSecurity) {
+      checkAborted(runController.signal);
+      emit('security', 'Auditing security headers, cookies & client script exposure', 28, {
+        currentUrl: page.url(),
+      });
+      securityHeaders = auditSecurityHeaders(headers, validation.url.startsWith('https://'));
 
-    const inlineScripts = await page
-      .evaluate(() =>
-        Array.from(document.querySelectorAll('script:not([src])'))
-          .map((s) => s.textContent ?? '')
-          .join('\n')
-          .slice(0, 50_000)
-      )
-      .catch(() => '');
-    const secretFindings = scanClientSecrets([inlineScripts, ...scriptSamples].join('\n'));
+      const cookies = await context.cookies();
+      cookieFindings = cookies
+        .map((c) => {
+          const missingFlags: string[] = [];
+          if (!c.httpOnly) missingFlags.push('HttpOnly');
+          if (validation.url.startsWith('https://') && !c.secure) missingFlags.push('Secure');
+          if (!c.sameSite || c.sameSite === 'None') missingFlags.push('SameSite');
+          return { name: c.name, missingFlags };
+        })
+        .filter((c) => c.missingFlags.length > 0);
+
+      const inlineScripts = await page
+        .evaluate(() =>
+          Array.from(document.querySelectorAll('script:not([src])'))
+            .map((s) => s.textContent ?? '')
+            .join('\n')
+            .slice(0, 50_000)
+        )
+        .catch(() => '');
+      secretFindings = scanClientSecrets([inlineScripts, ...scriptSamples].join('\n'));
+    } else {
+      securityHeaders = [];
+      cookieFindings = [];
+      secretFindings = [];
+    }
 
     checkAborted(runController.signal);
-    emit('performance_seo', 'Measuring Core Web Vitals & SEO structure', 35, {
+    const a11yTarget = await page
+      .evaluate(() => {
+        const el =
+          document.querySelector('img:not([alt]), img[alt=""], h1, main') ??
+          document.body;
+        const r = el.getBoundingClientRect();
+        return {
+          x: Math.max(80, Math.min(1300, r.left + r.width / 2)),
+          y: Math.max(80, Math.min(760, r.top + Math.min(40, r.height / 2))),
+        };
+      })
+      .catch(() => ({ x: 720, y: 180 }));
+    await setSwarmCursor(page, 'a11y', a11yTarget.x, a11yTarget.y, 'Auditing H1, alt & CWV');
+    emit('performance_seo', 'A11y agent auditing Core Web Vitals, headings & image alt text', 35, {
       currentUrl: page.url(),
+      agentId: 'a11y',
+      cursor: { x: Math.round(a11yTarget.x), y: Math.round(a11yTarget.y) },
     });
     seo = await page
       .evaluate(() => {
@@ -605,8 +759,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       .catch(() => null);
 
     // Clean Multi-Viewport Inspection & Report Screenshots FIRST (no overlay)
-    emit('screenshots', 'Capturing Desktop, Tablet & Mobile layout screenshots', 48, {
+    emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
       currentUrl: page.url(),
+      agentId: 'layout',
     });
     for (const vp of viewports) {
       checkAborted(runController.signal);
@@ -628,13 +783,47 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         ...inspected.metrics,
         ...(shot && options.captureScreenshots ? { screenshotBase64: shot } : {}),
       });
+      const lx = Math.round(vp.width * 0.72);
+      const ly = Math.round(vp.height * 0.28);
+      const hasLayoutIssue = inspected.metrics.overflowX > 2 || inspected.overlaps.length > 0 || inspected.metrics.clippedElements > 0;
+      await setSwarmCursor(null, 'layout', lx, ly, `${vp.name}: ${inspected.metrics.overflowX > 0 ? `+${inspected.metrics.overflowX}px` : 'OK'}`, { alert: hasLayoutIssue });
       if (shot && options.captureLiveFrames) {
-        emit('screenshots', `Checked ${vp.name} (${vp.width}×${vp.height}) layout`, 52, {
+        emit('screenshots', `Layout checked ${vp.name} (${vp.width}×${vp.height})${inspected.metrics.overflowX > 0 ? ` · +${inspected.metrics.overflowX}px overflow` : ''}${inspected.overlaps.length > 0 ? ` · ${inspected.overlaps.length} overlap(s)` : ''}`, 52, {
           viewport: vp.name,
           currentUrl: page.url(),
+          agentId: 'layout',
+          cursor: { x: lx, y: ly },
           screenshotBase64: shot,
+          ...(hasLayoutIssue
+            ? {
+                finding: {
+                  agentId: 'layout',
+                  severity: 'warning',
+                  message: `${vp.name}: overflow=${inspected.metrics.overflowX}px, overlaps=${inspected.overlaps.length}, clipped=${inspected.metrics.clippedElements}`,
+                  timestamp: new Date().toISOString(),
+                },
+              }
+            : {}),
         });
       }
+    }
+    if (seo) {
+      const a11ySummary = `H1:${seo.h1Count} · missingAlt:${seo.imagesMissingAlt} · LCP:${performance?.lcpMs ?? '?'}ms`;
+      emit('performance_seo', `A11y & Perf snapshot — ${a11ySummary}`, 54, {
+        currentUrl: page.url(),
+        agentId: 'a11y',
+        action: a11ySummary,
+        ...(seo.h1Count === 0 || seo.imagesMissingAlt > 0
+          ? {
+              finding: {
+                agentId: 'a11y',
+                severity: 'polish',
+                message: `SEO/A11y: h1=${seo.h1Count}, missingAlt=${seo.imagesMissingAlt}${seo.description ? '' : ', missing meta description'}`,
+                timestamp: new Date().toISOString(),
+              },
+            }
+          : {}),
+      });
     }
 
     // LIVE INTERACTIVE MOUSE-CLICKING BOT + MULTI-ROUTE EXPLORER
@@ -656,8 +845,76 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
+    // Track clicked controls by normalized route + element order (not fragile pixel Y) so scrolling never re-clicks/double-flags
     const clickedSignatures = new Set<string>();
     const deadSeen = new Set<string>();
+    const toNavKey = (raw: string, base?: string): string | null => {
+      try {
+        const u = base ? new URL(raw, base) : new URL(raw);
+        return `${u.origin}${u.pathname}${u.search}`;
+      } catch {
+        return null;
+      }
+    };
+    const visitedNavTargets = new Set<string>(
+      [toNavKey(validation.url)].filter((v): v is string => v !== null)
+    );
+
+    const captureInteractionState = async () =>
+      page
+        .evaluate(() => {
+          const text = document.body?.innerText ?? '';
+          let textHash = 2166136261;
+          for (let i = 0; i < text.length; i++) {
+            textHash = (textHash ^ text.charCodeAt(i)) * 16777619;
+          }
+
+          let classHash = 2166136261;
+          const statefulEls = document.querySelectorAll(
+            'button, [role="button"], [role="tab"], [role="tabpanel"], section, dialog, [aria-expanded], [aria-selected], [aria-pressed], [aria-current], [data-state], details'
+          );
+          for (let i = 0; i < statefulEls.length && i < 120; i++) {
+            const el = statefulEls[i]!;
+            const sigStr = `${el.className ?? ''}|${el.getAttribute('aria-expanded') ?? ''}|${el.getAttribute('aria-selected') ?? ''}|${el.getAttribute('aria-pressed') ?? ''}|${el.getAttribute('aria-current') ?? ''}|${el.getAttribute('data-state') ?? ''}|${el.hasAttribute('hidden')}|${el.hasAttribute('open')}`;
+            for (let j = 0; j < sigStr.length; j++) {
+              classHash = (classHash ^ sigStr.charCodeAt(j)) * 16777619;
+            }
+          }
+
+          let scrollSum = Math.round(window.scrollY) + Math.round(window.scrollX);
+          const allContainers = document.querySelectorAll('main, section, div');
+          for (let i = 0; i < allContainers.length && i < 60; i++) {
+            const c = allContainers[i]!;
+            if (c.scrollHeight > c.clientHeight + 4) {
+              scrollSum += Math.round(c.scrollTop);
+            }
+          }
+
+          return {
+            url: location.href,
+            childCount: document.body?.querySelectorAll('*').length ?? 0,
+            textLen: text.length,
+            textHash: textHash >>> 0,
+            classHash: classHash >>> 0,
+            scrollY: Math.round(window.scrollY),
+            scrollX: Math.round(window.scrollX),
+            scrollSum,
+            openStates: document.querySelectorAll(
+              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
+            ).length,
+          };
+        })
+        .catch(() => ({
+          url: page.url(),
+          childCount: 0,
+          textLen: 0,
+          textHash: 0,
+          classHash: 0,
+          scrollY: 0,
+          scrollX: 0,
+          scrollSum: 0,
+          openStates: 0,
+        }));
 
     for (let rIdx = 0; rIdx < routesQueue.length && actionsExecuted.length < maxActions; rIdx++) {
       checkAborted(runController.signal);
@@ -665,14 +922,20 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
       const routeUrl = routesQueue[rIdx]!;
       if (rIdx > 0) {
-        emit('exploring', `Navigating bot to ${routeUrl}`, 56 + Math.round((rIdx / maxPages) * 12), {
+        await setSwarmCursor(null, 'explorer', 220, 76, `Route: ${new URL(routeUrl).pathname}`);
+        emit('exploring', `Explorer navigating to ${routeUrl}`, 56 + Math.round((rIdx / maxPages) * 12), {
           currentUrl: routeUrl,
           viewport: 'desktop',
+          agentId: 'explorer',
+          action: `Navigated to ${new URL(routeUrl).pathname}`,
+          cursor: { x: 220, y: 76 },
         });
         await page
           .goto(routeUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
           .catch(() => null);
         await waitForDomStability(page, 350, 1_500);
+        const navKey = toNavKey(page.url());
+        if (navKey) visitedNavTargets.add(navKey);
         if (!pagesVisited.includes(page.url())) {
           pagesVisited.push(page.url());
         }
@@ -681,7 +944,25 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
 
       if (options.captureLiveFrames) {
-        await attachBotCursor(page);
+        // Seed all 6 specialist colored cursors cleanly across the live viewport so users see the full swarm immediately
+        if (!swarmCursors.has('explorer')) {
+          await setSwarmCursor(page, 'explorer', 180, 72, 'Scanning routes');
+        }
+        if (!swarmCursors.has('clicker')) {
+          await setSwarmCursor(page, 'clicker', 460, 260, 'Ready to click');
+        }
+        if (!swarmCursors.has('forms')) {
+          await setSwarmCursor(page, 'forms', 740, 210, 'Scanning inputs');
+        }
+        if (!swarmCursors.has('layout')) {
+          await setSwarmCursor(page, 'layout', 1020, 280, 'Checked 3 viewports');
+        }
+        if (!swarmCursors.has('network')) {
+          await setSwarmCursor(page, 'network', 1200, 110, 'Watching errors');
+        }
+        if (!swarmCursors.has('a11y')) {
+          await setSwarmCursor(page, 'a11y', 360, 440, 'Auditing A11y');
+        }
       }
 
       // Safe Read-Only Search / Text Input Probe
@@ -708,9 +989,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       for (const inp of inputCandidates) {
         if (!inp.visible || actionsExecuted.length >= maxActions) break;
         try {
-          if (options.captureLiveFrames) {
-            await updateBotCursor(page, inp.x, inp.y, `Input: ${inp.placeholder}`, true);
-          }
+          await setSwarmCursor(page, 'forms', inp.x, inp.y, `Input: ${inp.placeholder}`, { clicking: true });
           await page.mouse.move(inp.x, inp.y, { steps: 5 });
           await page.mouse.click(inp.x, inp.y);
           await page.keyboard.type('probe-test', { delay: 15 });
@@ -724,10 +1003,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           await page.keyboard.press('Backspace').catch(() => {});
           const actLabel = `Typed safe input "${inp.placeholder}"`;
           actionsExecuted.push(actLabel);
-          const frame = options.captureLiveFrames ? await captureFrame(page, 50) : undefined;
+          const frame = options.captureLiveFrames ? await captureFrame(page, 52) : undefined;
           emit('exploring', actLabel, 64, {
             currentUrl: page.url(),
             viewport: 'desktop',
+            agentId: 'forms',
             cursor: { x: Math.round(inp.x), y: Math.round(inp.y) },
             action: actLabel,
             screenshotBase64: frame,
@@ -745,6 +1025,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             const list = Array.from(
               document.querySelectorAll('button, [role="button"], [role="tab"], summary, a[href]')
             );
+            const sigCounts = new Map<string, number>();
+            const pathKey = location.pathname || '/';
             return list
               .map((el) => {
                 const style = window.getComputedStyle(el);
@@ -765,13 +1047,25 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                 const aria = (el.getAttribute('aria-label') ?? '').trim().slice(0, 60);
                 const href = (el.getAttribute('href') ?? '').trim();
                 const label = text || aria || href;
+                const baseKey = `${tag}|${label}`;
+                const nth = sigCounts.get(baseKey) ?? 0;
+                sigCounts.set(baseKey, nth + 1);
+                const alreadyActive =
+                  el.getAttribute('aria-selected') === 'true' ||
+                  el.getAttribute('aria-pressed') === 'true' ||
+                  el.getAttribute('aria-expanded') === 'true' ||
+                  el.getAttribute('aria-current') === 'page' ||
+                  el.getAttribute('aria-current') === 'true' ||
+                  el.getAttribute('data-state') === 'active' ||
+                  el.getAttribute('data-state') === 'open';
                 return {
-                  sig: `${tag}|${label}|${Math.round(r.left / 10)}|${Math.round(r.top / 10)}`,
+                  sig: `${pathKey}|${baseKey}|${nth}`,
                   tag,
                   typeAttr: el.getAttribute('type') ?? '',
                   roleAttr: el.getAttribute('role') ?? '',
                   label,
                   href,
+                  alreadyActive,
                   x: r.left + r.width / 2,
                   y: r.top + r.height / 2,
                 };
@@ -781,37 +1075,33 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           })
           .catch(() => []);
 
-        const nextTarget = targets.find((t) => {
+        const eligibleTargets = targets.filter((t) => {
           if (!t.label || clickedSignatures.has(t.sig)) return false;
           if (isDestructiveLabel(`${t.label} ${t.href}`)) return false;
-          if (t.tag === 'a' && /^https?:\/\//i.test(t.href) && !t.href.startsWith(origin)) return false;
-          if (t.tag === 'a' && /^(mailto|tel|javascript):/i.test(t.href)) return false;
+          if (t.tag === 'a') {
+            if (/^https?:\/\//i.test(t.href) && !t.href.startsWith(origin)) return false;
+            if (/^(mailto|tel|javascript):/i.test(t.href)) return false;
+            const navKey = toNavKey(t.href, page.url());
+            if (!navKey || !navKey.startsWith(origin) || visitedNavTargets.has(navKey)) return false;
+          }
           return true;
         });
+
+        // Interact with in-page controls (buttons, tabs, summaries) before navigating via links
+        const nextTarget =
+          eligibleTargets.find((t) => t.tag !== 'a') ?? eligibleTargets[0];
 
         if (!nextTarget) break;
         clickedSignatures.add(nextTarget.sig);
 
-        const beforeState = await page
-          .evaluate(() => ({
-            url: location.href,
-            childCount: document.body?.querySelectorAll('*').length ?? 0,
-            textLen: document.body?.innerText?.length ?? 0,
-            openStates: document.querySelectorAll(
-              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
-            ).length,
-          }))
-          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+        const beforeState = await captureInteractionState();
         const errsBefore = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
         const reqBefore = totalRequestsObserved;
 
-        if (options.captureLiveFrames) {
-          await updateBotCursor(page, nextTarget.x, nextTarget.y, nextTarget.label, false);
-        }
+        const actingAgent: SwarmAgentId = nextTarget.tag === 'a' ? 'explorer' : 'clicker';
+        await setSwarmCursor(page, actingAgent, nextTarget.x, nextTarget.y, nextTarget.label, { clicking: false });
         await page.mouse.move(nextTarget.x, nextTarget.y, { steps: 6 }).catch(() => {});
-        if (options.captureLiveFrames) {
-          await updateBotCursor(page, nextTarget.x, nextTarget.y, nextTarget.label, true);
-        }
+        await setSwarmCursor(page, actingAgent, nextTarget.x, nextTarget.y, nextTarget.label, { clicking: true });
 
         const beforeClickUrl = page.url();
         await page.mouse.click(nextTarget.x, nextTarget.y).catch(() => {});
@@ -823,30 +1113,28 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           worstInpMs = sampledInp;
         }
 
-        const afterState = await page
-          .evaluate(() => ({
-            url: location.href,
-            childCount: document.body?.querySelectorAll('*').length ?? 0,
-            textLen: document.body?.innerText?.length ?? 0,
-            openStates: document.querySelectorAll(
-              '[aria-expanded="true"], [aria-selected="true"], [data-state="open"], dialog[open], [role="dialog"]'
-            ).length,
-          }))
-          .catch(() => ({ url: page.url(), childCount: 0, textLen: 0, openStates: 0 }));
+        const afterState = await captureInteractionState();
 
         const errsAfter = pageErrors.length + consoleRecords.filter((c) => c.type === 'error').length;
         const reqAfter = totalRequestsObserved;
 
         const isButtonLike = nextTarget.tag === 'button' || nextTarget.roleAttr === 'button';
+        const hadScrollChange =
+          Math.abs(afterState.scrollY - beforeState.scrollY) > 12 ||
+          Math.abs(afterState.scrollX - beforeState.scrollX) > 12 ||
+          Math.abs(afterState.scrollSum - beforeState.scrollSum) > 12;
         const hadNoEffect =
           afterState.url === beforeState.url &&
           afterState.childCount === beforeState.childCount &&
           Math.abs(afterState.textLen - beforeState.textLen) < 2 &&
+          afterState.textHash === beforeState.textHash &&
+          afterState.classHash === beforeState.classHash &&
           afterState.openStates === beforeState.openStates &&
+          !hadScrollChange &&
           errsAfter === errsBefore &&
           reqAfter === reqBefore;
 
-        if (isButtonLike && hadNoEffect && !deadSeen.has(nextTarget.sig)) {
+        if (isButtonLike && hadNoEffect && !nextTarget.alreadyActive && !deadSeen.has(nextTarget.sig)) {
           deadSeen.add(nextTarget.sig);
           deadControls.push({
             label: nextTarget.label,
@@ -859,29 +1147,63 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         const statusNote =
           errsAfter > errsBefore
             ? ' [error triggered]'
-            : isButtonLike && hadNoEffect
+            : isButtonLike && hadNoEffect && !nextTarget.alreadyActive
               ? ' [no visible response]'
               : '';
         const actionDesc = `Clicked ${nextTarget.tag} "${nextTarget.label.slice(0, 34)}"${statusNote}`;
         actionsExecuted.push(actionDesc);
 
-        if (afterState.url !== beforeClickUrl && !pagesVisited.includes(afterState.url)) {
-          if (afterState.url.startsWith(origin)) {
-            pagesVisited.push(afterState.url);
-          } else {
-            await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+        if (nextTarget.tag === 'a') {
+          const hrefKey = toNavKey(nextTarget.href, beforeClickUrl);
+          if (hrefKey) visitedNavTargets.add(hrefKey);
+        }
+        if (afterState.url !== beforeClickUrl) {
+          const navKey = toNavKey(afterState.url);
+          if (navKey) visitedNavTargets.add(navKey);
+          if (!pagesVisited.includes(afterState.url)) {
+            if (afterState.url.startsWith(origin)) {
+              pagesVisited.push(afterState.url);
+            } else {
+              await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null);
+            }
           }
         }
 
         // If a dialog was opened cleanly, close with Escape after recording frame
         const liveProgress = Math.min(88, 58 + Math.round((actionsExecuted.length / maxActions) * 30));
-        const frame = options.captureLiveFrames ? await captureFrame(page, 50) : undefined;
+        const flaggedAlert = errsAfter > errsBefore || (isButtonLike && hadNoEffect && !nextTarget.alreadyActive);
+        if (errsAfter > errsBefore) {
+          await setSwarmCursor(page, 'network', nextTarget.x + 22, nextTarget.y - 16, 'Error caught!', { alert: true });
+        } else if (flaggedAlert) {
+          await setSwarmCursor(page, 'clicker', nextTarget.x, nextTarget.y, 'Dead button!', { alert: true });
+        }
+        const frame = options.captureLiveFrames ? await captureFrame(page, 52) : undefined;
         emit('exploring', actionDesc, liveProgress, {
           currentUrl: page.url(),
           viewport: 'desktop',
+          agentId: errsAfter > errsBefore ? 'network' : actingAgent,
           cursor: { x: Math.round(nextTarget.x), y: Math.round(nextTarget.y) },
           action: actionDesc,
           screenshotBase64: frame,
+          ...(errsAfter > errsBefore
+            ? {
+                finding: {
+                  agentId: 'network',
+                  severity: 'critical',
+                  message: `Error triggered after clicking "${nextTarget.label.slice(0, 32)}"`,
+                  timestamp: new Date().toISOString(),
+                },
+              }
+            : flaggedAlert
+              ? {
+                  finding: {
+                    agentId: 'clicker',
+                    severity: 'warning',
+                    message: `Unresponsive button: "${nextTarget.label.slice(0, 36)}"`,
+                    timestamp: new Date().toISOString(),
+                  },
+                }
+              : {}),
         });
 
         if (afterState.openStates > beforeState.openStates) {
@@ -936,6 +1258,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       securityHeaders,
       cookieFindings,
       secretFindings,
+      securitySkipped: skipSecurity,
       mixedContentUrls: Array.from(mixedContentUrls),
       sourceMapUrls: Array.from(sourceMapUrls),
       blockedEgressUrls: Array.from(blockedEgressUrls),

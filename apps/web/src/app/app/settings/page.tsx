@@ -281,7 +281,7 @@ function SettingsInner() {
 
           {activeTab === 'appearance' && (
             <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 xl:grid-cols-3">
                 {(
                   [
                     { id: 'light', label: 'Light', hint: 'Precision #F7F8FA daylight workspace', icon: Sun },
@@ -362,25 +362,43 @@ function SettingsInner() {
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-lg border border-border bg-background p-4">
+              <div className="grid gap-3 xl:grid-cols-3">
+                <div className="min-w-0 rounded-lg border border-border bg-background p-4">
                   <p className="text-xs text-muted-foreground">Logged Worker Runs</p>
-                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-foreground">
+                  <p className="tabular mt-1 font-mono text-lg xl:text-xl font-semibold text-foreground truncate">
                     {health?.usage?.totalRunsLogged ?? 0}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div className="min-w-0 rounded-lg border border-border bg-background p-4">
                   <p className="text-xs text-muted-foreground">Total AI Tokens</p>
-                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-foreground">
+                  <p className="tabular mt-1 font-mono text-lg xl:text-xl font-semibold text-foreground truncate">
                     {(health?.usage?.totalInputTokens ?? 0) + (health?.usage?.totalOutputTokens ?? 0)}
                   </p>
                 </div>
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div className="min-w-0 rounded-lg border border-border bg-background p-4">
                   <p className="text-xs text-muted-foreground">Estimated COGS (USD)</p>
-                  <p className="tabular mt-1 font-mono text-2xl font-semibold text-primary">
+                  <p className="tabular mt-1 font-mono text-lg xl:text-xl font-semibold text-primary truncate">
                     ${(health?.estimatedCostUsd ?? 0).toFixed(4)}
                   </p>
                 </div>
+              </div>
+
+              <div className="rounded-lg border border-border bg-background p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-foreground">Workspace Beta Envelope</p>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {runs.length} / 100 runs recorded
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: `${Math.min(100, runs.length)}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Cloud scan endpoint limits: 20 req/min (<code className="font-mono text-[10px]">POST /api/runs</code>) · 30 req/min (<code className="font-mono text-[10px]">POST /api/cli/telemetry</code>) · 15 req/min GitHub review · max 3 concurrent browsers.
+                </p>
               </div>
             </div>
           )}

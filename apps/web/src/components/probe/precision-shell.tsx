@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import '@/lib/probe/desktop-bridge';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import {
   useWorkspaceHealth,
@@ -170,6 +171,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
 
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
@@ -181,6 +183,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         setCollapsed(true);
       }
     } catch { /* ignore */ }
+    if (window.probeDesktop?.isDesktop) {
+      window.probeDesktop
+        .getInfo()
+        .then((info) => setDesktopVersion(info.version))
+        .catch(() => setDesktopVersion('0.1.0'));
+    }
   }, []);
 
   useEffect(() => {
@@ -518,6 +526,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {desktopVersion && (
+              <span className="hidden lg:inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 font-mono text-[11px] font-medium text-foreground">
+                <Laptop className="size-3.5 text-primary" />
+                Desktop v{desktopVersion}
+              </span>
+            )}
             {/* Real Live Scan Indicator (only shown when actual runs are executing) */}
             {activeRuns.length > 0 && (
               <Link
@@ -587,7 +601,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/app/new-scan"
-              className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
+              className="hidden sm:inline-flex h-11 md:h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
             >
               <Activity className="size-3.5" />
               New Audit

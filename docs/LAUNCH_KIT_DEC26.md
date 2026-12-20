@@ -1,7 +1,9 @@
 # Probe™ — Dec 26, 2026 Birthday Launch Kit
 
 **Tagline:** *Find what breaks before your users do.*  
-**Verified Proof Point:** Probe audited its own Next.js production app in **16.4s** → caught **5 real issues** (`96/100`: 6 small mobile tap targets + 4 missing security headers) → fixed → re-ran in **14.2s** → **`100/100` (0 issues)**.
+**Verified Proof Points:**
+- Audited Probe's own workspace (`http://localhost:3000/app` across 7 pages & 18 mouse actions): **`87/100 → 100/100`** (`Issues: 7 → 0`, `Duration: 24.2s → 11.1s`) after batching Neon queries (`GET /api/findings/recent`), removing duplicate DB health pings, and enlarging mobile tap targets (`>= 44px`).
+- Earlier landing-page audit: **`96/100 → 100/100`** (`16.4s → 14.2s`) after adding security headers (`CSP`, `XFO`, `XCTO`, `Referrer-Policy`) and `44px` tap targets.
 
 ---
 
@@ -25,7 +27,7 @@
 **Tweet 3:**
 > Built for developers shipping fast with Cursor, Antigravity, Claude Code, Lovable, Bolt, and Replit.
 >
-> Every issue gives you a one-click **Copy Fix Prompt** ready to paste straight back into your AI editor.
+> Includes **Windows Desktop (`Probe-Setup-0.1.0.exe`)**, **GitHub Repo / CLI Code Reviewer (`probe review`)**, **Visual Screenshot Diff Slider**, **Copy All Fixes Prompts**, and live **GitHub README SVG Badges**.
 >
 > Try it → [YOUR_LIVE_URL]
 
