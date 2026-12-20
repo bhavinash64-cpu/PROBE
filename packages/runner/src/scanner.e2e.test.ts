@@ -17,6 +17,11 @@ const HOME_HTML = `<!doctype html>
     <button id="class-toggle-btn" type="button" style="min-height:44px;min-width:120px;">Toggle Style</button>
     <button id="scroll-btn" type="button" style="min-height:44px;min-width:120px;">Jump Down</button>
     <p id="clipped-copy" style="width:90px;overflow:hidden;white-space:nowrap;">This long label overflows its container and is clipped horizontally</p>
+    <p style="width:210px;line-height:1.5;"><a href="/pricing">Very long wrapped article headline link text here</a> (<a href="/pricing">example.com</a>)</p>
+    <div style="position:relative;height:48px;width:240px;">
+      <button id="ov-a" type="button" style="position:absolute;left:0;top:0;width:120px;height:44px;">Real Overlap A</button>
+      <button id="ov-b" type="button" style="position:absolute;left:20px;top:4px;width:120px;height:44px;">Real Overlap B</button>
+    </div>
     <a href="/pricing" style="display:inline-block;padding:12px;">Pricing Page</a>
     <img src="/does-not-exist.png" alt="missing" width="120" height="80" />
     <img src="http://169.254.169.254/latest/meta-data" alt="ssrf-probe" width="10" height="10" />
@@ -99,6 +104,14 @@ describe('Playwright mouse-clicking bot E2E on buggy fixture app', () => {
       expect(ev.deadControls.some((d) => d.label.includes('Active Tab'))).toBe(false);
       expect(ev.deadControls.some((d) => d.label.includes('Toggle Style'))).toBe(false);
       expect(ev.deadControls.some((d) => d.label.includes('Jump Down'))).toBe(false);
+      expect(ev.overlaps.some((o) => o.firstLabel.includes('Very long wrapped'))).toBe(false);
+      expect(
+        ev.overlaps.some(
+          (o) =>
+            (o.firstLabel.includes('Real Overlap A') && o.secondLabel.includes('Real Overlap B')) ||
+            (o.firstLabel.includes('Real Overlap B') && o.secondLabel.includes('Real Overlap A'))
+        )
+      ).toBe(true);
       expect(ev.pageErrors.some((p) => p.message.includes('Exploded on button click'))).toBe(true);
       expect(ev.networkRecords.some((n) => n.url.includes('/does-not-exist.png') && n.status === 404)).toBe(true);
       expect(ev.pagesVisited.some((u) => u.includes('/pricing'))).toBe(true);

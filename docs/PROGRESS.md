@@ -265,3 +265,14 @@
 - **Multi-stage Worker Image (`infrastructure/docker/Dockerfile.worker`):** Replaced single-stage `npm ci --omit=dev && npm run build` (which lacked `typescript`) with a Node 22 builder stage compiling `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/ai`, and `@probe/worker` into `dist/`, followed by a lean `mcr.microsoft.com/playwright:v1.51.0-noble` runtime stage scoped via `--workspace` flags and non-root `USER pwuser`.
 - **Docker Web & Vercel Monorepo Build (`infrastructure/docker/Dockerfile.web`, `apps/web/vercel.json`):** Scoped `Dockerfile.web` workspace installs (skipping Electron `@probe/desktop`) and added `vercel.json` `buildCommand` to pre-compile the 7 workspace packages before `next build`.
 - **Verified Green:** Executed exact `apps/web/vercel.json` monorepo build + `next build` (**31 routes**), `10/10` workspaces `typecheck`, and **38/38** Vitest tests after final edit.
+
+### Phase 7 Multi-Site Precision Audits, Overlap Fix & Desktop Rebuild (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Live Safe Mode Beta Audits (`@probe/cli`):**
+  - `https://httpbin.org/html`: **95 / 100** (`10.7s`, `1` page, `6` accurate security/SEO findings).
+  - `https://news.ycombinator.com`: Initially `83 / 100` (`ui_ux 37`) with `5` false-positive inline wrapped-link overlaps and `5` repeated clicks on `past`.
+  - `https://orm.drizzle.team`: **59 / 100** (hard score cap, `14.1s`, `6` pages, `12` bot actions) — caught **2 real uncaught JS crashes** (`Identifier 'toggleBurgerMenu'` and `Identifier 'changeNpmTab'` redeclaration errors) plus real mobile/tablet overlapping controls (`"How to upgrade?" & "Talk to creator"`).
+- **Scanner Fixes (`packages/runner/src/scanner.ts`, `packages/runner/src/scanner.e2e.test.ts`):**
+  - Switched `inspectViewportDom()` overlap detection from coarse `getBoundingClientRect()` to per-line `getClientRects()` so wrapped inline `<a>` links are never falsely flagged while genuinely overlapping controls remain caught (verified in Chromium E2E test + live Drizzle re-audit).
+  - Recorded both clicked link `href` destination and final landed `page.url()` in `visitedNavTargets` to stop repeated clicks on navbar links like HN's `past`.
+  - Re-audited `https://news.ycombinator.com`: jumped from `83 / 100` to **96 / 100** (`ui_ux 87`, `11` pages crawled, `10.3s`, `5/5` exact findings, zero false-positive overlaps or repeated `past` clicks).
+- **Rebuilt Downstream Packages & Windows Installer:** Rebuilt `@probe/cli`, `@probe/worker`, and `@probe/desktop` (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`, `88,974,309` bytes, `2026-12-20`) bundling the updated `@probe/runner`.

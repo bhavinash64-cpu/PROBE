@@ -168,7 +168,7 @@ async function inspectViewportDom(
           return el.scrollWidth > el.clientWidth + 8;
         }).length;
 
-      // Detect overlapping interactive siblings/controls
+      // Detect overlapping interactive controls using per-line client rects so multi-line wrapped inline links are not falsely flagged
       const interactive = Array.from(
         document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')
       )
@@ -179,11 +179,16 @@ async function inspectViewportDom(
           return r.width >= 10 && r.height >= 10 && r.bottom > 0 && r.top < window.innerHeight;
         })
         .slice(0, 60)
-        .map((el) => ({
-          el,
-          rect: el.getBoundingClientRect(),
-          label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
-        }));
+        .map((el) => {
+          const rects = Array.from(el.getClientRects()).filter(
+            (r) => r.width >= 4 && r.height >= 4 && r.bottom > 0 && r.top < window.innerHeight
+          );
+          return {
+            el,
+            rects: rects.length > 0 ? rects : [el.getBoundingClientRect()],
+            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
+          };
+        });
 
       const overlaps: OverlapRecord[] = [];
       for (let i = 0; i < interactive.length && overlaps.length < 5; i++) {
@@ -191,12 +196,22 @@ async function inspectViewportDom(
         for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
           const b = interactive[j]!;
           if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-          const ix = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left));
-          const iy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top));
-          const interArea = ix * iy;
-          if (interArea <= 0) continue;
-          const minArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
-          if (minArea > 0 && interArea / minArea > 0.35) {
+          let foundOverlap = false;
+          for (const ra of a.rects) {
+            if (foundOverlap) break;
+            for (const rb of b.rects) {
+              const ix = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
+              const iy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
+              const interArea = ix * iy;
+              if (interArea <= 0) continue;
+              const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
+              if (minArea > 0 && interArea / minArea > 0.35) {
+                foundOverlap = true;
+                break;
+              }
+            }
+          }
+          if (foundOverlap) {
             overlaps.push({
               firstLabel: a.label,
               secondLabel: b.label,
@@ -948,6 +963,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         const actionDesc = `Clicked ${nextTarget.tag} "${nextTarget.label.slice(0, 34)}"${statusNote}`;
         actionsExecuted.push(actionDesc);
 
+        if (nextTarget.tag === 'a') {
+          const hrefKey = toNavKey(nextTarget.href, beforeClickUrl);
+          if (hrefKey) visitedNavTargets.add(hrefKey);
+        }
         if (afterState.url !== beforeClickUrl) {
           const navKey = toNavKey(afterState.url);
           if (navKey) visitedNavTargets.add(navKey);
