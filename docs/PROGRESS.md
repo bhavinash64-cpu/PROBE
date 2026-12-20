@@ -339,3 +339,10 @@
   - Fixed the `machineName` vs `deviceName` mismatch between `/app/cli` and `POST /api/cli/session` (API now accepts both), and added a **`Copy Token`** button once paired.
   - Fixed a real desktop overlap caught by our localhost CLI self-audit (`orm.drizzle.team` row vs Floating Mini-Swarm Pill) by adding bottom clearance (`pb-20`) when the floating pill is displayed.
 - **Verified End-to-End:** `POST /api/cli/session` (`create` + `approve`) succeeded with token generation; `node packages/cli/dist/index.js scan http://localhost:3000/app --no-ai --max-actions 4 --max-pages 1 --upload http://localhost:3000` scored **`93/100`** (`15.5s`) and uploaded to Neon PostgreSQL (`/app/reports/cli_f3143d2623ff`); `next build` (**31 routes**) + `tsc --noEmit --incremental false` passed cleanly.
+
+### New Scan Honesty Sync & Launch Tracker v4 (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **New Scan & Overview Consistency (`apps/web/src/app/app/new-scan/page.tsx`, `apps/web/src/app/app/page.tsx`):**
+  - Updated Local CLI commands in `/app/new-scan` and `/app` from unpublished `npx @probe/cli` to working `node packages/cli/dist/index.js ...`.
+  - Marked the `Security` module card in `/app/new-scan` honestly as **`Paused`** (disabled in `safe_cloud`, matching `/app`, `/app/live`, and `Not Tested` in reports).
+- **Dec 26 Launch Tracker (`docs/tracker.html` → `probe_dec26_tracker_v4`):** Synced Day 9 with every Dec 20 milestone (`6-Agent Colored Cursor Swarm`, `Option B` slim 4-link sidebar, `Replay Scrubber` + `Multi-Track Timeline`, `Bug Spotlight Popovers`, `Code Review` gutters/filters/`.patch`, `Report Mark Fixed` Projected Score, `localhost` CLI fix, `.dockerignore`/Cloud Run hardening, and rebuilt `Probe-Setup-0.1.0.exe`). Verified inline JS compiles cleanly with `vm.Script`.
+- **Verified Green:** `tracker.html v4` syntax check, `next build` (**31 routes**), and `tsc --noEmit --incremental false` passed.

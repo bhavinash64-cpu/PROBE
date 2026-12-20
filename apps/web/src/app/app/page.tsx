@@ -82,7 +82,7 @@ export default function OverviewPage() {
 
   const localCliCommand = useMemo(() => {
     const clean = urlInput.trim() || 'http://localhost:3000';
-    return `npx @probe/cli scan ${clean} --stress --repo . --upload ${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}`;
+    return `node packages/cli/dist/index.js scan ${clean} --stress --repo . --upload ${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}`;
   }, [urlInput]);
 
   function handleQuickLaunch(e: React.FormEvent) {

@@ -290,18 +290,18 @@
         ['P8.10', 'Verify npm pack --dry-run (probe-cli-0.1.0.tgz)', false, true],
         ['GATE', 'Test Gate: 100/100 Code Review on apps/desktop + 38/38 Vitest PASS', true, true],
       ]},
-      { id: 'd9', short: 'D9', date: 'Dec 23', title: 'Day 9 — Security Hardening, SSRF Guards & Containers', tasks: [
+      { id: 'd9', short: 'D9', date: 'Dec 23', title: 'Day 9 — 6-Agent Swarm, Option B UI, Security Hardening & Desktop RC', tasks: [
         ['P9.1', 'Auth & Stripe Billing deferred post-MVP (by founder decision)', false, true],
-        ['P9.2', 'Display live Beta Envelope & rate-limit telemetry in Settings (/app/settings)', false, true],
-        ['P9.3', 'Add SSRF DNS rebinding resolver & connection-time egress firewall', false, true],
-        ['P9.4', 'Worker Dockerfile + Dockerfile.web + docker-compose.yml + Cloud Build YAML', false, true],
-        ['P9.5', 'Verify blocking of 127.0.0.1, RFC1918, link-local 169.254.169.254', false, true],
-        ['P9.6', 'Verify hard timeouts & BoundedWorkerPool concurrency limits (max 3)', false, true],
-        ['P9.7', 'Verify Neon expired-artifact TTL cleanup (purgeExpiredArtifacts)', false, true],
-        ['P9.8', 'Publish transparent /bot (ProbeQA-Bot/1.0), /privacy, and /terms pages', false, true],
-        ['P9.9', 'Verify zero console/HTTP/overflow errors across Desktop + 390px Mobile Dark/Light', false, true],
-        ['P9.10', 'Add structured error handling & worker graceful shutdown handlers', false, true],
-        ['GATE', 'Test Gate: All 10 workspaces typecheck + 38/38 tests PASS', true, true],
+        ['P9.2', '6-Agent Colored Cursor Swarm on 1 shared viewport (Explorer/Clicker/Forms/Layout/Errors/A11y)', false, true],
+        ['P9.3', 'Option B slim 4-link sidebar (Home/Swarm/Runs/Code) + hub tabs + Floating Mini-Swarm Pill', false, true],
+        ['P9.4', 'Replay Scrubber (0.5x/1x/2x), Multi-Track Bug Timeline, Next Bug (N), Export Replay JSON', false, true],
+        ['P9.5', 'Bug Spotlight Popovers + War Room Feed + Heatmap + Clickable Code Review .patch & gutters', false, true],
+        ['P9.6', 'Report Mark Fixed triage + Projected Score (59 → 93/100) + History Sparkline & Context Menu', false, true],
+        ['P9.7', 'Fixed localhost CLI commands, deviceName pairing, and getClientRects()/dead-button precision', false, true],
+        ['P9.8', 'Added .dockerignore, multi-stage Cloud Run Dockerfile.worker & Vercel buildCommand', false, true],
+        ['P9.9', 'Rebuilt Windows installer Probe-Setup-0.1.0.exe (2026-12-20, 88.9MB)', false, true],
+        ['P9.10', 'Security checks intentionally paused as Not Tested on live web preview per founder direction', false, true],
+        ['GATE', 'Test Gate: 38/38 Vitest + 31 Next routes + Light/Dark browser QA (0 console errors) PASS', true, true],
       ]},
       { id: 'd10', short: 'D10', date: 'Dec 24', title: 'Day 10 — Cloud Deploy, Real Beta Audits & Video', tasks: [
         ['P10.1', 'Merge feat/windows-desktop-and-code-review PR into main on GitHub', false, false],
@@ -329,7 +329,7 @@
       ]},
     ];
 
-    const KEY = 'probe_dec26_tracker_v3';
+    const KEY = 'probe_dec26_tracker_v4';
     const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
     const state = saved || {};
     if (!saved) {

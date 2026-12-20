@@ -70,7 +70,9 @@ function NewScanInner() {
     /localhost|127\.0\.0\.1/i.test(initialUrl) ? 'local_dev' : 'safe_cloud'
   );
   const [viewports, setViewports] = useState<Device[]>(['desktop', 'tablet', 'mobile']);
-  const [modules, setModules] = useState<CategoryKey[]>(CATEGORIES);
+  const [modules, setModules] = useState<CategoryKey[]>(
+    CATEGORIES.filter((c) => c !== 'security')
+  );
   const [aiCritic, setAiCritic] = useState(true);
   const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
   const [maxPages, setMaxPages] = useState(3);
@@ -122,7 +124,7 @@ function NewScanInner() {
     const stressFlag = mode === 'local_stress' ? ' --stress' : '';
     const aiFlag = aiCritic ? '' : ' --no-ai';
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-    return `npx @probe/cli scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
+    return `node packages/cli/dist/index.js scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
   }, [urlCheck, mode, aiCritic, maxPages, maxActions]);
 
   async function handleStartInspection(e: FormEvent) {
@@ -356,22 +358,44 @@ function NewScanInner() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {CATEGORIES.map((cat) => (
-              <label
-                key={cat}
-                className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3 hover:bg-secondary/40 transition-colors"
-              >
-                <Checkbox
-                  className="mt-0.5"
-                  checked={modules.includes(cat)}
-                  onCheckedChange={() => toggleModule(cat)}
-                />
-                <span className="space-y-0.5">
-                  <span className="block text-sm font-medium text-foreground">{CATEGORY_LABEL[cat]}</span>
-                  <span className="block text-xs text-muted-foreground">{MODULE_DESCRIPTIONS[cat]}</span>
-                </span>
-              </label>
-            ))}
+            {CATEGORIES.map((cat) => {
+              const isPausedSecurity = cat === 'security' && mode === 'safe_cloud';
+              return (
+                <label
+                  key={cat}
+                  className={cn(
+                    'flex items-start gap-3 rounded-lg border border-border bg-background p-3 transition-colors',
+                    isPausedSecurity
+                      ? 'opacity-65 cursor-not-allowed'
+                      : 'cursor-pointer hover:bg-secondary/40'
+                  )}
+                >
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={!isPausedSecurity && modules.includes(cat)}
+                    disabled={isPausedSecurity}
+                    onCheckedChange={() => {
+                      if (!isPausedSecurity) toggleModule(cat);
+                    }}
+                  />
+                  <span className="space-y-0.5 flex-1">
+                    <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      {CATEGORY_LABEL[cat]}
+                      {isPausedSecurity && (
+                        <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                          Paused
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {isPausedSecurity
+                        ? 'Security checks paused during current preview — reported honestly as Not Tested.'
+                        : MODULE_DESCRIPTIONS[cat]}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
           </div>
 
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-secondary/40 p-3.5">
