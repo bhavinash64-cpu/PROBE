@@ -965,10 +965,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         }
       }
 
-      // Safe Read-Only Search / Text Input Probe
-      const inputCandidates = await page
-        .evaluate(() =>
-          Array.from(
+      // Smart Forms & Input Audit: probes safe search/filter inputs, checks labels, and detects modal search triggers
+      const formInventory = await page
+        .evaluate(() => {
+          const safeInputs = Array.from(
             document.querySelectorAll(
               'input[type="search"], input[name*="search" i], input[placeholder*="search" i], input[placeholder*="filter" i]'
             )
@@ -982,9 +982,100 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                 visible: r.width > 20 && r.height > 15 && r.top >= 0 && r.bottom <= window.innerHeight,
                 placeholder: el.getAttribute('placeholder') ?? 'search',
               };
+            });
+
+          const allVisibleInputs = Array.from(
+            document.querySelectorAll(
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea'
+            )
+          ).filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 20 && r.height > 15 && r.bottom > 0 && r.top < window.innerHeight;
+          });
+
+          const unlabeled = allVisibleInputs
+            .filter((el) => {
+              const id = el.getAttribute('id');
+              const hasLabelFor = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+              const wrappedLabel = Boolean(el.closest('label'));
+              const hasAria = Boolean(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'));
+              const hasPlaceholder = Boolean(el.getAttribute('placeholder'));
+              return !hasLabelFor && !wrappedLabel && !hasAria && !hasPlaceholder;
             })
-        )
-        .catch(() => []);
+            .slice(0, 2)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                tag: el.tagName.toLowerCase(),
+              };
+            });
+
+          const modalSearch = Array.from(document.querySelectorAll('button, [role="button"]'))
+            .filter((el) => {
+              const txt = (el.textContent || el.getAttribute('aria-label') || '').trim();
+              if (!/(search|filter|cmd\+k|ctrl\+k|⌘k)/i.test(txt)) return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 12 && r.height > 12 && r.bottom > 0 && r.top < window.innerHeight;
+            })
+            .slice(0, 2)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                label: (el.textContent || el.getAttribute('aria-label') || 'Search').replace(/\s+/g, ' ').trim().slice(0, 28),
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+              };
+            });
+
+          return {
+            safeInputs,
+            totalVisibleInputs: allVisibleInputs.length,
+            unlabeled,
+            modalSearch,
+          };
+        })
+        .catch(() => ({ safeInputs: [], totalVisibleInputs: 0, unlabeled: [], modalSearch: [] }));
+
+      const inputCandidates = formInventory.safeInputs;
+      if (rIdx === 0 || formInventory.totalVisibleInputs > 0 || formInventory.modalSearch.length > 0) {
+        if (formInventory.unlabeled.length > 0) {
+          const u = formInventory.unlabeled[0]!;
+          await setSwarmCursor(page, 'forms', u.x, u.y, 'Unlabeled input!', { alert: true });
+          emit('exploring', `Forms flagged ${formInventory.unlabeled.length} unlabeled input(s)`, 62, {
+            currentUrl: page.url(),
+            viewport: 'desktop',
+            agentId: 'forms',
+            cursor: { x: u.x, y: u.y },
+            action: `Flagged ${formInventory.unlabeled.length} unlabeled ${u.tag} field(s)`,
+            finding: {
+              agentId: 'forms',
+              severity: 'polish',
+              message: `${formInventory.unlabeled.length} form input(s) missing accessible label`,
+              detail: 'Add <label htmlFor>, aria-label, or descriptive placeholder for screen readers.',
+              x: u.x,
+              y: u.y,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        } else if (inputCandidates.filter((i) => i.visible).length === 0) {
+          const modalInfo = formInventory.modalSearch[0];
+          const fx = modalInfo?.x ?? 740;
+          const fy = modalInfo?.y ?? 210;
+          const msg = modalInfo
+            ? `${formInventory.totalVisibleInputs} inline input(s) · modal trigger "${modalInfo.label}"`
+            : `${formInventory.totalVisibleInputs} visible input(s) · no search bar on page`;
+          await setSwarmCursor(page, 'forms', fx, fy, modalInfo ? `Modal: ${modalInfo.label}` : 'No inline inputs');
+          emit('exploring', `Forms checked page — ${msg}`, 62, {
+            currentUrl: page.url(),
+            viewport: 'desktop',
+            agentId: 'forms',
+            cursor: { x: fx, y: fy },
+            action: msg,
+          });
+        }
+      }
 
       for (const inp of inputCandidates) {
         if (!inp.visible || actionsExecuted.length >= maxActions) break;
@@ -1172,6 +1263,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         // If a dialog was opened cleanly, close with Escape after recording frame
         const liveProgress = Math.min(88, 58 + Math.round((actionsExecuted.length / maxActions) * 30));
         const flaggedAlert = errsAfter > errsBefore || (isButtonLike && hadNoEffect && !nextTarget.alreadyActive);
+        const latestErrorDetail =
+          errsAfter > errsBefore
+            ? (pageErrors[pageErrors.length - 1]?.message ??
+               consoleRecords.filter((c) => c.type === 'error').slice(-1)[0]?.text ??
+               'Runtime error triggered').slice(0, 180)
+            : undefined;
         if (errsAfter > errsBefore) {
           await setSwarmCursor(page, 'network', nextTarget.x + 22, nextTarget.y - 16, 'Error caught!', { alert: true });
         } else if (flaggedAlert) {
@@ -1191,6 +1288,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                   agentId: 'network',
                   severity: 'critical',
                   message: `Error triggered after clicking "${nextTarget.label.slice(0, 32)}"`,
+                  detail: latestErrorDetail,
+                  x: Math.round(nextTarget.x),
+                  y: Math.round(nextTarget.y),
                   timestamp: new Date().toISOString(),
                 },
               }
@@ -1200,6 +1300,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                     agentId: 'clicker',
                     severity: 'warning',
                     message: `Unresponsive button: "${nextTarget.label.slice(0, 36)}"`,
+                    detail: 'No URL, DOM, scroll, class, or network delta after click.',
+                    x: Math.round(nextTarget.x),
+                    y: Math.round(nextTarget.y),
                     timestamp: new Date().toISOString(),
                   },
                 }

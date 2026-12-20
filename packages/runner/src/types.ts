@@ -17,6 +17,9 @@ export interface AgentFindingEvent {
   agentId: SwarmAgentId;
   severity: 'critical' | 'warning' | 'polish';
   message: string;
+  detail?: string;
+  x?: number;
+  y?: number;
   timestamp: string;
 }
 

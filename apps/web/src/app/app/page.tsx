@@ -158,8 +158,29 @@ export default function OverviewPage() {
           <div>
             <h3 className="text-[15px] font-semibold text-foreground">Quick Audit Launcher</h3>
             <p className="text-[13px] text-muted-foreground">
-              Launch a hosted Safe Cloud browser inspection or run the zero-tunnel Local CLI.
+              Launch the 6-agent colored cursor swarm or run the zero-tunnel Local CLI.
             </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              {[
+                { label: 'Explorer', color: '#4E5BFF' },
+                { label: 'Clicker', color: '#84CC16' },
+                { label: 'Forms', color: '#F59E0B' },
+                { label: 'Layout', color: '#06B6D4' },
+                { label: 'Errors', color: '#F43F5E' },
+                { label: 'A11y', color: '#A855F7' },
+              ].map((bot) => (
+                <span
+                  key={bot.label}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[10px] text-foreground/85"
+                >
+                  <span className="size-1.5 rounded-full" style={{ backgroundColor: bot.color }} />
+                  {bot.label}
+                </span>
+              ))}
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                Security paused
+              </span>
+            </div>
           </div>
 
           <div

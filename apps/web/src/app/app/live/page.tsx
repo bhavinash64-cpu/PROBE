@@ -8,7 +8,9 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
+  ClipboardCopy,
   Compass,
+  Crosshair,
   Expand,
   Eye,
   FileWarning,
@@ -64,6 +66,9 @@ interface AgentFinding {
   agentId: SwarmAgentId;
   severity: 'critical' | 'warning' | 'polish';
   message: string;
+  detail?: string;
+  x?: number;
+  y?: number;
   timestamp: string;
 }
 
@@ -229,6 +234,8 @@ function LiveScanInner() {
   const [expandedOpen, setExpandedOpen] = useState(false);
   const [showTrails, setShowTrails] = useState(true);
   const [showHeatmap, setShowHeatmap] = useState(false);
+  const [showSpotlights, setShowSpotlights] = useState(true);
+  const [warRoomFilter, setWarRoomFilter] = useState<'all' | 'issues'>('all');
   const [splitPct, setSplitPct] = useState(66);
   const [elapsed, setElapsed] = useState(0);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -592,6 +599,43 @@ function LiveScanInner() {
   const selectedLogs = agentLogs[selectedAgentId] ?? [];
   const selectedFindings = agentFindings[selectedAgentId] ?? [];
   const selectedCursor = displayCursors.find((c) => c.agentId === selectedAgentId) ?? null;
+  const allFindings = useMemo(
+    () => SWARM_AGENTS.flatMap((a) => agentFindings[a.id] ?? []),
+    [agentFindings]
+  );
+
+  const spotlightPoints = useMemo(
+    () =>
+      allFindings.filter(
+        (f): f is AgentFinding & { x: number; y: number } =>
+          typeof f.x === 'number' && typeof f.y === 'number'
+      ),
+    [allFindings]
+  );
+
+  const filteredWarRoom = useMemo(
+    () => (warRoomFilter === 'issues' ? warRoom.filter((m) => Boolean(m.severity)) : warRoom),
+    [warRoom, warRoomFilter]
+  );
+
+  function copySwarmSummary() {
+    if (allFindings.length === 0) {
+      toast.info('No findings captured yet.');
+      return;
+    }
+    const lines = [
+      `Probe 6-Agent Swarm Findings (${displayUrl}):`,
+      ...allFindings.map((f) => {
+        const label = SWARM_AGENTS.find((a) => a.id === f.agentId)?.label ?? f.agentId;
+        return `- [${f.severity.toUpperCase()}] (${label}) ${f.message}${f.detail ? ` — ${f.detail}` : ''}`;
+      }),
+      '',
+      'Fix the root causes cleanly without breaking existing behavior, then verify with a re-scan.',
+    ];
+    void navigator.clipboard.writeText(lines.join('\n'));
+    toast.success(`Copied ${allFindings.length} finding(s) as a fix brief`);
+  }
+
   const dims = VP_DIMS[displayViewport];
 
   function getAgentMetric(id: SwarmAgentId): string {
@@ -703,6 +747,19 @@ function LiveScanInner() {
         </div>
 
         <div className="flex shrink-0 flex-wrap lg:flex-nowrap items-center gap-2">
+          <Button
+            type="button"
+            variant={showSpotlights ? 'default' : 'outline'}
+            onClick={() => setShowSpotlights((v) => !v)}
+            className="h-8 px-2.5 text-xs shrink-0"
+          >
+            <Crosshair className="size-3.5" /> Spotlights
+            {spotlightPoints.length > 0 && (
+              <span className="ml-1 rounded-full bg-background/20 px-1 font-mono text-[10px]">
+                {spotlightPoints.length}
+              </span>
+            )}
+          </Button>
           <Button
             type="button"
             variant={showHeatmap ? 'default' : 'outline'}
@@ -905,6 +962,38 @@ function LiveScanInner() {
                         }}
                       />
                     ))}
+
+                  {/* Bug Spotlight Reticles pinned to exact real DOM coordinates */}
+                  {showSpotlights &&
+                    spotlightPoints.map((pt, idx) => {
+                      const xPct = Math.min(95, Math.max(4, (pt.x / dims.w) * 100));
+                      const yPct = Math.min(94, Math.max(4, (pt.y / dims.h) * 100));
+                      const isCrit = pt.severity === 'critical';
+                      const ringColor = isCrit ? '#F43F5E' : pt.severity === 'warning' ? '#F59E0B' : '#A855F7';
+                      return (
+                        <button
+                          key={`spot-${idx}-${pt.message}`}
+                          type="button"
+                          title={`${pt.severity.toUpperCase()}: ${pt.message}${pt.detail ? `\n${pt.detail}` : ''}`}
+                          onClick={() => setSelectedAgentId(pt.agentId)}
+                          className="absolute z-40 -translate-x-1/2 -translate-y-1/2 cursor-pointer"
+                          style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                        >
+                          <span
+                            className="flex size-7 items-center justify-center rounded-full border-2 bg-background/80 shadow-md"
+                            style={{ borderColor: ringColor }}
+                          >
+                            <Crosshair className="size-3.5" style={{ color: ringColor }} />
+                          </span>
+                          <span
+                            className="absolute -top-2 -right-2 flex size-4 items-center justify-center rounded-full font-mono text-[9px] font-bold text-white shadow"
+                            style={{ backgroundColor: ringColor }}
+                          >
+                            {idx + 1}
+                          </span>
+                        </button>
+                      );
+                    })}
 
                   {/* ALL 6 Color-Coded Live SVG Cursors */}
                   {displayCursors.map((c) => {
@@ -1111,20 +1200,31 @@ function LiveScanInner() {
 
             {/* Agent-Specific Findings */}
             <div className="border-b border-border p-4 space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {selectedMeta.label} Findings ({selectedFindings.length})
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {selectedMeta.label} Findings ({selectedFindings.length})
+                </p>
+                {allFindings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={copySwarmSummary}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-foreground hover:bg-secondary/80 transition-colors"
+                  >
+                    <ClipboardCopy className="size-3 text-primary" /> Copy Summary
+                  </button>
+                )}
+              </div>
               {selectedFindings.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   No issues flagged by {selectedMeta.label} yet.
                 </p>
               ) : (
-                <ul className="max-h-32 space-y-1.5 overflow-y-auto">
+                <ul className="max-h-36 space-y-1.5 overflow-y-auto">
                   {selectedFindings.map((f, idx) => (
                     <li
                       key={`${idx}-${f.message}`}
                       className={cn(
-                        'rounded-md border px-2.5 py-1.5 text-[11px]',
+                        'rounded-md border px-2.5 py-1.5 text-[11px] space-y-0.5',
                         f.severity === 'critical'
                           ? 'border-destructive/30 bg-destructive/10 text-destructive'
                           : f.severity === 'warning'
@@ -1132,8 +1232,15 @@ function LiveScanInner() {
                             : 'border-border bg-secondary/60 text-foreground'
                       )}
                     >
-                      <span className="mr-1.5 font-mono text-[9.5px] font-bold uppercase">{f.severity}</span>
-                      {f.message}
+                      <div>
+                        <span className="mr-1.5 font-mono text-[9.5px] font-bold uppercase">{f.severity}</span>
+                        {f.message}
+                      </div>
+                      {f.detail && (
+                        <p className="font-mono text-[10px] opacity-80 break-words line-clamp-2">
+                          {f.detail}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1173,14 +1280,40 @@ function LiveScanInner() {
 
             {/* Live War Room Ticker (All 6 bots chatting in color!) */}
             <div className="flex-1 p-4 space-y-2 overflow-hidden flex flex-col">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                War Room Live Feed
-              </p>
-              {warRoom.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Waiting for bots to report in...</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  War Room Feed
+                </p>
+                <div className="inline-flex rounded border border-border bg-secondary p-0.5 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setWarRoomFilter('all')}
+                    className={cn(
+                      'cursor-pointer rounded px-1.5 py-0.5 transition-colors',
+                      warRoomFilter === 'all' ? 'bg-card text-foreground font-semibold' : 'text-muted-foreground'
+                    )}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWarRoomFilter('issues')}
+                    className={cn(
+                      'cursor-pointer rounded px-1.5 py-0.5 transition-colors',
+                      warRoomFilter === 'issues' ? 'bg-card text-destructive font-semibold' : 'text-muted-foreground'
+                    )}
+                  >
+                    Issues
+                  </button>
+                </div>
+              </div>
+              {filteredWarRoom.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {warRoomFilter === 'issues' ? 'No issues reported yet.' : 'Waiting for bots to report in...'}
+                </p>
               ) : (
                 <ul className="flex-1 max-h-40 space-y-1.5 overflow-y-auto text-[11px]">
-                  {warRoom.slice(0, 12).map((msg) => {
+                  {filteredWarRoom.slice(0, 12).map((msg) => {
                     const meta = SWARM_AGENTS.find((a) => a.id === msg.agentId);
                     return (
                       <li

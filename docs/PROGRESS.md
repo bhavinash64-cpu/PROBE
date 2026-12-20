@@ -296,3 +296,17 @@
 - **Upgraded 6-Agent Live Swarm UI (`apps/web/src/app/app/live/page.tsx`):**
   - Added **Replay Scrubber** (`Play`/`Pause` + `Slider` over recorded live frames & cursor snapshots), **War Room Live Feed** (color-coded clickable bot ticker), **Heatmap overlay toggle**, **HoverCards** on all 6 agent legend pills, **draggable native vertical split handle** (avoiding `react-resizable-panels` v4 React 19.2 `Activity` import mismatch), **live Sonner bug toasts** with `Inspect` jump, **edge-aware cursor pill flipping** (`right-4` past `62%` X), compact single-row toolbar, and Forms idle clarity.
 - **Rebuilt Windows Desktop Installer (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`):** Rebuilt (`88,983,753` bytes, `2026-12-20 15:50:39`, `dist/main.cjs` `234.6kb`) bundling the latest 6-agent swarm `@probe/runner` and `skipSecurity` scoring.
+
+### Smart Forms Audit, Bug Spotlights & War Room Filtering (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Engine Upgrades (`packages/runner/src/types.ts`, `packages/runner/src/scanner.ts`):**
+  - Extended `AgentFindingEvent` with `detail`, `x`, and `y` coordinates so live findings carry real DOM coordinates and error stack summaries.
+  - Upgraded the **Forms** agent to audit all visible form inputs for accessible labels (`label[for]`, `aria-label`, `placeholder`) and detect modal/command search triggers (e.g., Drizzle's `SearchK`), eliminating silent idle `0 probes` states.
+  - Attached real `pageerror` / console error details to `Errors` click-crash findings and coordinate deltas to `Clicker` dead-button findings.
+- **UI Upgrades (`apps/web/src/app/app/live/page.tsx`, `apps/web/src/app/app/page.tsx`):**
+  - Added numbered **Bug Spotlight crosshair reticles** pinned to real `(x, y)` coordinates (`Spotlights` toggle), clickable to focus the owning agent.
+  - Displayed live underlying `detail` error text inside the Spotlight Inspector, added one-click **`Copy Summary`** fix brief export, and added **`All | Issues`** filtering on the War Room Feed.
+  - Added a compact **6-agent color dot strip** + `Security paused` pill inside the Overview Quick Audit Launcher.
+- **Verified Green & Visually Checked:**
+  - `npm run build` passed across `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, and `@probe/web` (**31 routes**).
+  - `typecheck` passed across all modified workspaces (`@probe/web` `--incremental false`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, `@probe/desktop`) and **38/38** Vitest tests passed.
+  - Visually verified on `http://localhost:3000` (`orm.drizzle.team`): single-row toolbar, zero clipped cursor pills, `Forms` detecting `modal trigger "SearchK"`, `Errors` displaying real `toggleBurgerMenu` redeclaration error detail, `Spotlights 1` crosshair reticle, `Copy Summary`, `War Room Feed` filtered to `Issues`, and **0** browser console errors.
