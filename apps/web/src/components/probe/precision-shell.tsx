@@ -263,6 +263,11 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleCollapsed();
+      } else if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const t = e.target as HTMLElement | null;
+        if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA' && !t.isContentEditable)) {
+          toggleCollapsed();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);

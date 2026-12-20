@@ -7,10 +7,12 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronRight,
+  Copy,
   GitCompareArrows,
   Globe,
   History,
   Minus,
+  Play,
   Plus,
   Search,
   Terminal,
@@ -19,6 +21,13 @@ import {
 import { toast } from 'sonner';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, formatDuration, stripScheme } from '@/lib/probe/format';
 import {
@@ -248,6 +257,41 @@ function HistoryInner() {
             ))}
           </select>
         )}
+
+        {/* Inline SVG Score Trend Sparkline */}
+        {(() => {
+          const scored = visible
+            .filter((r): r is WorkspaceRun & { overallScore: number } => r.overallScore !== null)
+            .slice(0, 12)
+            .reverse();
+          if (scored.length < 2) return null;
+          const w = 104;
+          const h = 24;
+          const pts = scored
+            .map((r, i) => {
+              const x = (i / Math.max(scored.length - 1, 1)) * (w - 4) + 2;
+              const y = h - 3 - (Math.max(0, Math.min(100, r.overallScore)) / 100) * (h - 6);
+              return `${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' ');
+          const latest = scored[scored.length - 1]!.overallScore;
+          return (
+            <div className="ml-auto hidden sm:inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-[11px]">
+              <span className="font-mono text-muted-foreground">Trend</span>
+              <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-label="Score trend sparkline">
+                <polyline
+                  fill="none"
+                  stroke={latest >= 85 ? '#027A48' : latest >= 65 ? '#B54708' : '#D92D20'}
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  points={pts}
+                />
+              </svg>
+              <span className="font-mono font-semibold text-foreground">{latest}</span>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Audit Table */}
@@ -279,83 +323,116 @@ function HistoryInner() {
                 const isCli = r.executionMode === 'local_cli';
                 const checked = selected.includes(r.id);
                 return (
-                  <tr key={r.id} className="hover:bg-secondary/40 transition-colors">
-                    <td className="px-2 py-2 md:px-4 md:py-3">
-                      <div className="inline-flex min-h-10 min-w-10 items-center justify-center md:min-h-0 md:min-w-0">
-                        <Checkbox
-                          checked={checked}
-                          disabled={r.status !== 'completed'}
-                          onCheckedChange={() => toggleSelect(r.id)}
-                          aria-label={`Select run ${r.id}`}
-                        />
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 max-w-xs">
-                      <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="block truncate font-semibold text-foreground hover:text-primary">
-                        {stripScheme(r.targetUrl)}
-                      </Link>
-                      <p className="font-mono text-[11px] text-muted-foreground">{r.id}</p>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[11px]">
-                        {isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
-                        {isCli ? 'Local CLI' : 'Safe Cloud'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 capitalize font-mono">
-                      <span
-                        className={cn(
-                          'rounded px-2 py-0.5 text-[11px]',
-                          r.status === 'completed'
-                            ? 'bg-success/10 text-success'
-                            : r.status === 'running'
-                              ? 'bg-primary/10 text-primary'
-                              : r.status === 'failed'
-                                ? 'bg-destructive/10 text-destructive'
-                                : 'bg-secondary text-muted-foreground'
-                        )}
+                  <ContextMenu key={r.id}>
+                    <ContextMenuTrigger asChild>
+                      <tr className="hover:bg-secondary/40 transition-colors">
+                        <td className="px-2 py-2 md:px-4 md:py-3">
+                          <div className="inline-flex min-h-10 min-w-10 items-center justify-center md:min-h-0 md:min-w-0">
+                            <Checkbox
+                              checked={checked}
+                              disabled={r.status !== 'completed'}
+                              onCheckedChange={() => toggleSelect(r.id)}
+                              aria-label={`Select run ${r.id}`}
+                            />
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 max-w-xs">
+                          <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="block truncate font-semibold text-foreground hover:text-primary">
+                            {stripScheme(r.targetUrl)}
+                          </Link>
+                          <p className="font-mono text-[11px] text-muted-foreground">{r.id}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[11px]">
+                            {isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
+                            {isCli ? 'Local CLI' : 'Safe Cloud'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 capitalize font-mono">
+                          <span
+                            className={cn(
+                              'rounded px-2 py-0.5 text-[11px]',
+                              r.status === 'completed'
+                                ? 'bg-success/10 text-success'
+                                : r.status === 'running'
+                                  ? 'bg-primary/10 text-primary'
+                                  : r.status === 'failed'
+                                    ? 'bg-destructive/10 text-destructive'
+                                    : 'bg-secondary text-muted-foreground'
+                            )}
+                          >
+                            {r.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 tabular font-mono font-semibold">
+                          <span
+                            className={cn(
+                              r.overallScore === null
+                                ? 'text-muted-foreground'
+                                : r.overallScore >= 85
+                                  ? 'text-success'
+                                  : r.overallScore >= 65
+                                    ? 'text-warning'
+                                    : 'text-destructive'
+                            )}
+                          >
+                            {r.overallScore === null ? '—' : `${r.overallScore}/100`}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 tabular font-mono text-muted-foreground">{runDuration(r)}</td>
+                        <td className="px-4 py-3 font-mono text-muted-foreground whitespace-nowrap">
+                          {formatDateTime(r.startedAt)}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <Link
+                              href={`/app/reports/${encodeURIComponent(r.id)}`}
+                              className="inline-flex h-10 md:h-7 items-center gap-1 rounded border border-border bg-background px-3 md:px-2.5 font-medium text-foreground hover:bg-secondary"
+                            >
+                              Open <ChevronRight className="size-3" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRun(r.id)}
+                              aria-label={`Delete run ${r.id}`}
+                              className="inline-flex size-10 md:size-7 cursor-pointer items-center justify-center rounded border border-border text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent className="w-52">
+                      <ContextMenuItem onSelect={() => router.push(`/app/reports/${encodeURIComponent(r.id)}`)}>
+                        <ChevronRight className="mr-2 size-3.5" /> Open Report
+                      </ContextMenuItem>
+                      {!isCli && (
+                        <ContextMenuItem onSelect={() => router.push(`/app/live?url=${encodeURIComponent(r.targetUrl)}`)}>
+                          <Play className="mr-2 size-3.5 text-primary" /> Re-run 6-Agent Swarm
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuItem
+                        onSelect={() => {
+                          const shareUrl = `${window.location.origin}/r/${encodeURIComponent(r.id)}`;
+                          void navigator.clipboard.writeText(shareUrl);
+                          toast.success('Copied shareable scorecard URL');
+                        }}
                       >
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 tabular font-mono font-semibold">
-                      <span
-                        className={cn(
-                          r.overallScore === null
-                            ? 'text-muted-foreground'
-                            : r.overallScore >= 85
-                              ? 'text-success'
-                              : r.overallScore >= 65
-                                ? 'text-warning'
-                                : 'text-destructive'
-                        )}
-                      >
-                        {r.overallScore === null ? '—' : `${r.overallScore}/100`}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 tabular font-mono text-muted-foreground">{runDuration(r)}</td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground whitespace-nowrap">
-                      {formatDateTime(r.startedAt)}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        <Link
-                          href={`/app/reports/${encodeURIComponent(r.id)}`}
-                          className="inline-flex h-10 md:h-7 items-center gap-1 rounded border border-border bg-background px-3 md:px-2.5 font-medium text-foreground hover:bg-secondary"
-                        >
-                          Open <ChevronRight className="size-3" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRun(r.id)}
-                          aria-label={`Delete run ${r.id}`}
-                          className="inline-flex size-10 md:size-7 cursor-pointer items-center justify-center rounded border border-border text-muted-foreground hover:border-destructive/40 hover:text-destructive"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                        <Copy className="mr-2 size-3.5" /> Copy Share Link
+                      </ContextMenuItem>
+                      {r.status === 'completed' && (
+                        <ContextMenuItem onSelect={() => toggleSelect(r.id)}>
+                          <GitCompareArrows className="mr-2 size-3.5" />
+                          {checked ? 'Remove from Compare' : 'Select for Compare'}
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuSeparator />
+                      <ContextMenuItem className="text-destructive focus:text-destructive" onSelect={() => void handleDeleteRun(r.id)}>
+                        <Trash2 className="mr-2 size-3.5" /> Delete Run
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 );
               })}
             </tbody>

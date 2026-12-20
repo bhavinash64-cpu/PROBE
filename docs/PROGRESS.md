@@ -310,3 +310,13 @@
   - `npm run build` passed across `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, and `@probe/web` (**31 routes**).
   - `typecheck` passed across all modified workspaces (`@probe/web` `--incremental false`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, `@probe/desktop`) and **38/38** Vitest tests passed.
   - Visually verified on `http://localhost:3000` (`orm.drizzle.team`): single-row toolbar, zero clipped cursor pills, `Forms` detecting `modal trigger "SearchK"`, `Errors` displaying real `toggleBurgerMenu` redeclaration error detail, `Spotlights 1` crosshair reticle, `Copy Summary`, `War Room Feed` filtered to `Issues`, and **0** browser console errors.
+
+### Multi-Track Bug Timeline, Bug Spotlight Popovers & History Sparkline/Context Menu (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Live Swarm (`apps/web/src/app/app/live/page.tsx`):**
+  - Added **Browserbase/Sentry-style Multi-Track Event Timeline** directly below the Replay slider with clickable color-coded ticks (taller amber/coral ticks on warning/critical bug frames).
+  - Upgraded **Bug Spotlight Reticles** into interactive anchored **`Popover`** evidence cards showing severity pill, owning agent, coordinates, full error detail, one-click **`Copy Fix Prompt`**, and **`Inspect`**.
+  - Added thin `2px` Vercel-style live top progress micro-bar and dev keyboard shortcuts (`1–6` switch agents, `Space` play/pause replay, `H` heatmap, `S` spotlights, `T` trails).
+- **Scan History & Shell (`apps/web/src/app/app/history/page.tsx`, `apps/web/src/components/probe/precision-shell.tsx`):**
+  - Added inline SVG **Score Trend Sparkline** to the History toolbar and **Right-Click `ContextMenu`** (`Open Report`, `Re-run 6-Agent Swarm`, `Copy Share Link`, `Select for Compare`, `Delete Run`) on every row.
+  - Added Linear-style **`[`** keyboard shortcut to collapse/expand the slim sidebar.
+- **Verified Green & Visually Checked:** `next build` (**31 routes**) + `tsc --noEmit --incremental false` passed cleanly; visually verified both Light and Dark mode at `1440×900` on `http://localhost:3000` (`History` sparkline & 5-item context menu, `[` collapse `216px ↔ 68px`, `11` timeline ticks, open Dark-mode Bug Spotlight Popover with `CRITICAL` `toggleBurgerMenu` error + `Copy Fix Prompt`, **0** console errors).

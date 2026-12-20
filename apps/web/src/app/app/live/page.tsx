@@ -44,6 +44,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
@@ -88,6 +89,7 @@ interface ReplayFrame {
   message: string;
   agentId: SwarmAgentId | null;
   currentUrl: string;
+  severity?: 'critical' | 'warning' | 'polish';
 }
 
 interface WarRoomMessage {
@@ -340,6 +342,7 @@ function LiveScanInner() {
             message: nextMsg,
             agentId: d.agentId ?? null,
             currentUrl: nextUrl,
+            ...(d.finding ? { severity: d.finding.severity } : {}),
           },
         ].slice(-36)
       );
@@ -569,6 +572,40 @@ function LiveScanInner() {
     const t = window.setInterval(() => setElapsed((s) => s + 1), 1000);
     return () => window.clearInterval(t);
   }, [isRunning]);
+
+  // Keyboard shortcuts: 1-6 switch agents, Space plays/pauses replay, H heatmap, S spotlights, T trails
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = Number(e.key);
+      if (num >= 1 && num <= 6 && SWARM_AGENTS[num - 1]) {
+        setSelectedAgentId(SWARM_AGENTS[num - 1]!.id);
+        return;
+      }
+      const lower = e.key.toLowerCase();
+      if (lower === 'h') {
+        setShowHeatmap((v) => !v);
+      } else if (lower === 's') {
+        setShowSpotlights((v) => !v);
+      } else if (lower === 't') {
+        setShowTrails((v) => !v);
+      } else if (e.code === 'Space' && replayFrames.length > 1) {
+        e.preventDefault();
+        if (isPlayingReplay) {
+          setIsPlayingReplay(false);
+        } else {
+          setReplayIndex((idx) => (idx === null || idx >= replayFrames.length - 1 ? 0 : idx));
+          setIsPlayingReplay(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isPlayingReplay, replayFrames.length]);
 
   // Replay playback loop
   useEffect(() => {
@@ -836,7 +873,16 @@ function LiveScanInner() {
       >
         {/* LEFT: Shared Live Browser Viewport with ALL 6 Colored Cursors + Replay */}
         <div className="min-w-0 flex-1 lg:flex-none" style={{ flexBasis: `${splitPct}%` }}>
-          <section className="flex h-full flex-col">
+          <section className="relative flex h-full flex-col">
+            {/* Thin 2px Vercel-style top progress micro-bar while live */}
+            {isRunning && (
+              <div className="absolute inset-x-0 top-0 z-20 h-[2px] overflow-hidden bg-primary/15">
+                <div
+                  className="h-full bg-primary transition-[width] duration-300"
+                  style={{ width: `${displayPercent}%` }}
+                />
+              </div>
+            )}
             {/* Browser Chrome Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/50 px-4 py-2.5 text-xs">
               <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
@@ -963,35 +1009,89 @@ function LiveScanInner() {
                       />
                     ))}
 
-                  {/* Bug Spotlight Reticles pinned to exact real DOM coordinates */}
+                  {/* Bug Spotlight Reticles with Interactive Evidence Popovers */}
                   {showSpotlights &&
                     spotlightPoints.map((pt, idx) => {
                       const xPct = Math.min(95, Math.max(4, (pt.x / dims.w) * 100));
                       const yPct = Math.min(94, Math.max(4, (pt.y / dims.h) * 100));
                       const isCrit = pt.severity === 'critical';
                       const ringColor = isCrit ? '#F43F5E' : pt.severity === 'warning' ? '#F59E0B' : '#A855F7';
+                      const meta = SWARM_AGENTS.find((a) => a.id === pt.agentId);
                       return (
-                        <button
-                          key={`spot-${idx}-${pt.message}`}
-                          type="button"
-                          title={`${pt.severity.toUpperCase()}: ${pt.message}${pt.detail ? `\n${pt.detail}` : ''}`}
-                          onClick={() => setSelectedAgentId(pt.agentId)}
-                          className="absolute z-40 -translate-x-1/2 -translate-y-1/2 cursor-pointer"
-                          style={{ left: `${xPct}%`, top: `${yPct}%` }}
-                        >
-                          <span
-                            className="flex size-7 items-center justify-center rounded-full border-2 bg-background/80 shadow-md"
-                            style={{ borderColor: ringColor }}
-                          >
-                            <Crosshair className="size-3.5" style={{ color: ringColor }} />
-                          </span>
-                          <span
-                            className="absolute -top-2 -right-2 flex size-4 items-center justify-center rounded-full font-mono text-[9px] font-bold text-white shadow"
-                            style={{ backgroundColor: ringColor }}
-                          >
-                            {idx + 1}
-                          </span>
-                        </button>
+                        <Popover key={`spot-${idx}-${pt.message}`}>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Spotlight ${idx + 1}: ${pt.message}`}
+                              className="absolute z-40 -translate-x-1/2 -translate-y-1/2 cursor-pointer"
+                              style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                            >
+                              <span
+                                className="flex size-7 items-center justify-center rounded-full border-2 bg-background/85 shadow-md hover:scale-110 transition-transform"
+                                style={{ borderColor: ringColor }}
+                              >
+                                <Crosshair className="size-3.5" style={{ color: ringColor }} />
+                              </span>
+                              <span
+                                className="absolute -top-2 -right-2 flex size-4 items-center justify-center rounded-full font-mono text-[9px] font-bold text-white shadow"
+                                style={{ backgroundColor: ringColor }}
+                              >
+                                {idx + 1}
+                              </span>
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-72 p-3 text-xs space-y-2" sideOffset={8}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-white"
+                                style={{ backgroundColor: ringColor }}
+                              >
+                                {pt.severity}
+                              </span>
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {meta?.label ?? pt.agentId} · ({pt.x}, {pt.y})
+                              </span>
+                            </div>
+                            <p className="font-semibold text-foreground leading-snug">{pt.message}</p>
+                            {pt.detail && (
+                              <pre className="max-h-24 overflow-auto rounded border border-border bg-secondary/70 p-2 font-mono text-[10px] text-foreground/90 whitespace-pre-wrap break-words">
+                                {pt.detail}
+                              </pre>
+                            )}
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 flex-1 text-[11px] bg-primary text-primary-foreground"
+                                onClick={() => {
+                                  const prompt = [
+                                    `Fix this verified issue found by Probe on ${displayUrl}:`,
+                                    `- Severity: ${pt.severity.toUpperCase()}`,
+                                    `- Agent: ${meta?.label ?? pt.agentId}`,
+                                    `- Issue: ${pt.message}`,
+                                    pt.detail ? `- Evidence: ${pt.detail}` : '',
+                                    `- Coordinates: (${pt.x}, ${pt.y}) at ${displayViewport}`,
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n');
+                                  void navigator.clipboard.writeText(prompt);
+                                  toast.success('Copied targeted Fix Prompt');
+                                }}
+                              >
+                                <ClipboardCopy className="size-3" /> Copy Fix Prompt
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-[11px]"
+                                onClick={() => setSelectedAgentId(pt.agentId)}
+                              >
+                                Inspect
+                              </Button>
+                            </div>
+                          </PopoverContent>
+                        </Popover>
                       );
                     })}
 
@@ -1083,49 +1183,84 @@ function LiveScanInner() {
                 <span className="tabular font-mono font-semibold text-primary">{displayPercent}%</span>
               </div>
               {replayFrames.length > 1 ? (
-                <div className="flex items-center gap-3">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 px-2.5 text-[11px] shrink-0"
-                    onClick={() => {
-                      if (isPlayingReplay) {
-                        setIsPlayingReplay(false);
-                      } else {
-                        if (replayIndex === null || replayIndex >= replayFrames.length - 1) {
-                          setReplayIndex(0);
-                        }
-                        setIsPlayingReplay(true);
-                      }
-                    }}
-                  >
-                    {isPlayingReplay ? <Pause className="size-3" /> : <Play className="size-3" />}
-                    {isPlayingReplay ? 'Pause' : 'Replay'}
-                  </Button>
-                  <Slider
-                    min={0}
-                    max={Math.max(0, replayFrames.length - 1)}
-                    step={1}
-                    value={[replayIndex ?? replayFrames.length - 1]}
-                    onValueChange={([v]) => {
-                      setIsPlayingReplay(false);
-                      setReplayIndex(v ?? null);
-                    }}
-                    className="flex-1"
-                  />
-                  {replayIndex !== null && (
-                    <button
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-3">
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[11px] shrink-0"
                       onClick={() => {
-                        setIsPlayingReplay(false);
-                        setReplayIndex(null);
+                        if (isPlayingReplay) {
+                          setIsPlayingReplay(false);
+                        } else {
+                          if (replayIndex === null || replayIndex >= replayFrames.length - 1) {
+                            setReplayIndex(0);
+                          }
+                          setIsPlayingReplay(true);
+                        }
                       }}
-                      className="font-mono text-[10.5px] text-primary hover:underline cursor-pointer shrink-0"
                     >
-                      Live
-                    </button>
-                  )}
+                      {isPlayingReplay ? <Pause className="size-3" /> : <Play className="size-3" />}
+                      {isPlayingReplay ? 'Pause' : 'Replay'}
+                    </Button>
+                    <Slider
+                      min={0}
+                      max={Math.max(0, replayFrames.length - 1)}
+                      step={1}
+                      value={[replayIndex ?? replayFrames.length - 1]}
+                      onValueChange={([v]) => {
+                        setIsPlayingReplay(false);
+                        setReplayIndex(v ?? null);
+                      }}
+                      className="flex-1"
+                    />
+                    {replayIndex !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPlayingReplay(false);
+                          setReplayIndex(null);
+                        }}
+                        className="font-mono text-[10.5px] text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        Live
+                      </button>
+                    )}
+                  </div>
+                  {/* Multi-Track Event Marker Timeline (Browserbase/Sentry style) */}
+                  <div className="flex items-center justify-between gap-2 pl-[74px]">
+                    <div className="flex flex-1 items-center gap-1" aria-label="Swarm event timeline">
+                      {replayFrames.map((rf, idx) => {
+                        const agentColor = SWARM_AGENTS.find((a) => a.id === rf.agentId)?.color ?? '#98A2B3';
+                        const isCrit = rf.severity === 'critical';
+                        const isWarn = rf.severity === 'warning';
+                        const active = (replayIndex ?? replayFrames.length - 1) === idx;
+                        return (
+                          <button
+                            key={`tick-${idx}`}
+                            type="button"
+                            title={`${idx + 1}/${replayFrames.length}: ${rf.message}`}
+                            onClick={() => {
+                              setIsPlayingReplay(false);
+                              setReplayIndex(idx);
+                            }}
+                            className={cn(
+                              'flex-1 min-w-[4px] max-w-[14px] cursor-pointer rounded-full transition-all',
+                              isCrit ? 'h-3.5' : isWarn ? 'h-3' : 'h-1.5',
+                              active ? 'ring-2 ring-foreground/60 scale-y-110' : 'opacity-75 hover:opacity-100'
+                            )}
+                            style={{
+                              backgroundColor: isCrit ? '#F43F5E' : isWarn ? '#F59E0B' : agentColor,
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="hidden xl:inline font-mono text-[9.5px] text-muted-foreground shrink-0">
+                      1–6 bots · Space play · H heat · S spot
+                    </span>
+                  </div>
                 </div>
               ) : (
                 <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
