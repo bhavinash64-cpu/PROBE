@@ -276,3 +276,15 @@
   - Recorded both clicked link `href` destination and final landed `page.url()` in `visitedNavTargets` to stop repeated clicks on navbar links like HN's `past`.
   - Re-audited `https://news.ycombinator.com`: jumped from `83 / 100` to **96 / 100** (`ui_ux 87`, `11` pages crawled, `10.3s`, `5/5` exact findings, zero false-positive overlaps or repeated `past` clicks).
 - **Rebuilt Downstream Packages & Windows Installer:** Rebuilt `@probe/cli`, `@probe/worker`, and `@probe/desktop` (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`, `88,974,309` bytes, `2026-12-20`) bundling the updated `@probe/runner`.
+
+### 6-Agent Colored Cursor Swarm & Paused Security Checks (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Root Cause Fixed:** Previous `/app/live` multi-agent grid dispatched 7 duplicate full `runProbeScan()` browser runs, so every tab rendered identical progress and defaulted to `Single` view.
+- **Shared 6-Agent Swarm Engine (`packages/runner`, `packages/scoring`, `apps/worker`, `apps/web/src/lib/server/live-runner.ts`):**
+  - Defined 6 distinct color-coded specialist agents (`explorer` `#4E5BFF`, `clicker` `#84CC16`, `forms` `#F59E0B`, `layout` `#06B6D4`, `network` `#F43F5E`, `a11y` `#A855F7`) running cleanly on **one shared Chromium viewport** with per-agent coordinates (`cursors[]`), `agentLogs`, and `agentFindings` streamed over SSE.
+  - Added `skipSecurity` option (defaulting to `true` in `POST /api/runs` per founder direction to pause security checks for now); `@probe/scoring` marks `security` honestly as `not_tested` (`Security checks paused for this run.`).
+- **Live Swarm UI (`apps/web/src/app/app/live/page.tsx`):**
+  - Hid the `Single` view toggle entirely; `/app/live` always renders the **6-Agent Live Swarm** with all 6 colored SVG pointer cursors, fading coordinate trails, click/alert ripple rings, interactive color legend pills, a `Security paused` badge, and a 3×2 agent card grid wired to a unique per-agent Spotlight Inspector.
+- **Verified Green & Visually Checked:**
+  - `npm run build` passed across `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, and `@probe/web` (**31 routes**).
+  - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed.
+  - Verified live in browser at `http://localhost:3000/app/live?url=https%3A%2F%2Form.drizzle.team&maxPages=2&maxActions=8&skipAi=1`: confirmed `Single` toggle absent, `Security paused` badge visible, all 6 colored cursors live over one viewport, distinct per-agent traces (`Explorer` 1 log, `Clicker` 6 logs, `Forms` 0 logs, `Layout` 4 logs / 2 overlaps, `Errors` 2 logs / 1 crash, `A11y` 2 logs / 1 note), 0 Probe console errors, and `/app/reports/run_870242b5da9ffe90` displaying **Security: Not Tested**.

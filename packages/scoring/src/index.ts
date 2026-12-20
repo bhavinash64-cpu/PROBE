@@ -666,7 +666,9 @@ export function normalizeAndScore(
           ? evidence.performance !== null
           : cat === 'ui_ux'
             ? evidence.viewportMetrics.length > 0
-            : true;
+            : cat === 'security'
+              ? !evidence.securitySkipped
+              : true;
 
     if (!tested) {
       return {
@@ -674,7 +676,10 @@ export function normalizeAndScore(
         score: null,
         weight: SCORING_WEIGHTS[cat],
         status: 'not_tested',
-        notes: 'Required measurements were not available for this run.',
+        notes:
+          cat === 'security' && evidence.securitySkipped
+            ? 'Security checks paused for this run.'
+            : 'Required measurements were not available for this run.',
       };
     }
 

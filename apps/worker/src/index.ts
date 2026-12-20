@@ -16,6 +16,7 @@ export interface ProbeWorkerJob {
   maxPages?: number;
   viewports?: Viewport['name'][];
   skipAi?: boolean;
+  skipSecurity?: boolean;
   aiProvider?: AiProviderChoice;
   agentRole?: string;
   captureLiveFrames?: boolean;
@@ -53,6 +54,7 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
     viewports: selectedViewports.length > 0 ? selectedViewports : DEFAULT_VIEWPORTS,
     captureScreenshots: true,
     captureLiveFrames: job.captureLiveFrames ?? false,
+    skipSecurity: job.skipSecurity,
     maxActions: job.maxActions ?? 18,
     maxPages: job.maxPages ?? 3,
     signal: job.signal,
