@@ -15,6 +15,7 @@ import {
   Play,
   ShieldAlert,
   Sparkles,
+  Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -75,6 +76,7 @@ export default function CodeReviewPage() {
   const [repoUrl, setRepoUrl] = useState('https://github.com/bhavinash64-cpu/PROBE/blob/main/package.json');
   const [filename, setFilename] = useState('CheckoutCard.tsx');
   const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
+  const [dragActive, setDragActive] = useState(false);
   const [aiReview, setAiReview] = useState(false);
   const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
 
@@ -147,6 +149,49 @@ export default function CodeReviewPage() {
 
   const selectedFinding =
     visibleFindings.find((f) => f.id === selectedId) ?? visibleFindings[0] ?? null;
+
+  // Keyboard triage: J/K step through findings, C copies active Fix Prompt
+  useEffect(() => {
+    if (visibleFindings.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'j' || key === 'k') {
+        const idx = Math.max(0, visibleFindings.findIndex((f) => f.id === selectedFinding?.id));
+        const nextIdx =
+          key === 'j'
+            ? Math.min(visibleFindings.length - 1, idx + 1)
+            : Math.max(0, idx - 1);
+        setSelectedId(visibleFindings[nextIdx]!.id);
+      } else if (key === 'c' && selectedFinding) {
+        void navigator.clipboard.writeText(selectedFinding.copyFixPrompt);
+        toast.success('Copied Code Review Fix Prompt');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visibleFindings, selectedFinding]);
+
+  async function handleDroppedFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 250_000) {
+      toast.error('File too large for snippet mode (max 250KB). Use Directory mode for full repos.');
+      return;
+    }
+    try {
+      const content = await file.text();
+      setMode('snippet');
+      setFilename(file.name);
+      setSnippetCode(content);
+      toast.success(`Loaded ${file.name} (${content.split('\n').length} lines)`);
+    } catch {
+      toast.error('Could not read dropped file.');
+    }
+  }
 
   function downloadJson() {
     if (!report) return;
@@ -224,8 +269,23 @@ export default function CodeReviewPage() {
         </span>
       </div>
 
-      {/* Controls Card */}
-      <section className="rounded-xl border border-border bg-card p-5 shadow-soft space-y-4">
+      {/* Controls Card with Drag-and-Drop File Support */}
+      <section
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          void handleDroppedFile(e.dataTransfer.files?.[0]);
+        }}
+        className={cn(
+          'rounded-xl border bg-card p-5 shadow-soft space-y-4 transition-colors',
+          dragActive ? 'border-primary border-dashed bg-primary/5' : 'border-border'
+        )}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-secondary p-0.5 text-xs">
             <button
@@ -362,6 +422,13 @@ export default function CodeReviewPage() {
               aria-label="Code snippet input"
               className="w-full rounded-lg border border-input bg-terminal p-3 font-mono text-xs leading-relaxed text-terminal-foreground outline-hidden focus:border-ring"
             />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <Upload className="size-3.5 text-primary" />
+                Drag &amp; drop any <span className="font-mono">.ts/.tsx/.js/.py</span> file onto this card to load it instantly.
+              </span>
+              <span className="font-mono">{snippetCode.split('\n').length} lines</span>
+            </div>
           </div>
         )}
 
@@ -465,7 +532,14 @@ export default function CodeReviewPage() {
 
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">{report.summary}</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-xs text-muted-foreground">{report.summary}</p>
+              {visibleFindings.length > 0 && (
+                <span className="hidden md:inline font-mono text-[10px] text-muted-foreground">
+                  J/K navigate · C copy fix
+                </span>
+              )}
+            </div>
             <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
               {(['all', 'critical', 'warning', 'polish'] as const).map((s) => (
                 <button
@@ -482,6 +556,89 @@ export default function CodeReviewPage() {
               ))}
             </div>
           </div>
+
+          {/* Line-Numbered Inline Issue Gutter (Snippet Mode) */}
+          {mode === 'snippet' && snippetCode.trim() && report.findings.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
+              <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-4 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-mono font-medium text-foreground">
+                  <FileCode2 className="size-3.5 text-primary" /> {filename}
+                </span>
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  Click highlighted lines to inspect inline fixes
+                </span>
+              </div>
+              <div className="max-h-72 overflow-auto bg-terminal p-2 font-mono text-[11px] leading-relaxed text-terminal-foreground">
+                {snippetCode.split('\n').map((text, idx) => {
+                  const lineNo = idx + 1;
+                  const lineIssues = visibleFindings.filter((f) => f.line === lineNo);
+                  const hasCrit = lineIssues.some((f) => f.severity === 'critical');
+                  const hasWarn = lineIssues.some((f) => f.severity === 'warning');
+                  const isFocused = lineIssues.some((f) => f.id === selectedFinding?.id);
+                  return (
+                    <React.Fragment key={lineNo}>
+                      <div
+                        onClick={() => {
+                          if (lineIssues[0]) setSelectedId(lineIssues[0].id);
+                        }}
+                        className={cn(
+                          'flex items-start gap-3 rounded px-2 py-0.5 transition-colors',
+                          lineIssues.length > 0 && 'cursor-pointer',
+                          hasCrit
+                            ? 'bg-rose-500/20'
+                            : hasWarn
+                              ? 'bg-amber-500/20'
+                              : lineIssues.length > 0
+                                ? 'bg-indigo-500/20'
+                                : '',
+                          isFocused && 'ring-1 ring-primary'
+                        )}
+                      >
+                        <span className="w-7 shrink-0 select-none text-right text-muted-foreground/70">
+                          {lineNo}
+                        </span>
+                        <span className="w-2.5 shrink-0 pt-1.5">
+                          {lineIssues.length > 0 && (
+                            <span
+                              className={cn(
+                                'block size-2 rounded-full',
+                                hasCrit ? 'bg-rose-400' : hasWarn ? 'bg-amber-400' : 'bg-indigo-400'
+                              )}
+                            />
+                          )}
+                        </span>
+                        <span className="whitespace-pre text-terminal-foreground">{text || ' '}</span>
+                      </div>
+                      {lineIssues.map((iss) => (
+                        <div
+                          key={iss.id}
+                          className="ml-12 my-1 rounded-md border border-white/15 bg-black/40 px-2.5 py-1.5 text-[10.5px] text-white/90 flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate">
+                            <strong className={cn('mr-1.5 uppercase', iss.severity === 'critical' ? 'text-rose-400' : iss.severity === 'warning' ? 'text-amber-300' : 'text-indigo-300')}>
+                              {iss.severity}
+                            </strong>
+                            {iss.title}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void navigator.clipboard.writeText(iss.copyFixPrompt);
+                              toast.success('Copied inline Fix Prompt');
+                            }}
+                            className="shrink-0 cursor-pointer rounded bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
+                          >
+                            Copy Fix
+                          </button>
+                        </div>
+                      ))}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Findings Split Inspector */}
           {visibleFindings.length === 0 ? (

@@ -225,6 +225,7 @@ function LiveScanInner() {
   const [replayFrames, setReplayFrames] = useState<ReplayFrame[]>([]);
   const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const [isPlayingReplay, setIsPlayingReplay] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<0.5 | 1 | 2>(1);
   const [counts, setCounts] = useState<LiveCounts>({
     pagesVisited: 0,
     actionsRun: 0,
@@ -619,9 +620,9 @@ function LiveScanInner() {
         }
         return current + 1;
       });
-    }, 650);
+    }, Math.round(650 / replaySpeed));
     return () => window.clearInterval(timer);
-  }, [isPlayingReplay, replayFrames.length]);
+  }, [isPlayingReplay, replayFrames.length, replaySpeed]);
 
   const activeReplay = replayIndex !== null ? replayFrames[replayIndex] ?? null : null;
   const displayFrame = activeReplay?.frameBase64 ?? frameBase64;
@@ -720,6 +721,11 @@ function LiveScanInner() {
           <div className="flex flex-wrap justify-center gap-2 pt-1">
             <Button asChild variant="outline">
               <Link href="/app/cli">Open Localhost CLI</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/app/live?url=https%3A%2F%2Form.drizzle.team&maxPages=2&maxActions=8&skipAi=1">
+                <Play className="size-3.5 text-primary" /> Try Drizzle Demo
+              </Link>
             </Button>
             <Button asChild className="bg-primary text-primary-foreground">
               <Link href="/app/new-scan">
@@ -1204,6 +1210,16 @@ function LiveScanInner() {
                       {isPlayingReplay ? <Pause className="size-3" /> : <Play className="size-3" />}
                       {isPlayingReplay ? 'Pause' : 'Replay'}
                     </Button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReplaySpeed((s) => (s === 0.5 ? 1 : s === 1 ? 2 : 0.5))
+                      }
+                      title="Toggle replay speed"
+                      className="h-7 shrink-0 cursor-pointer rounded border border-border bg-secondary px-1.5 font-mono text-[10px] font-semibold text-foreground hover:bg-secondary/80"
+                    >
+                      {replaySpeed}×
+                    </button>
                     <Slider
                       min={0}
                       max={Math.max(0, replayFrames.length - 1)}

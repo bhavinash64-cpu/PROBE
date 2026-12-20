@@ -105,7 +105,29 @@ function ReportInner() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<FindingsTab>('confirmed');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [resolvedIds, setResolvedIds] = useState<string[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
+
+  const triageKey = `probe-triage-${scanId}`;
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(triageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as string[];
+        if (Array.isArray(parsed)) setResolvedIds(parsed);
+      }
+    } catch { /* ignore */ }
+  }, [triageKey]);
+
+  function toggleResolved(issueId: string) {
+    setResolvedIds((cur) => {
+      const next = cur.includes(issueId) ? cur.filter((x) => x !== issueId) : [...cur, issueId];
+      try {
+        window.localStorage.setItem(triageKey, JSON.stringify(next));
+      } catch { /* ignore */ }
+      return next;
+    });
+  }
 
   const q = searchParams?.get('q') ?? '';
   const sev = (searchParams?.get('sev') ?? '') as Severity | '';
@@ -180,6 +202,54 @@ function ReportInner() {
 
   const selectedIssue: Issue | null =
     tabIssues.find((i) => i.id === selectedId) ?? tabIssues[0] ?? null;
+
+  // Projected score when resolved findings are fixed (exact real category weights + cap rule)
+  const projectedScore = useMemo(() => {
+    if (!report || resolvedIds.length === 0) return report?.overallScore ?? null;
+    const remaining = report.issues.filter((i) => !resolvedIds.includes(i.id));
+    const measuredCats = report.categoryScores.filter((c) => c.score !== null && c.status !== 'not_tested');
+    const weightSum = measuredCats.reduce((acc, c) => acc + c.weight, 0);
+    if (weightSum <= 0) return report.overallScore;
+    let total = 0;
+    for (const c of measuredCats) {
+      let s = 100;
+      for (const iss of remaining) {
+        if (iss.category !== c.category) continue;
+        s -= iss.severity === 'critical' ? 25 : iss.severity === 'warning' ? 10 : 3;
+      }
+      total += Math.max(0, Math.min(100, s)) * (c.weight / weightSum);
+    }
+    let next = Math.round(total);
+    const hasCrit = remaining.some((i) => (i.category === 'security' || i.category === 'reliability') && i.severity === 'critical');
+    if (hasCrit && next > 59) next = 59;
+    return next;
+  }, [report, resolvedIds]);
+
+  // Keyboard triage: J/K step through findings, C copies Fix Prompt, X marks resolved
+  useEffect(() => {
+    if (tabIssues.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'j' || key === 'k') {
+        const idx = Math.max(0, tabIssues.findIndex((i) => i.id === selectedIssue?.id));
+        const nextIdx = key === 'j' ? Math.min(tabIssues.length - 1, idx + 1) : Math.max(0, idx - 1);
+        setSelectedId(tabIssues[nextIdx]!.id);
+      } else if (key === 'c' && selectedIssue) {
+        void navigator.clipboard.writeText(selectedIssue.copyFixPrompt);
+        toast.success('Copied Copy-Fix Prompt');
+      } else if (key === 'x' && selectedIssue) {
+        toggleResolved(selectedIssue.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabIssues, selectedIssue]);
 
   if (loading) {
     return <div className="py-24 text-center text-sm text-muted-foreground">Loading audit diagnostics from Neon PostgreSQL...</div>;
@@ -288,6 +358,15 @@ function ReportInner() {
             <p className="text-sm text-muted-foreground">
               {report.summary ?? `${confirmedCount} confirmed deterministic finding(s) · ${aiCount} AI visual critique item(s)`}
             </p>
+            {resolvedIds.length > 0 && projectedScore !== null && report.overallScore !== null && (
+              <div className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-success">
+                <span>{resolvedIds.length} marked fixed</span>
+                <span>→</span>
+                <span>
+                  Projected: {report.overallScore} → {projectedScore}/100
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -517,10 +596,15 @@ function ReportInner() {
         </Panel>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
-          {/* LEFT: Findings List with Screenshot Thumbnails */}
+          {/* LEFT: Findings List with Screenshot Thumbnails + Triage State */}
           <div className="space-y-2">
+            <div className="flex items-center justify-between px-1 text-[10.5px] font-mono text-muted-foreground">
+              <span>{tabIssues.length} item(s) · {resolvedIds.filter((id) => tabIssues.some((t) => t.id === id)).length} resolved</span>
+              <span className="hidden md:inline">J/K move · X mark fixed · C copy prompt</span>
+            </div>
             {tabIssues.map((iss) => {
               const active = selectedIssue?.id === iss.id;
+              const isResolved = resolvedIds.includes(iss.id);
               const thumb = matchingArtifactForIssue(iss);
               return (
                 <button
@@ -529,7 +613,8 @@ function ReportInner() {
                   onClick={() => setSelectedId(iss.id)}
                   className={cn(
                     'flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors',
-                    active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
+                    active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50',
+                    isResolved && 'opacity-60'
                   )}
                 >
                   {thumb ? (
@@ -544,6 +629,11 @@ function ReportInner() {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
+                        {isResolved && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-success">
+                            <Check className="size-2.5" /> Fixed
+                          </span>
+                        )}
                         <span className={cn('rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEVERITY_BADGE[iss.severity])}>
                           {iss.severity}
                         </span>
@@ -558,7 +648,7 @@ function ReportInner() {
                         {Math.round(iss.confidence * 100)}% conf
                       </span>
                     </div>
-                    <h3 className="text-sm font-semibold text-foreground leading-snug">{iss.title}</h3>
+                    <h3 className={cn('text-sm font-semibold text-foreground leading-snug', isResolved && 'line-through')}>{iss.title}</h3>
                     <p className="line-clamp-2 text-xs text-muted-foreground">{iss.description}</p>
                   </div>
                 </button>
@@ -652,16 +742,31 @@ function ReportInner() {
                 <p className="text-xs leading-relaxed text-foreground">{selectedIssue.suggestedFix}</p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(selectedIssue.copyFixPrompt);
-                  toast.success('Copied Copy-Fix Prompt for Cursor / Claude / Antigravity');
-                }}
-                className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
-              >
-                <ClipboardCopy className="size-3.5" /> Copy Fix Prompt
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleResolved(selectedIssue.id)}
+                  className={cn(
+                    'flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
+                    resolvedIds.includes(selectedIssue.id)
+                      ? 'border-success/40 bg-success/10 text-success'
+                      : 'border-border bg-background text-foreground hover:bg-secondary'
+                  )}
+                >
+                  <Check className="size-3.5" />
+                  {resolvedIds.includes(selectedIssue.id) ? 'Fixed' : 'Mark Fixed'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(selectedIssue.copyFixPrompt);
+                    toast.success('Copied Copy-Fix Prompt for Cursor / Claude / Antigravity');
+                  }}
+                  className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
+                >
+                  <ClipboardCopy className="size-3.5" /> Copy Fix Prompt
+                </button>
+              </div>
             </aside>
           ) : null}
         </div>
