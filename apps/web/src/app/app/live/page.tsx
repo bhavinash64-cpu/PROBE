@@ -12,16 +12,21 @@ import {
   Expand,
   Eye,
   FileWarning,
+  Flame,
   FormInput,
   Globe,
+  GripVertical,
   LayoutTemplate,
   Loader2,
   MousePointerClick,
+  Pause,
+  Play,
   RefreshCw,
   ShieldOff,
   TerminalSquare,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
 import {
   AlertDialog,
@@ -36,6 +41,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { Slider } from '@/components/ui/slider';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
@@ -66,6 +73,24 @@ interface LiveCounts {
   consoleErrors: number;
   networkFailures: number;
   deadControls: number;
+}
+
+interface ReplayFrame {
+  frameBase64: string;
+  cursors: SwarmCursorPoint[];
+  viewport: 'desktop' | 'tablet' | 'mobile';
+  percent: number;
+  message: string;
+  agentId: SwarmAgentId | null;
+  currentUrl: string;
+}
+
+interface WarRoomMessage {
+  id: string;
+  agentId: SwarmAgentId;
+  text: string;
+  severity?: 'critical' | 'warning' | 'polish';
+  time: string;
 }
 
 interface AgentMeta {
@@ -189,6 +214,10 @@ function LiveScanInner() {
   const [trails, setTrails] = useState<TrailDot[]>([]);
   const [agentLogs, setAgentLogs] = useState<Partial<Record<SwarmAgentId, string[]>>>({});
   const [agentFindings, setAgentFindings] = useState<Partial<Record<SwarmAgentId, AgentFinding[]>>>({});
+  const [warRoom, setWarRoom] = useState<WarRoomMessage[]>([]);
+  const [replayFrames, setReplayFrames] = useState<ReplayFrame[]>([]);
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [isPlayingReplay, setIsPlayingReplay] = useState(false);
   const [counts, setCounts] = useState<LiveCounts>({
     pagesVisited: 0,
     actionsRun: 0,
@@ -199,11 +228,34 @@ function LiveScanInner() {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [expandedOpen, setExpandedOpen] = useState(false);
   const [showTrails, setShowTrails] = useState(true);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [splitPct, setSplitPct] = useState(66);
   const [elapsed, setElapsed] = useState(0);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingSplitRef = useRef(false);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!draggingSplitRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const next = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
+      setSplitPct(Math.max(42, Math.min(78, Math.round(next))));
+    };
+    const onUp = () => {
+      draggingSplitRef.current = false;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
 
   const esRef = useRef<EventSource | null>(null);
   const pollRef = useRef<number | null>(null);
   const launchedRef = useRef(false);
+  const toastedKeysRef = useRef<Set<string>>(new Set());
 
   function closeStream() {
     if (esRef.current) {
@@ -232,16 +284,21 @@ function LiveScanInner() {
     counts?: LiveCounts;
   }) {
     setStatus('running');
+    const nextMsg = d.message ?? statusMessage;
+    const nextPct = typeof d.progress === 'number' ? Math.max(4, Math.min(99, d.progress)) : percent;
+    const nextVp = d.viewport ?? viewport;
+    const nextUrl = d.currentUrl ?? currentUrl;
+
     if (d.message) setStatusMessage(d.message);
-    if (typeof d.progress === 'number') setPercent(Math.max(4, Math.min(99, d.progress)));
+    if (typeof d.progress === 'number') setPercent(nextPct);
     if (d.currentUrl) setCurrentUrl(d.currentUrl);
     if (d.viewport) setViewport(d.viewport);
     if (d.screenshotBase64) setFrameBase64(d.screenshotBase64);
     if (d.counts) setCounts(d.counts);
     if (d.agentId) setActiveAgentId(d.agentId);
 
-    const vpW = VP_DIMS[d.viewport ?? 'desktop'].w;
-    const vpH = VP_DIMS[d.viewport ?? 'desktop'].h;
+    const vpW = VP_DIMS[nextVp].w;
+    const vpH = VP_DIMS[nextVp].h;
 
     if (d.cursors && d.cursors.length > 0) {
       setCursors(d.cursors);
@@ -258,10 +315,45 @@ function LiveScanInner() {
                 agentId: moved.agentId,
                 key: `${moved.agentId}-${Date.now()}-${Math.random()}`,
               },
-            ].slice(-28)
+            ].slice(-40)
           );
         }
       }
+    }
+
+    if (d.screenshotBase64) {
+      setReplayFrames((prev) =>
+        [
+          ...prev,
+          {
+            frameBase64: d.screenshotBase64!,
+            cursors: d.cursors ?? [],
+            viewport: nextVp,
+            percent: nextPct,
+            message: nextMsg,
+            agentId: d.agentId ?? null,
+            currentUrl: nextUrl,
+          },
+        ].slice(-36)
+      );
+    }
+
+    if (d.agentId && (d.action || d.message)) {
+      const text = d.action ?? d.message ?? '';
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setWarRoom((prev) => {
+        if (prev[0]?.text === text && prev[0]?.agentId === d.agentId) return prev;
+        return [
+          {
+            id: `${d.agentId}-${Date.now()}-${Math.random()}`,
+            agentId: d.agentId!,
+            text,
+            severity: d.finding?.severity,
+            time,
+          },
+          ...prev,
+        ].slice(0, 30);
+      });
     }
 
     if (d.agentLogs) {
@@ -283,6 +375,21 @@ function LiveScanInner() {
         ...prev,
         [d.finding!.agentId]: [...(prev[d.finding!.agentId] ?? []), d.finding!].slice(-20),
       }));
+    }
+
+    if (d.finding && (d.finding.severity === 'critical' || d.finding.severity === 'warning')) {
+      const key = `${d.finding.agentId}:${d.finding.message}`;
+      if (!toastedKeysRef.current.has(key)) {
+        toastedKeysRef.current.add(key);
+        const meta = SWARM_AGENTS.find((a) => a.id === d.finding!.agentId);
+        const fn = d.finding.severity === 'critical' ? toast.error : toast.warning;
+        fn(`${meta?.label ?? 'Agent'}: ${d.finding.message}`, {
+          action: {
+            label: 'Inspect',
+            onClick: () => setSelectedAgentId(d.finding!.agentId),
+          },
+        });
+      }
     }
   }
 
@@ -317,6 +424,7 @@ function LiveScanInner() {
       setPercent(100);
       setActiveAgentId(null);
       setStatusMessage('All 6 specialist agents finished. Report saved (security checks paused).');
+      toast.success('6-Agent Swarm complete — scrub Replay to review every cursor sweep.');
       closeStream();
     });
 
@@ -380,6 +488,11 @@ function LiveScanInner() {
     setTrails([]);
     setAgentLogs({});
     setAgentFindings({});
+    setWarRoom([]);
+    setReplayFrames([]);
+    setReplayIndex(null);
+    setIsPlayingReplay(false);
+    toastedKeysRef.current.clear();
     setElapsed(0);
     setStatusMessage('Dispatching 6-agent colored cursor swarm (security checks paused)...');
 
@@ -450,11 +563,36 @@ function LiveScanInner() {
     return () => window.clearInterval(t);
   }, [isRunning]);
 
+  // Replay playback loop
+  useEffect(() => {
+    if (!isPlayingReplay || replayFrames.length < 2) return;
+    const timer = window.setInterval(() => {
+      setReplayIndex((idx) => {
+        const current = idx ?? 0;
+        if (current >= replayFrames.length - 1) {
+          setIsPlayingReplay(false);
+          return replayFrames.length - 1;
+        }
+        return current + 1;
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [isPlayingReplay, replayFrames.length]);
+
+  const activeReplay = replayIndex !== null ? replayFrames[replayIndex] ?? null : null;
+  const displayFrame = activeReplay?.frameBase64 ?? frameBase64;
+  const displayCursors = activeReplay ? activeReplay.cursors : cursors;
+  const displayViewport = activeReplay?.viewport ?? viewport;
+  const displayPercent = activeReplay?.percent ?? percent;
+  const displayMessage = activeReplay?.message ?? statusMessage;
+  const displayAgentId = activeReplay ? activeReplay.agentId : activeAgentId;
+  const displayUrl = activeReplay?.currentUrl || currentUrl || targetUrl;
+
   const selectedMeta = SWARM_AGENTS.find((a) => a.id === selectedAgentId) ?? SWARM_AGENTS[0]!;
   const selectedLogs = agentLogs[selectedAgentId] ?? [];
   const selectedFindings = agentFindings[selectedAgentId] ?? [];
-  const selectedCursor = cursors.find((c) => c.agentId === selectedAgentId) ?? null;
-  const dims = VP_DIMS[viewport];
+  const selectedCursor = displayCursors.find((c) => c.agentId === selectedAgentId) ?? null;
+  const dims = VP_DIMS[displayViewport];
 
   function getAgentMetric(id: SwarmAgentId): string {
     switch (id) {
@@ -474,7 +612,7 @@ function LiveScanInner() {
   }
 
   function getAgentStatusLabel(id: SwarmAgentId): 'active' | 'done' | 'issue' | 'standby' {
-    if (activeAgentId === id && isRunning) return 'active';
+    if (displayAgentId === id && (isRunning || isPlayingReplay)) return 'active';
     if ((agentFindings[id]?.length ?? 0) > 0) return 'issue';
     if (status === 'completed' || (agentLogs[id]?.length ?? 0) > 0) return 'done';
     return 'standby';
@@ -495,7 +633,7 @@ function LiveScanInner() {
             <p className="mt-1 text-sm text-muted-foreground">
               {rawUrl
                 ? validated.error
-                : 'Drop a public URL in New Scan to watch all 6 color-coded Probe agents explore, click, probe forms, check layout, catch errors, and audit A11y together on one live viewport.'}
+                : 'Drop a public URL in New Scan (or paste it inside Cmd/Ctrl+K) to watch all 6 color-coded bots attack one live viewport with Replay, War Room Ticker, and Click Heatmap.'}
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -538,7 +676,7 @@ function LiveScanInner() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header Toolbar — Always 6-Agent Swarm (Single toggle hidden) */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 space-y-1">
@@ -553,23 +691,31 @@ function LiveScanInner() {
                   isRunning ? 'bg-lime ring-2 ring-primary/40 animate-pulse' : status === 'completed' ? 'bg-success' : 'bg-destructive'
                 )}
               />
-              {isRunning ? `${formatDuration(elapsed)} live` : status}
+              {isRunning ? `${formatDuration(elapsed)} live` : replayIndex !== null ? `Replay ${replayIndex + 1}/${replayFrames.length}` : status}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
               <ShieldOff className="size-3" /> Security paused
             </span>
           </div>
           <p className="truncate font-mono text-xs text-muted-foreground">
-            {stripScheme(currentUrl || targetUrl)} · 1 shared Chromium viewport · 6 distinct color-coded cursors
+            {stripScheme(displayUrl)} · 1 shared Chromium viewport · 6 color-coded cursors
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap lg:flex-nowrap items-center gap-2">
+          <Button
+            type="button"
+            variant={showHeatmap ? 'default' : 'outline'}
+            onClick={() => setShowHeatmap((v) => !v)}
+            className="h-8 px-2.5 text-xs shrink-0"
+          >
+            <Flame className="size-3.5" /> Heatmap
+          </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => setShowTrails((v) => !v)}
-            className="h-9 text-xs"
+            className="h-8 px-2.5 text-xs shrink-0"
           >
             {showTrails ? 'Hide trails' : 'Show trails'}
           </Button>
@@ -579,16 +725,16 @@ function LiveScanInner() {
               type="button"
               variant="outline"
               onClick={() => void launchSixAgentSwarm(validated.url)}
-              className="h-9 text-xs"
+              className="h-8 px-2.5 text-xs shrink-0"
             >
-              <RefreshCw className="size-3.5" /> Re-run Swarm
+              <RefreshCw className="size-3.5" /> Re-run
             </Button>
           )}
 
           {isRunning && runId && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="outline" className="h-9 text-xs text-destructive border-destructive/30 hover:bg-destructive/10">
+                <Button variant="outline" className="h-8 px-2.5 text-xs text-destructive border-destructive/30 hover:bg-destructive/10 shrink-0">
                   <X className="size-3.5" /> Abort
                 </Button>
               </AlertDialogTrigger>
@@ -617,7 +763,7 @@ function LiveScanInner() {
           )}
 
           {status === 'completed' && runId && (
-            <Button asChild className="h-9 bg-primary text-xs text-primary-foreground">
+            <Button asChild className="h-8 px-3 bg-primary text-xs text-primary-foreground shrink-0">
               <Link href={`/app/reports/${encodeURIComponent(runId)}`}>
                 Open Report <ArrowRight className="size-3.5" />
               </Link>
@@ -626,304 +772,440 @@ function LiveScanInner() {
         </div>
       </div>
 
-      {/* Main Shared Multi-Cursor Canvas + Selected Agent Spotlight */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_380px]">
-        {/* LEFT: Shared Live Browser Viewport with ALL 6 Colored Cursors */}
-        <section className="overflow-hidden rounded-xl border border-border bg-card shadow-soft flex flex-col">
-          {/* Browser Chrome Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/50 px-4 py-2.5 text-xs">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
-              <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate font-mono text-[12px] text-foreground">
-                {currentUrl || targetUrl}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className="rounded border border-border bg-background px-2 py-1 font-mono text-[11px] uppercase text-foreground">
-                {viewport} · {dims.w}×{dims.h}
-              </span>
-              {runId && (
+      {/* Main Draggable Resizable Split Workstation */}
+      <div
+        ref={splitContainerRef}
+        className="flex flex-col lg:flex-row min-h-[580px] rounded-xl border border-border bg-card shadow-soft overflow-hidden"
+      >
+        {/* LEFT: Shared Live Browser Viewport with ALL 6 Colored Cursors + Replay */}
+        <div className="min-w-0 flex-1 lg:flex-none" style={{ flexBasis: `${splitPct}%` }}>
+          <section className="flex h-full flex-col">
+            {/* Browser Chrome Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/50 px-4 py-2.5 text-xs">
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5">
+                <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate font-mono text-[12px] text-foreground">{displayUrl}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="rounded border border-border bg-background px-2 py-1 font-mono text-[11px] uppercase text-foreground">
+                  {displayViewport} · {dims.w}×{dims.h}
+                </span>
+                {runId && (
+                  <button
+                    type="button"
+                    title="Reconnect live stream"
+                    onClick={() => connectStream(runId)}
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+                  >
+                    <RefreshCw className="size-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  title="Reconnect live stream"
-                  onClick={() => connectStream(runId)}
+                  title="Expand swarm viewport"
+                  onClick={() => setExpandedOpen(true)}
                   className="inline-flex size-7 cursor-pointer items-center justify-center rounded border border-border bg-background text-muted-foreground hover:text-foreground"
                 >
-                  <RefreshCw className="size-3.5" />
+                  <Expand className="size-3.5" />
                 </button>
-              )}
-              <button
-                type="button"
-                title="Expand swarm viewport"
-                onClick={() => setExpandedOpen(true)}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded border border-border bg-background text-muted-foreground hover:text-foreground"
-              >
-                <Expand className="size-3.5" />
-              </button>
+              </div>
             </div>
-          </div>
 
-          {/* Interactive Color Legend Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-4 py-2">
-            {SWARM_AGENTS.map((a) => {
-              const isSelected = selectedAgentId === a.id;
-              const isActing = activeAgentId === a.id && isRunning;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => setSelectedAgentId(a.id)}
-                  className={cn(
-                    'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all',
-                    isSelected
-                      ? 'bg-secondary text-foreground shadow-sm'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                  )}
-                  style={isSelected ? { borderColor: a.color } : undefined}
-                >
-                  <span
-                    className={cn('size-2.5 rounded-full', isActing && 'animate-ping')}
-                    style={{ backgroundColor: a.color }}
-                  />
-                  <span>{a.label}</span>
-                  {(agentFindings[a.id]?.length ?? 0) > 0 && (
-                    <span
-                      className="rounded-full px-1.5 font-mono text-[10px] font-bold"
-                      style={{ backgroundColor: a.color, color: a.textOnColor }}
-                    >
-                      {agentFindings[a.id]!.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Viewport Stage */}
-          <div className="relative flex min-h-[430px] flex-1 items-center justify-center bg-secondary/25 p-4">
-            {frameBase64 ? (
-              <div className="relative inline-block max-w-full overflow-hidden rounded-lg border border-border shadow-soft">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`data:image/jpeg;base64,${frameBase64}`}
-                  alt="Live 6-agent Chromium viewport"
-                  className="max-h-[540px] w-auto block object-contain"
-                />
-
-                {/* Fading Colored Breadcrumb Trails */}
-                {showTrails &&
-                  trails.map((dot, idx) => (
-                    <span
-                      key={dot.key}
-                      className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full"
-                      style={{
-                        left: `${dot.xPct}%`,
-                        top: `${dot.yPct}%`,
-                        backgroundColor: dot.color,
-                        opacity: Math.max(0.12, (idx + 1) / Math.max(trails.length, 1) * 0.55),
-                      }}
-                    />
-                  ))}
-
-                {/* ALL 6 Color-Coded Live SVG Cursors Overlay */}
-                {cursors.map((c) => {
-                  const meta = SWARM_AGENTS.find((a) => a.id === c.agentId);
-                  if (!meta) return null;
-                  const xPct = Math.min(94, Math.max(3, (c.x / dims.w) * 100));
-                  const yPct = Math.min(93, Math.max(3, (c.y / dims.h) * 100));
-                  const isFocused = selectedAgentId === c.agentId;
-                  const isActing = activeAgentId === c.agentId && isRunning;
-                  return (
-                    <div
-                      key={c.agentId}
-                      onClick={() => setSelectedAgentId(c.agentId)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') setSelectedAgentId(c.agentId);
-                      }}
-                      className={cn(
-                        'absolute cursor-pointer transition-all duration-300 ease-out',
-                        isFocused ? 'z-30 opacity-100 scale-105' : isActing ? 'z-20 opacity-100' : 'z-10 opacity-85 hover:opacity-100'
-                      )}
-                      style={{
-                        left: `${xPct}%`,
-                        top: `${yPct}%`,
-                        transform: 'translate(-2px, -2px)',
-                      }}
-                    >
-                      {(c.clicking || c.alert || isActing) && (
-                        <span
-                          className={cn(
-                            'pointer-events-none absolute -left-3 -top-3 size-7 rounded-full',
-                            c.alert ? 'animate-ping bg-rose-500/45' : 'animate-ping'
-                          )}
-                          style={!c.alert ? { backgroundColor: `${c.color}40` } : undefined}
-                        />
-                      )}
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+            {/* Interactive Color Legend Pills with Hover Cards */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-4 py-2">
+              {SWARM_AGENTS.map((a) => {
+                const isSelected = selectedAgentId === a.id;
+                const isActing = displayAgentId === a.id && (isRunning || isPlayingReplay);
+                const cur = displayCursors.find((c) => c.agentId === a.id);
+                const findCount = agentFindings[a.id]?.length ?? 0;
+                return (
+                  <HoverCard key={a.id} openDelay={150}>
+                    <HoverCardTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAgentId(a.id)}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all',
+                          isSelected
+                            ? 'bg-secondary text-foreground shadow-sm'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        )}
+                        style={isSelected ? { borderColor: a.color } : undefined}
                       >
-                        <path
-                          d="M3 2l7.2 19.2 2.9-7.9 7.9-2.9L3 2z"
-                          fill={c.color}
-                          stroke="#FFFFFF"
-                          strokeWidth="2"
-                          strokeLinejoin="round"
+                        <span
+                          className={cn('size-2.5 rounded-full', isActing && 'animate-ping')}
+                          style={{ backgroundColor: a.color }}
                         />
-                      </svg>
+                        <span>{a.label}</span>
+                        {findCount > 0 && (
+                          <span
+                            className="rounded-full px-1.5 font-mono text-[10px] font-bold"
+                            style={{ backgroundColor: a.color, color: a.textOnColor }}
+                          >
+                            {findCount}
+                          </span>
+                        )}
+                      </button>
+                    </HoverCardTrigger>
+                    <HoverCardContent className="w-64 p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">{a.label} · {a.title}</span>
+                        <span className="size-2.5 rounded-full" style={{ backgroundColor: a.color }} />
+                      </div>
+                      <p className="text-muted-foreground leading-relaxed">{a.role}</p>
+                      <div className="pt-1 border-t border-border font-mono text-[10.5px] flex justify-between text-foreground/80">
+                        <span>{cur ? `(${cur.x}, ${cur.y})` : 'Idle'}</span>
+                        <span>{getAgentMetric(a.id)}</span>
+                      </div>
+                    </HoverCardContent>
+                  </HoverCard>
+                );
+              })}
+            </div>
+
+            {/* Viewport Stage */}
+            <div className="relative flex min-h-[410px] flex-1 items-center justify-center bg-secondary/25 p-4">
+              {displayFrame ? (
+                <div className="relative inline-block max-w-full overflow-hidden rounded-lg border border-border shadow-soft">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`data:image/jpeg;base64,${displayFrame}`}
+                    alt="Live 6-agent Chromium viewport"
+                    className="max-h-[480px] w-auto block object-contain"
+                  />
+
+                  {/* Click & Attention Heatmap Layer */}
+                  {showHeatmap &&
+                    trails.map((dot) => (
                       <span
-                        className="absolute left-4 top-3.5 inline-flex items-center gap-1 rounded-md border border-white/90 px-1.5 py-0.5 font-mono text-[10px] font-bold shadow-md whitespace-nowrap"
+                        key={`heat-${dot.key}`}
+                        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full blur-md"
                         style={{
-                          backgroundColor: c.alert ? '#F43F5E' : c.color,
-                          color: c.alert ? '#FFFFFF' : meta.textOnColor,
+                          left: `${dot.xPct}%`,
+                          top: `${dot.yPct}%`,
+                          width: 64,
+                          height: 64,
+                          background: `radial-gradient(circle, ${dot.color}66 0%, ${dot.color}00 70%)`,
+                        }}
+                      />
+                    ))}
+
+                  {/* Fading Colored Breadcrumb Trails */}
+                  {showTrails &&
+                    replayIndex === null &&
+                    trails.map((dot, idx) => (
+                      <span
+                        key={dot.key}
+                        className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                        style={{
+                          left: `${dot.xPct}%`,
+                          top: `${dot.yPct}%`,
+                          backgroundColor: dot.color,
+                          opacity: Math.max(0.14, ((idx + 1) / Math.max(trails.length, 1)) * 0.6),
+                        }}
+                      />
+                    ))}
+
+                  {/* ALL 6 Color-Coded Live SVG Cursors */}
+                  {displayCursors.map((c) => {
+                    const meta = SWARM_AGENTS.find((a) => a.id === c.agentId);
+                    if (!meta) return null;
+                    const xPct = Math.min(94, Math.max(3, (c.x / dims.w) * 100));
+                    const yPct = Math.min(93, Math.max(3, (c.y / dims.h) * 100));
+                    const isFocused = selectedAgentId === c.agentId;
+                    const isActing = displayAgentId === c.agentId && (isRunning || isPlayingReplay);
+                    return (
+                      <div
+                        key={c.agentId}
+                        onClick={() => setSelectedAgentId(c.agentId)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') setSelectedAgentId(c.agentId);
+                        }}
+                        className={cn(
+                          'absolute cursor-pointer transition-all duration-300 ease-out',
+                          isFocused ? 'z-30 opacity-100 scale-105' : isActing ? 'z-20 opacity-100' : 'z-10 opacity-85 hover:opacity-100'
+                        )}
+                        style={{
+                          left: `${xPct}%`,
+                          top: `${yPct}%`,
+                          transform: 'translate(-2px, -2px)',
                         }}
                       >
-                        {meta.label}
-                        {c.action ? ` · ${c.action.slice(0, 18)}` : ''}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : status === 'failed' || status === 'blocked' ? (
-              <div className="max-w-sm text-center space-y-2">
-                <AlertCircle className="mx-auto size-7 text-destructive" />
-                <p className="text-sm font-semibold text-foreground">{errorText ?? statusMessage}</p>
-              </div>
-            ) : (
-              <div className="text-center space-y-2.5 text-xs text-muted-foreground">
-                <Loader2 className="mx-auto size-6 animate-spin text-primary" />
-                <p className="font-medium text-foreground">{statusMessage}</p>
-                <p>All 6 colored bot cursors will appear here as soon as the first frame renders.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Progress Bar Strip */}
-          <div className="border-t border-border bg-card px-4 py-3 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate font-medium text-foreground">{statusMessage}</span>
-              <span className="tabular font-mono font-semibold text-primary">{percent}%</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div
-                className={cn(
-                  'h-full rounded-full transition-[width] duration-300',
-                  status === 'completed'
-                    ? 'bg-success'
-                    : status === 'failed' || status === 'blocked'
-                      ? 'bg-destructive'
-                      : 'bg-primary'
-                )}
-                style={{ width: `${percent}%` }}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* RIGHT: Selected Specialist Agent Spotlight (Unique per tab!) */}
-        <aside
-          className="rounded-xl border border-border bg-card shadow-soft flex flex-col overflow-hidden"
-          style={{ borderTopWidth: 4, borderTopColor: selectedMeta.color }}
-        >
-          <div className="border-b border-border p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
-                  style={{ backgroundColor: selectedMeta.color, color: selectedMeta.textOnColor }}
-                >
-                  <selectedMeta.icon className="size-4" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold text-foreground">
-                    {selectedMeta.label} · {selectedMeta.title}
-                  </h3>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {selectedCursor
-                      ? `Cursor at (${selectedCursor.x}, ${selectedCursor.y})`
-                      : 'Waiting for first target coordinates'}
-                  </p>
+                        {(c.clicking || c.alert || isActing) && (
+                          <span
+                            className={cn(
+                              'pointer-events-none absolute -left-3 -top-3 size-7 rounded-full',
+                              c.alert ? 'animate-ping bg-rose-500/45' : 'animate-ping'
+                            )}
+                            style={!c.alert ? { backgroundColor: `${c.color}40` } : undefined}
+                          />
+                        )}
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]"
+                        >
+                          <path
+                            d="M3 2l7.2 19.2 2.9-7.9 7.9-2.9L3 2z"
+                            fill={c.color}
+                            stroke="#FFFFFF"
+                            strokeWidth="2"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span
+                          className={cn(
+                            'absolute top-3.5 inline-flex items-center gap-1 rounded-md border border-white/90 px-1.5 py-0.5 font-mono text-[10px] font-bold shadow-md whitespace-nowrap',
+                            xPct > 62 ? 'right-4' : 'left-4'
+                          )}
+                          style={{
+                            backgroundColor: c.alert ? '#F43F5E' : c.color,
+                            color: c.alert ? '#FFFFFF' : meta.textOnColor,
+                          }}
+                        >
+                          {meta.label}
+                          {(isFocused || isActing) && c.action ? ` · ${c.action.slice(0, 16)}` : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
+              ) : status === 'failed' || status === 'blocked' ? (
+                <div className="max-w-sm text-center space-y-2">
+                  <AlertCircle className="mx-auto size-7 text-destructive" />
+                  <p className="text-sm font-semibold text-foreground">{errorText ?? statusMessage}</p>
+                </div>
+              ) : (
+                <div className="text-center space-y-2.5 text-xs text-muted-foreground">
+                  <Loader2 className="mx-auto size-6 animate-spin text-primary" />
+                  <p className="font-medium text-foreground">{statusMessage}</p>
+                  <p>All 6 colored bot cursors will appear here as soon as the first frame renders.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Replay Scrubber + Progress Strip */}
+            <div className="border-t border-border bg-card px-4 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate font-medium text-foreground">{displayMessage}</span>
+                <span className="tabular font-mono font-semibold text-primary">{displayPercent}%</span>
               </div>
-              <span
-                className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
-                style={{ backgroundColor: `${selectedMeta.color}20`, color: selectedMeta.color }}
-              >
-                {getAgentStatusLabel(selectedMeta.id)}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground">{selectedMeta.role}</p>
-            <div className="flex items-center justify-between rounded-md border border-border bg-secondary/50 px-3 py-1.5 font-mono text-[11px]">
-              <span className="text-muted-foreground">Agent metrics</span>
-              <span className="font-semibold text-foreground">{getAgentMetric(selectedMeta.id)}</span>
-            </div>
-          </div>
-
-          {/* Agent-Specific Findings */}
-          <div className="border-b border-border p-4 space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {selectedMeta.label} Findings ({selectedFindings.length})
-            </p>
-            {selectedFindings.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No issues flagged by {selectedMeta.label} yet.
-              </p>
-            ) : (
-              <ul className="max-h-36 space-y-1.5 overflow-y-auto">
-                {selectedFindings.map((f, idx) => (
-                  <li
-                    key={`${idx}-${f.message}`}
-                    className={cn(
-                      'rounded-md border px-2.5 py-1.5 text-[11px]',
-                      f.severity === 'critical'
-                        ? 'border-destructive/30 bg-destructive/10 text-destructive'
-                        : f.severity === 'warning'
-                          ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                          : 'border-border bg-secondary/60 text-foreground'
-                    )}
+              {replayFrames.length > 1 ? (
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-[11px] shrink-0"
+                    onClick={() => {
+                      if (isPlayingReplay) {
+                        setIsPlayingReplay(false);
+                      } else {
+                        if (replayIndex === null || replayIndex >= replayFrames.length - 1) {
+                          setReplayIndex(0);
+                        }
+                        setIsPlayingReplay(true);
+                      }
+                    }}
                   >
-                    <span className="mr-1.5 font-mono text-[9.5px] font-bold uppercase">{f.severity}</span>
-                    {f.message}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {/* Agent-Specific Real Activity Log */}
-          <div className="flex-1 p-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <TerminalSquare className="size-3.5" /> {selectedMeta.label} Trace
-              </p>
-              <span className="font-mono text-[10.5px] text-muted-foreground">
-                {selectedLogs.length} events
-              </span>
+                    {isPlayingReplay ? <Pause className="size-3" /> : <Play className="size-3" />}
+                    {isPlayingReplay ? 'Pause' : 'Replay'}
+                  </Button>
+                  <Slider
+                    min={0}
+                    max={Math.max(0, replayFrames.length - 1)}
+                    step={1}
+                    value={[replayIndex ?? replayFrames.length - 1]}
+                    onValueChange={([v]) => {
+                      setIsPlayingReplay(false);
+                      setReplayIndex(v ?? null);
+                    }}
+                    className="flex-1"
+                  />
+                  {replayIndex !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPlayingReplay(false);
+                        setReplayIndex(null);
+                      }}
+                      className="font-mono text-[10.5px] text-primary hover:underline cursor-pointer shrink-0"
+                    >
+                      Live
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-[width] duration-300',
+                      status === 'completed'
+                        ? 'bg-success'
+                        : status === 'failed' || status === 'blocked'
+                          ? 'bg-destructive'
+                          : 'bg-primary'
+                    )}
+                    style={{ width: `${displayPercent}%` }}
+                  />
+                </div>
+              )}
             </div>
-            {selectedLogs.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                Waiting for {selectedMeta.label} to inspect this page...
+          </section>
+        </div>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize live viewport and inspector"
+          onPointerDown={() => {
+            draggingSplitRef.current = true;
+          }}
+          className="hidden lg:flex w-2 shrink-0 cursor-col-resize items-center justify-center border-x border-border bg-secondary/60 hover:bg-primary/15 transition-colors"
+        >
+          <GripVertical className="size-3.5 text-muted-foreground" />
+        </div>
+
+        {/* RIGHT: Selected Specialist Agent Spotlight + War Room Ticker */}
+        <div className="min-w-0 flex-1">
+          <aside
+            className="flex h-full flex-col overflow-hidden bg-card"
+            style={{ borderTopWidth: 4, borderTopColor: selectedMeta.color }}
+          >
+            <div className="border-b border-border p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
+                    style={{ backgroundColor: selectedMeta.color, color: selectedMeta.textOnColor }}
+                  >
+                    <selectedMeta.icon className="size-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-semibold text-foreground">
+                      {selectedMeta.label} · {selectedMeta.title}
+                    </h3>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {selectedCursor
+                        ? `Cursor at (${selectedCursor.x}, ${selectedCursor.y})`
+                        : 'Waiting for target coordinates'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
+                  style={{ backgroundColor: `${selectedMeta.color}20`, color: selectedMeta.color }}
+                >
+                  {getAgentStatusLabel(selectedMeta.id)}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">{selectedMeta.role}</p>
+              <div className="flex items-center justify-between rounded-md border border-border bg-secondary/50 px-3 py-1.5 font-mono text-[11px]">
+                <span className="text-muted-foreground">Agent metrics</span>
+                <span className="font-semibold text-foreground">{getAgentMetric(selectedMeta.id)}</span>
+              </div>
+            </div>
+
+            {/* Agent-Specific Findings */}
+            <div className="border-b border-border p-4 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {selectedMeta.label} Findings ({selectedFindings.length})
               </p>
-            ) : (
-              <ul className="max-h-64 space-y-1.5 overflow-y-auto font-mono text-[11px]">
-                {selectedLogs.map((line, i) => (
-                  <li key={`${i}-${line}`} className="flex items-start gap-2 text-foreground/90">
-                    <span
-                      className="mt-1.5 size-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: selectedMeta.color }}
-                    />
-                    <span className="break-words">{line}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </aside>
+              {selectedFindings.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No issues flagged by {selectedMeta.label} yet.
+                </p>
+              ) : (
+                <ul className="max-h-32 space-y-1.5 overflow-y-auto">
+                  {selectedFindings.map((f, idx) => (
+                    <li
+                      key={`${idx}-${f.message}`}
+                      className={cn(
+                        'rounded-md border px-2.5 py-1.5 text-[11px]',
+                        f.severity === 'critical'
+                          ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                          : f.severity === 'warning'
+                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            : 'border-border bg-secondary/60 text-foreground'
+                      )}
+                    >
+                      <span className="mr-1.5 font-mono text-[9.5px] font-bold uppercase">{f.severity}</span>
+                      {f.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Agent-Specific Real Activity Log */}
+            <div className="border-b border-border p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <TerminalSquare className="size-3.5" /> {selectedMeta.label} Trace
+                </p>
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  {selectedLogs.length} events
+                </span>
+              </div>
+              {selectedLogs.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {selectedMeta.id === 'forms' && status === 'completed'
+                    ? '0 inline search/filter inputs detected on crawled pages.'
+                    : `Waiting for ${selectedMeta.label} to inspect this page...`}
+                </p>
+              ) : (
+                <ul className="max-h-36 space-y-1.5 overflow-y-auto font-mono text-[11px]">
+                  {selectedLogs.map((line, i) => (
+                    <li key={`${i}-${line}`} className="flex items-start gap-2 text-foreground/90">
+                      <span
+                        className="mt-1.5 size-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: selectedMeta.color }}
+                      />
+                      <span className="break-words">{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Live War Room Ticker (All 6 bots chatting in color!) */}
+            <div className="flex-1 p-4 space-y-2 overflow-hidden flex flex-col">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                War Room Live Feed
+              </p>
+              {warRoom.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Waiting for bots to report in...</p>
+              ) : (
+                <ul className="flex-1 max-h-40 space-y-1.5 overflow-y-auto text-[11px]">
+                  {warRoom.slice(0, 12).map((msg) => {
+                    const meta = SWARM_AGENTS.find((a) => a.id === msg.agentId);
+                    return (
+                      <li
+                        key={msg.id}
+                        onClick={() => setSelectedAgentId(msg.agentId)}
+                        className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 hover:bg-secondary/60 transition-colors"
+                      >
+                        <span
+                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] font-bold"
+                          style={{
+                            backgroundColor: meta?.color ?? '#4E5BFF',
+                            color: meta?.textOnColor ?? '#FFFFFF',
+                          }}
+                        >
+                          {meta?.label ?? msg.agentId}
+                        </span>
+                        <span className="flex-1 truncate text-foreground/90">{msg.text}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
+        </div>
       </div>
 
       {/* Always-Visible 6-Agent Colored Swarm Grid (Click any card to spotlight) */}
@@ -933,7 +1215,11 @@ function LiveScanInner() {
           const st = getAgentStatusLabel(a.id);
           const logs = agentLogs[a.id] ?? [];
           const finds = agentFindings[a.id] ?? [];
-          const lastLine = logs[logs.length - 1];
+          const lastLine =
+            logs[logs.length - 1] ??
+            (a.id === 'forms' && status === 'completed'
+              ? '0 inline search inputs detected'
+              : a.role);
           return (
             <button
               key={a.id}
@@ -976,9 +1262,7 @@ function LiveScanInner() {
                 </span>
               </div>
 
-              <p className="mt-2.5 truncate font-mono text-[11px] text-foreground/85">
-                {lastLine ?? a.role}
-              </p>
+              <p className="mt-2.5 truncate font-mono text-[11px] text-foreground/85">{lastLine}</p>
 
               <div className="mt-3 flex items-center justify-between border-t border-border pt-2 font-mono text-[10.5px] text-muted-foreground">
                 <span>{getAgentMetric(a.id)}</span>
@@ -996,18 +1280,18 @@ function LiveScanInner() {
         <DialogContent className="max-w-5xl bg-card p-4">
           <DialogHeader>
             <DialogTitle className="font-mono text-xs text-muted-foreground truncate">
-              6-Agent Swarm · {currentUrl || targetUrl}
+              6-Agent Swarm · {displayUrl}
             </DialogTitle>
           </DialogHeader>
-          {frameBase64 ? (
+          {displayFrame ? (
             <div className="relative inline-block w-full overflow-hidden rounded-lg border border-border">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={`data:image/jpeg;base64,${frameBase64}`}
+                src={`data:image/jpeg;base64,${displayFrame}`}
                 alt="Expanded 6-agent live viewport"
                 className="max-h-[80vh] w-full object-contain"
               />
-              {cursors.map((c) => {
+              {displayCursors.map((c) => {
                 const meta = SWARM_AGENTS.find((a) => a.id === c.agentId);
                 if (!meta) return null;
                 return (

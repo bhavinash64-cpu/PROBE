@@ -74,11 +74,37 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     href: '/app',
-    label: 'Overview',
+    label: 'Home',
     icon: LayoutDashboard,
-    shortcut: 'G O',
-    match: (p) => p === '/app',
+    shortcut: 'G H',
+    match: (p) => p === '/app' || p.startsWith('/app/new-scan'),
   },
+  {
+    href: '/app/live',
+    label: 'Swarm',
+    icon: Radio,
+    shortcut: 'G L',
+    match: (p) => p.startsWith('/app/live'),
+  },
+  {
+    href: '/app/history',
+    label: 'Runs',
+    icon: History,
+    shortcut: 'G R',
+    match: (p) =>
+      p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
+  },
+  {
+    href: '/app/code-review',
+    label: 'Code',
+    icon: FileCode2,
+    shortcut: 'G C',
+    match: (p) => p.startsWith('/app/code-review') || p.startsWith('/app/cli'),
+  },
+];
+
+const COMMAND_DESTINATIONS: NavItem[] = [
+  ...NAV_ITEMS,
   {
     href: '/app/new-scan',
     label: 'New Scan',
@@ -94,24 +120,10 @@ const NAV_ITEMS: NavItem[] = [
     match: (p) => p.startsWith('/app/projects'),
   },
   {
-    href: '/app/history',
-    label: 'Scan History',
-    icon: History,
-    shortcut: 'G H',
-    match: (p) => p.startsWith('/app/history') || p.startsWith('/app/reports'),
-  },
-  {
-    href: '/app/code-review',
-    label: 'Code Review',
-    icon: FileCode2,
-    shortcut: 'G R',
-    match: (p) => p.startsWith('/app/code-review'),
-  },
-  {
     href: '/app/cli',
     label: 'CLI & Code Fixer',
     icon: Terminal,
-    shortcut: 'G C',
+    shortcut: 'G X',
     match: (p) => p.startsWith('/app/cli'),
   },
   {
@@ -122,6 +134,48 @@ const NAV_ITEMS: NavItem[] = [
     match: (p) => p.startsWith('/app/settings'),
   },
 ];
+
+const HUB_TABS: Array<{
+  match: (pathname: string) => boolean;
+  tabs: Array<{ href: string; label: string; icon: typeof History; active: (p: string) => boolean }>;
+}> = [
+  {
+    match: (p) => p.startsWith('/app/history') || p.startsWith('/app/projects'),
+    tabs: [
+      {
+        href: '/app/history',
+        label: 'Scan History',
+        icon: History,
+        active: (p) => p.startsWith('/app/history'),
+      },
+      {
+        href: '/app/projects',
+        label: 'Projects',
+        icon: FolderKanban,
+        active: (p) => p.startsWith('/app/projects'),
+      },
+    ],
+  },
+  {
+    match: (p) => p.startsWith('/app/code-review') || p.startsWith('/app/cli'),
+    tabs: [
+      {
+        href: '/app/code-review',
+        label: 'Code Review',
+        icon: FileCode2,
+        active: (p) => p.startsWith('/app/code-review'),
+      },
+      {
+        href: '/app/cli',
+        label: 'CLI & Code Fixer',
+        icon: Terminal,
+        active: (p) => p.startsWith('/app/cli'),
+      },
+    ],
+  },
+];
+
+const SWARM_DOT_COLORS = ['#4E5BFF', '#84CC16', '#F59E0B', '#06B6D4', '#F43F5E', '#A855F7'];
 
 function getRouteMeta(pathname: string): { title: string; crumbs: Array<{ label: string; href?: string }> } {
   if (pathname === '/app') {
@@ -382,44 +436,6 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             }
             return linkEl;
           })}
-
-          {activeRuns.length > 0 && (
-            <div className="pt-2">
-              {isCompact ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Link
-                      href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
-                      className="flex h-9 items-center justify-center rounded-md border border-primary/25 bg-primary/10 text-primary"
-                    >
-                      <Radio className="size-4 animate-pulse" />
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">
-                    Live Bot ({activeRuns.length} running)
-                  </TooltipContent>
-                </Tooltip>
-              ) : (
-                <Link
-                  href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
-                  className={cn(
-                    'flex items-center justify-between rounded-md border px-2.5 py-2 text-xs transition-colors',
-                    pathname.startsWith('/app/live')
-                      ? 'border-primary bg-primary/10 text-foreground font-medium'
-                      : 'border-primary/25 bg-primary/5 text-foreground hover:bg-primary/10'
-                  )}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="size-2 shrink-0 rounded-full bg-lime ring-2 ring-primary/40 animate-pulse" />
-                    <span className="truncate font-medium">Live Bot Active</span>
-                  </span>
-                  <span className="tabular font-mono text-[11px] text-primary">
-                    {activeRuns.length}
-                  </span>
-                </Link>
-              )}
-            </div>
-          )}
         </nav>
 
         {/* Expand button when collapsed + Bottom User/Account Status */}
@@ -440,43 +456,65 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             </Tooltip>
           )}
 
-          <Link
-            href="/app/settings?tab=account"
-            className={cn(
-              'flex items-center rounded-md border border-sidebar-border bg-background/60 transition-colors hover:bg-sidebar-accent',
-              isCompact ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-2'
-            )}
-          >
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] font-semibold text-primary">
-              PR
-            </div>
-            {!isCompact && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium text-foreground">Local Operator</p>
-                <p className="truncate font-mono text-[10.5px] text-muted-foreground flex items-center gap-1">
-                  <span
-                    className={cn(
-                      'inline-block size-1.5 rounded-full',
-                      health?.database === 'connected' ? 'bg-success' : 'bg-warning'
-                    )}
-                  />
-                  {health?.database === 'connected' ? 'Neon PG · Safe Mode' : 'Local Session'}
-                </p>
+          <div className={cn('flex items-center gap-1.5', isCompact && 'flex-col')}>
+            <Link
+              href="/app/settings?tab=account"
+              className={cn(
+                'flex flex-1 items-center rounded-md border border-sidebar-border bg-background/60 transition-colors hover:bg-sidebar-accent',
+                isCompact ? 'justify-center p-2 w-full' : 'gap-2 px-2 py-1.5 min-w-0'
+              )}
+            >
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] font-semibold text-primary">
+                PR
               </div>
-            )}
-          </Link>
+              {!isCompact && (
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">Operator</p>
+                  <p className="truncate font-mono text-[10px] text-muted-foreground flex items-center gap-1">
+                    <span
+                      className={cn(
+                        'inline-block size-1.5 rounded-full',
+                        health?.database === 'connected' ? 'bg-success' : 'bg-warning'
+                      )}
+                    />
+                    {health?.database === 'connected' ? 'Neon PG' : 'Local'}
+                  </p>
+                </div>
+              )}
+            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  href="/app/settings"
+                  aria-label="Settings"
+                  className={cn(
+                    'inline-flex shrink-0 items-center justify-center rounded-md border transition-colors',
+                    isCompact ? 'h-9 w-full' : 'size-9',
+                    pathname.startsWith('/app/settings')
+                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      : 'border-sidebar-border bg-background/60 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+                  )}
+                >
+                  <Settings className="size-4" />
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="right">Settings</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </div>
     );
   }
 
+  const activeHub = HUB_TABS.find((h) => h.match(pathname));
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Desktop Collapsible Sidebar (248px / 72px) */}
+      {/* Desktop Collapsible Slim Sidebar (216px / 68px — Option B Consolidated 4-Link Rail) */}
       <aside
         className={cn(
           'hidden md:block shrink-0 border-r border-border transition-[width] duration-150 ease-out',
-          collapsed ? 'w-[72px]' : 'w-[248px]'
+          collapsed ? 'w-[68px]' : 'w-[216px]'
         )}
       >
         {renderNavBody(collapsed)}
@@ -611,11 +649,61 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
         {/* Scrollable Workspace Content */}
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8">
+          <div className="mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8 space-y-5">
+            {activeHub && (
+              <div
+                role="tablist"
+                aria-label="Workspace section tabs"
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-secondary/70 p-1"
+              >
+                {activeHub.tabs.map((tab) => {
+                  const isActive = tab.active(pathname);
+                  return (
+                    <Link
+                      key={tab.href}
+                      href={tab.href}
+                      role="tab"
+                      aria-selected={isActive}
+                      className={cn(
+                        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all',
+                        isActive
+                          ? 'bg-card text-foreground shadow-sm border border-border/80'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <tab.icon className={cn('size-3.5', isActive ? 'text-primary' : 'text-muted-foreground')} />
+                      {tab.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
             {children}
           </div>
         </main>
       </div>
+
+      {/* Floating Mini-Swarm Pill when a live run executes while browsing other pages */}
+      {activeRuns.length > 0 && !pathname.startsWith('/app/live') && (
+        <Link
+          href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-full border border-border bg-card/95 px-3.5 py-2 text-xs font-medium text-foreground shadow-lg backdrop-blur-sm hover:border-primary/50 transition-all"
+        >
+          <span className="flex items-center -space-x-1">
+            {SWARM_DOT_COLORS.map((color, idx) => (
+              <span
+                key={color}
+                className="size-2.5 rounded-full border border-card animate-pulse"
+                style={{ backgroundColor: color, animationDelay: `${idx * 120}ms` }}
+              />
+            ))}
+          </span>
+          <span className="font-mono text-[11px]">
+            6 bots live ({activeRuns.length})
+          </span>
+          <span className="text-primary font-semibold">Watch →</span>
+        </Link>
+      )}
 
       {/* Cmd/Ctrl + K Command Palette */}
       <CommandDialog open={cmdOpen} onOpenChange={setCmdOpen}>
@@ -651,7 +739,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
           )}
 
           <CommandGroup heading="Navigation">
-            {NAV_ITEMS.map((item) => (
+            {COMMAND_DESTINATIONS.map((item) => (
               <CommandItem
                 key={item.href}
                 onSelect={() => {

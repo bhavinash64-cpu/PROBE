@@ -288,3 +288,11 @@
   - `npm run build` passed across `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, and `@probe/web` (**31 routes**).
   - `10/10` workspaces `typecheck` passed and **38/38** Vitest tests passed.
   - Verified live in browser at `http://localhost:3000/app/live?url=https%3A%2F%2Form.drizzle.team&maxPages=2&maxActions=8&skipAi=1`: confirmed `Single` toggle absent, `Security paused` badge visible, all 6 colored cursors live over one viewport, distinct per-agent traces (`Explorer` 1 log, `Clicker` 6 logs, `Forms` 0 logs, `Layout` 4 logs / 2 overlaps, `Errors` 2 logs / 1 crash, `A11y` 2 logs / 1 note), 0 Probe console errors, and `/app/reports/run_870242b5da9ffe90` displaying **Security: Not Tested**.
+
+### Option B Consolidated Sidebar, Live Swarm Upgrades & Desktop Rebuild (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Option B Slim 4-Link Sidebar (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Shrunk desktop sidebar from `248px` (7 stacked links) to `216px` / `68px` with **4 core destinations**: `Home`, `Swarm`, `Runs`, `Code`, plus a compact **Settings** gear icon in the footer row.
+  - Added automatic **segmented hub tabs** inside `PrecisionShell` (`Scan History | Projects` under `Runs`, `Code Review | CLI & Code Fixer` under `Code`), kept all destinations + URL launcher in `⌘K`, removed the redundant active-run sidebar card, and added a bottom-right **Floating Mini-Swarm Pill** with 6 pulsing colored dots.
+- **Upgraded 6-Agent Live Swarm UI (`apps/web/src/app/app/live/page.tsx`):**
+  - Added **Replay Scrubber** (`Play`/`Pause` + `Slider` over recorded live frames & cursor snapshots), **War Room Live Feed** (color-coded clickable bot ticker), **Heatmap overlay toggle**, **HoverCards** on all 6 agent legend pills, **draggable native vertical split handle** (avoiding `react-resizable-panels` v4 React 19.2 `Activity` import mismatch), **live Sonner bug toasts** with `Inspect` jump, **edge-aware cursor pill flipping** (`right-4` past `62%` X), compact single-row toolbar, and Forms idle clarity.
+- **Rebuilt Windows Desktop Installer (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`):** Rebuilt (`88,983,753` bytes, `2026-12-20 15:50:39`, `dist/main.cjs` `234.6kb`) bundling the latest 6-agent swarm `@probe/runner` and `skipSecurity` scoring.
