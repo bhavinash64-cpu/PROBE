@@ -84,6 +84,7 @@ export default function CodeReviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<CodeReviewReport | null>(null);
   const [sevFilter, setSevFilter] = useState<'all' | 'critical' | 'warning' | 'polish'>('all');
+  const [catFilter, setCatFilter] = useState<string>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   async function handleBrowseDesktopFolder() {
@@ -144,8 +145,33 @@ export default function CodeReviewPage() {
 
   const visibleFindings = useMemo(() => {
     if (!report) return [];
-    return report.findings.filter((f) => sevFilter === 'all' || f.severity === sevFilter);
-  }, [report, sevFilter]);
+    return report.findings.filter((f) => {
+      if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
+      if (catFilter !== 'all' && f.category !== catFilter) return false;
+      return true;
+    });
+  }, [report, sevFilter, catFilter]);
+
+  const patchCount = useMemo(
+    () => report?.findings.filter((f) => Boolean(f.unifiedDiff)).length ?? 0,
+    [report]
+  );
+
+  function downloadUnifiedPatch() {
+    if (!report) return;
+    const patches = report.findings
+      .filter((f): f is CodeReviewFinding & { unifiedDiff: string } => Boolean(f.unifiedDiff))
+      .map((f) => `# ${f.title} (${f.filePath}:${f.line})\n${f.unifiedDiff}`);
+    if (patches.length === 0) return;
+    const blob = new Blob([patches.join('\n\n') + '\n'], { type: 'text/x-patch' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `probe-fixes-${report.id}.patch`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${patches.length} unified diff patch(es)`);
+  }
 
   const selectedFinding =
     visibleFindings.find((f) => f.id === selectedId) ?? visibleFindings[0] ?? null;
@@ -511,6 +537,11 @@ export default function CodeReviewPage() {
                 <Button type="button" variant="outline" onClick={copyPrCommentMarkdown} className="h-8 w-full text-xs">
                   <ClipboardCopy className="size-3.5" /> Copy GitHub PR Comment
                 </Button>
+                {patchCount > 0 && (
+                  <Button type="button" variant="outline" onClick={downloadUnifiedPatch} className="h-8 w-full text-xs">
+                    <Download className="size-3.5" /> Export .patch ({patchCount})
+                  </Button>
+                )}
                 <Button type="button" variant="outline" onClick={downloadJson} className="h-8 w-full text-xs">
                   <Download className="size-3.5" /> Export JSON Report
                 </Button>
@@ -518,15 +549,29 @@ export default function CodeReviewPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              {report.categoryScores.map((c) => (
-                <div key={c.category} className="rounded-xl border border-border bg-card p-4 shadow-soft">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-foreground">{c.label}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground shrink-0">{Math.round(c.weight * 100)}%</span>
-                  </div>
-                  <p className="tabular mt-2 font-mono text-2xl font-semibold text-foreground">{c.score}/100</p>
-                </div>
-              ))}
+              {report.categoryScores.map((c) => {
+                const activeCat = catFilter === c.category;
+                return (
+                  <button
+                    key={c.category}
+                    type="button"
+                    onClick={() => setCatFilter(activeCat ? 'all' : c.category)}
+                    className={cn(
+                      'cursor-pointer rounded-xl border p-4 text-left shadow-soft transition-colors',
+                      activeCat ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-medium text-foreground">{c.label}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground shrink-0">{Math.round(c.weight * 100)}%</span>
+                    </div>
+                    <p className="tabular mt-2 font-mono text-2xl font-semibold text-foreground">{c.score}/100</p>
+                    <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+                      {activeCat ? 'Filtering · click to reset' : 'Click to filter'}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

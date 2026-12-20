@@ -11,6 +11,7 @@ import {
   ClipboardCopy,
   Compass,
   Crosshair,
+  Download,
   Expand,
   Eye,
   FileWarning,
@@ -594,6 +595,17 @@ function LiveScanInner() {
         setShowSpotlights((v) => !v);
       } else if (lower === 't') {
         setShowTrails((v) => !v);
+      } else if (lower === 'n' && replayFrames.length > 0) {
+        const bugIdxs = replayFrames
+          .map((rf, i) => (rf.severity === 'critical' || rf.severity === 'warning' ? i : -1))
+          .filter((i) => i >= 0);
+        if (bugIdxs.length > 0) {
+          setIsPlayingReplay(false);
+          setReplayIndex((cur) => {
+            const next = bugIdxs.find((i) => i > (cur ?? -1));
+            return next ?? bugIdxs[0]!;
+          });
+        }
       } else if (e.code === 'Space' && replayFrames.length > 1) {
         e.preventDefault();
         if (isPlayingReplay) {
@@ -1220,6 +1232,58 @@ function LiveScanInner() {
                     >
                       {replaySpeed}×
                     </button>
+                    {replayFrames.some((rf) => rf.severity === 'critical' || rf.severity === 'warning') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const bugIdxs = replayFrames
+                            .map((rf, i) => (rf.severity === 'critical' || rf.severity === 'warning' ? i : -1))
+                            .filter((i) => i >= 0);
+                          if (bugIdxs.length === 0) return;
+                          setIsPlayingReplay(false);
+                          setReplayIndex((cur) => bugIdxs.find((i) => i > (cur ?? -1)) ?? bugIdxs[0]!);
+                        }}
+                        title="Jump to next bug frame (N)"
+                        className="h-7 shrink-0 cursor-pointer rounded border border-destructive/30 bg-destructive/10 px-2 font-mono text-[10px] font-semibold text-destructive hover:bg-destructive/20"
+                      >
+                        Next Bug
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="Export swarm replay trace JSON"
+                      onClick={() => {
+                        const payload = {
+                          schema: 'probe-swarm-replay-v1',
+                          runId,
+                          targetUrl: displayUrl,
+                          exportedAt: new Date().toISOString(),
+                          findings: allFindings,
+                          warRoom,
+                          timeline: replayFrames.map((rf, idx) => ({
+                            frame: idx + 1,
+                            percent: rf.percent,
+                            viewport: rf.viewport,
+                            agentId: rf.agentId,
+                            severity: rf.severity ?? null,
+                            message: rf.message,
+                            currentUrl: rf.currentUrl,
+                            cursors: rf.cursors,
+                          })),
+                        };
+                        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `probe-swarm-replay-${runId ?? 'trace'}.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        toast.success(`Exported ${replayFrames.length}-frame swarm replay trace`);
+                      }}
+                      className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded border border-border bg-background text-muted-foreground hover:text-foreground"
+                    >
+                      <Download className="size-3.5" />
+                    </button>
                     <Slider
                       min={0}
                       max={Math.max(0, replayFrames.length - 1)}
@@ -1274,7 +1338,7 @@ function LiveScanInner() {
                       })}
                     </div>
                     <span className="hidden xl:inline font-mono text-[9.5px] text-muted-foreground shrink-0">
-                      1–6 bots · Space play · H heat · S spot
+                      1–6 bots · N bug · Space play · H heat
                     </span>
                   </div>
                 </div>
