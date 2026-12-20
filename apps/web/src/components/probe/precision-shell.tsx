@@ -654,7 +654,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
         {/* Scrollable Workspace Content */}
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8 space-y-5">
+          <div
+            className={cn(
+              'mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8 space-y-5',
+              activeRuns.length > 0 && !pathname.startsWith('/app/live') && 'pb-20'
+            )}
+          >
             {activeHub && (
               <div
                 role="tablist"

@@ -31,9 +31,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many pairing requests.' }, { status: 429 });
   }
 
-  let body: { action?: string; code?: string; deviceName?: string } = {};
+  let body: { action?: string; code?: string; deviceName?: string; machineName?: string } = {};
   try {
-    body = (await req.json()) as { action?: string; code?: string; deviceName?: string };
+    body = (await req.json()) as { action?: string; code?: string; deviceName?: string; machineName?: string };
   } catch {
     body = {};
   }
@@ -53,10 +53,11 @@ export async function POST(req: NextRequest) {
   const raw = crypto.randomBytes(2).toString('hex').toUpperCase();
   const code = `PROBE-${raw}`;
   const now = Date.now();
+  const resolvedDeviceName = (body.deviceName ?? body.machineName)?.slice(0, 60);
   const session: PairingSession = {
     code,
     status: 'pending',
-    ...(body.deviceName ? { deviceName: body.deviceName.slice(0, 60) } : {}),
+    ...(resolvedDeviceName ? { deviceName: resolvedDeviceName } : {}),
     createdAt: now,
     expiresAt: now + 15 * 60_000,
   };

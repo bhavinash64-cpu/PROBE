@@ -332,3 +332,10 @@
 - **Live Swarm (`apps/web/src/app/app/live/page.tsx`):** Added **`Next Bug`** jump button (**`N`** shortcut) to hop directly between warning/critical frames on the Multi-Track Timeline, plus **`Export Replay`** downloading a structured `probe-swarm-replay-v1` JSON trace.
 - **Final Windows Desktop Installer (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`):** Rebuilt (`88,988,810` bytes, `2026-12-20 16:19:09`, `dist/main.cjs` `239.2kb`) bundling the latest smart `Forms`, `Bug Spotlight` coordinates, and `error detail` engine.
 - **Verified Green:** `next build` (**31 routes**), `tsc --noEmit --incremental false`, and **38/38** Vitest tests passed after final edit.
+
+### Localhost CLI & Code Fixer Fixes (PR `feat/windows-desktop-and-code-review` — 2026-12-20)
+- **Root Causes Diagnosed & Fixed (`apps/web/src/app/app/cli/page.tsx`, `apps/web/src/app/api/cli/session/route.ts`, `apps/web/src/components/probe/precision-shell.tsx`):**
+  - Replaced unpublished `npx @probe/cli ...` defaults across `/app/cli` with a default **`local`** tab using the verified working command `node packages/cli/dist/index.js ...` and added an explicit notice that `@probe/cli` is not yet published on npm.
+  - Fixed the `machineName` vs `deviceName` mismatch between `/app/cli` and `POST /api/cli/session` (API now accepts both), and added a **`Copy Token`** button once paired.
+  - Fixed a real desktop overlap caught by our localhost CLI self-audit (`orm.drizzle.team` row vs Floating Mini-Swarm Pill) by adding bottom clearance (`pb-20`) when the floating pill is displayed.
+- **Verified End-to-End:** `POST /api/cli/session` (`create` + `approve`) succeeded with token generation; `node packages/cli/dist/index.js scan http://localhost:3000/app --no-ai --max-actions 4 --max-pages 1 --upload http://localhost:3000` scored **`93/100`** (`15.5s`) and uploaded to Neon PostgreSQL (`/app/reports/cli_f3143d2623ff`); `next build` (**31 routes**) + `tsc --noEmit --incremental false` passed cleanly.

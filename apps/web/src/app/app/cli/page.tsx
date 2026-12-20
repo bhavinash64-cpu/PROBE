@@ -22,9 +22,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 
 const INSTALL = [
-  { id: 'npx', command: 'npx @probe/cli scan http://localhost:3000' },
-  { id: 'npm', command: 'npm install -g @probe/cli' },
-  { id: 'pnpm', command: 'pnpm add -g @probe/cli' },
+  { id: 'local', command: 'node packages/cli/dist/index.js scan http://localhost:3000 --no-ai --upload http://localhost:3000' },
+  { id: 'npx', command: 'npx @probe/cli scan http://localhost:3000  # after npm publish' },
+  { id: 'npm', command: 'npm install -g @probe/cli  # after npm publish' },
 ];
 
 const FLAG_EXAMPLES = [
@@ -32,37 +32,37 @@ const FLAG_EXAMPLES = [
     flag: 'review . --ai',
     title: 'Static + AI Code Reviewer (NVIDIA / OpenRouter)',
     desc: 'Audits local TypeScript, React, Next.js, and API files for secrets, XSS/SQLi risks, async bugs, and dead handlers.',
-    code: 'npx @probe/cli review . --ai',
+    code: 'node packages/cli/dist/index.js review . --ai',
   },
   {
     flag: '--local-only',
     title: 'Zero Telemetry Local Audit',
     desc: 'Runs Playwright completely on your machine without uploading anything to the cloud.',
-    code: 'npx @probe/cli scan http://localhost:3000 --local-only',
+    code: 'node packages/cli/dist/index.js scan http://localhost:3000 --local-only',
   },
   {
     flag: '--stress',
     title: 'Local Stress Chaos Mode',
     desc: 'Tests double-click stability, edge string inputs, and SPA back/forward navigation (localhost/staging only).',
-    code: 'npx @probe/cli scan http://localhost:3000 --stress',
+    code: 'node packages/cli/dist/index.js scan http://localhost:3000 --stress',
   },
   {
     flag: '--repo .',
     title: 'Source File Correlation & Patch Diffs',
     desc: 'Maps runtime errors, slow API routes, and missing alt attributes to exact files and exports reviewable patches.',
-    code: 'npx @probe/cli scan http://localhost:3000 --repo . --patch-out probe-fixes.patch',
+    code: 'node packages/cli/dist/index.js scan http://localhost:3000 --repo . --patch-out probe-fixes.patch',
   },
   {
     flag: '--storage-state',
     title: 'Authenticated Session Testing',
     desc: 'Pass Playwright storageState cookies locally so authenticated dashboards can be inspected safely.',
-    code: 'npx @probe/cli scan http://localhost:3000 --storage-state ./auth.json --repo .',
+    code: 'node packages/cli/dist/index.js scan http://localhost:3000 --storage-state ./auth.json --repo .',
   },
   {
     flag: '--upload',
     title: 'Upload Report & Screenshots to Workspace',
     desc: 'Sends sanitized audit findings and viewport captures directly into your Neon PostgreSQL workspace.',
-    code: 'npx @probe/cli scan http://localhost:3000 --upload http://localhost:3000',
+    code: 'node packages/cli/dist/index.js scan http://localhost:3000 --no-ai --upload http://localhost:3000',
   },
 ];
 
@@ -100,7 +100,7 @@ function CliInner() {
       const res = await fetch('/api/cli/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ machineName: 'developer-workstation' }),
+        body: JSON.stringify({ deviceName: 'developer-workstation' }),
       });
       const d = (await res.json()) as { session?: PairingSession };
       if (!res.ok || !d.session) throw new Error('Could not generate code');
@@ -216,18 +216,32 @@ function CliInner() {
                 <span className="text-muted-foreground">Expires in 15m ({new Date(session.expiresAt).toLocaleTimeString()})</span>
               </div>
               {session.status === 'paired' ? (
-                <p className="text-success font-medium">
-                  Device paired. Subsequent CLI scans against this origin automatically authenticate uploads.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-success font-medium">
+                    Device paired. Subsequent CLI scans against this origin automatically authenticate uploads.
+                  </p>
+                  {session.token && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(session.token!);
+                        toast.success('Copied CLI Bearer token');
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-success/30 bg-background px-2 py-1 font-mono text-[10.5px] text-foreground"
+                    >
+                      <ClipboardCopy className="size-3" /> Copy Token
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="flex items-center justify-between gap-2">
                   <code className="truncate font-mono text-[11px] text-foreground">
-                    npx @probe/cli login http://localhost:3000
+                    node packages/cli/dist/index.js login http://localhost:3000
                   </code>
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText('npx @probe/cli login http://localhost:3000');
+                      void navigator.clipboard.writeText('node packages/cli/dist/index.js login http://localhost:3000');
                       toast.success('Copied login command');
                     }}
                     className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 font-mono text-[11px]"
@@ -240,9 +254,14 @@ function CliInner() {
           )}
 
           {/* Installation Tabs */}
-          <div className="pt-2 border-t border-border">
-            <p className="text-xs font-semibold text-foreground mb-2">1. Install or Run Directly</p>
-            <Tabs defaultValue="npx">
+          <div className="pt-2 border-t border-border space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">1. Run Locally (Zero npm Publish Required)</p>
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                @probe/cli unpublished on npm — use local tab
+              </span>
+            </div>
+            <Tabs defaultValue="local">
               <TabsList>
                 {INSTALL.map((i) => (
                   <TabsTrigger key={i.id} value={i.id}>
