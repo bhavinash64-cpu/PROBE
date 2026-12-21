@@ -24,6 +24,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import '@/lib/probe/desktop-bridge';
 import { scoreTone } from '@/lib/probe/format';
+import { usePreferences } from '@/lib/probe/preferences';
 import { cn } from '@/lib/utils';
 
 const SAMPLE_SNIPPET = `'use client';
@@ -57,6 +58,7 @@ const SEV_BADGE: Record<CodeReviewFinding['severity'], string> = {
 const HISTORY_KEY = 'probe-code-review-history-v1';
 
 export default function CodeReviewPage() {
+  const [prefs] = usePreferences();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   const [recentReports, setRecentReports] = useState<CodeReviewReport[]>([]);
 
@@ -523,7 +525,7 @@ export default function CodeReviewPage() {
       {/* Review Report Output */}
       {report && (
         <div className="space-y-5">
-          {report.roastSummary && (
+          {prefs.autoExpandRoast && report.roastSummary && (
             <div className="rounded-xl border border-border bg-card p-4 shadow-soft space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0 flex-1">
@@ -695,7 +697,7 @@ export default function CodeReviewPage() {
                 <Button type="button" variant="outline" onClick={copyPrCommentMarkdown} className="h-8 w-full text-xs">
                   <ClipboardCopy className="size-3.5" /> Copy GitHub PR Comment
                 </Button>
-                {patchCount > 0 && (
+                {prefs.includeUnifiedDiffs && patchCount > 0 && (
                   <Button type="button" variant="outline" onClick={downloadUnifiedPatch} className="h-8 w-full text-xs">
                     <Download className="size-3.5" /> Export .patch ({patchCount})
                   </Button>
@@ -737,7 +739,7 @@ export default function CodeReviewPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-xs text-muted-foreground">{report.summary}</p>
-              {visibleFindings.length > 0 && (
+              {prefs.showShortcutHints && visibleFindings.length > 0 && (
                 <span className="hidden md:inline font-mono text-[10px] text-muted-foreground">
                   J/K navigate · C copy fix
                 </span>

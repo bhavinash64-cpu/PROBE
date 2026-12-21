@@ -59,11 +59,13 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
+import { usePreferences } from '@/lib/probe/preferences';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
 
 function LiveScanInner() {
   const searchParams = useSearchParams();
+  const [prefs] = usePreferences();
   const rawUrl = searchParams?.get('url') ?? '';
   const attachRunId = searchParams?.get('runId') ?? '';
 
@@ -267,7 +269,11 @@ function LiveScanInner() {
       }));
     }
 
-    if (d.finding && (d.finding.severity === 'critical' || d.finding.severity === 'warning')) {
+    if (
+      prefs.liveBugToasts &&
+      d.finding &&
+      (d.finding.severity === 'critical' || d.finding.severity === 'warning')
+    ) {
       const key = `${d.finding.agentId}:${d.finding.message}`;
       if (!toastedKeysRef.current.has(key)) {
         toastedKeysRef.current.add(key);

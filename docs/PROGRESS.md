@@ -431,3 +431,12 @@
   - Added **`Features`** tab (`Live bug toast notifications`, `Probe Verdict roast summary`, `Generate unified .patch diffs`, `Keyboard shortcut hints` persisted in `localStorage`).
   - Added **`Check again`** refresh action inside **`AI engines`** wired to cached `GET /api/health`.
 - **Verification note:** Skipped Vitest/browser tests per user instruction.
+
+### Live Feature Toggle Wiring & Updated Windows Installer (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Zero Dead Switches (`live/page.tsx`, `code-review/page.tsx`, `reports/[scanId]/page.tsx`):**
+  - `prefs.liveBugToasts` now actually gates live Sonner bug toast notifications during 6-agent swarm runs.
+  - `prefs.autoExpandRoast` now actually controls visibility of the **Probe Verdict** roast summary card in Code Review.
+  - `prefs.includeUnifiedDiffs` now actually toggles the **`Export .patch`** unified diff control in Code Review.
+  - `prefs.showShortcutHints` now actually toggles inline `J/K/X/C` keyboard shortcut hints across Code Review and Scan Reports.
+- **Rebuilt Windows Desktop Installer (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`):** Bundled the extracted `@probe/runner` `dom-probes` engine along with `@probe/reviewer` v2 AST + GitHub tarball streaming and persisted `deepSoakMetrics` schema.
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc --noEmit --incremental false`, `next build`, and `electron-builder` packaging.

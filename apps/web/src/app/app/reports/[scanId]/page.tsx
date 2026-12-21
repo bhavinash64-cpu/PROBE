@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { Panel, ScoreRing, TONE_TEXT } from '@/components/probe/primitives';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
+import { usePreferences } from '@/lib/probe/preferences';
 import { cn } from '@/lib/utils';
 
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, warning: 1, polish: 2 };
@@ -97,6 +98,7 @@ function ReportInner() {
   const params = useParams<{ scanId: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [prefs] = usePreferences();
   const scanId = decodeURIComponent(params?.scanId ?? '');
 
   const [report, setReport] = useState<AuditReport | null>(null);
@@ -666,7 +668,9 @@ function ReportInner() {
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1 text-[10.5px] font-mono text-muted-foreground">
               <span>{tabIssues.length} item(s) · {resolvedIds.filter((id) => tabIssues.some((t) => t.id === id)).length} resolved</span>
-              <span className="hidden md:inline">J/K move · X mark fixed · C copy prompt</span>
+              {prefs.showShortcutHints && (
+                <span className="hidden md:inline">J/K move · X mark fixed · C copy prompt</span>
+              )}
             </div>
             {tabIssues.map((iss) => {
               const active = selectedIssue?.id === iss.id;
