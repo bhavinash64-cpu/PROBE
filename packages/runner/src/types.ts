@@ -67,6 +67,7 @@ export interface ScanOptions {
   captureLiveFrames?: boolean;
   skipSecurity?: boolean;
   stressMode?: boolean;
+  deepSoak?: boolean;
   storageStatePath?: string;
   signal?: AbortSignal;
   onProgress?: (event: ScanProgressEvent) => void;
@@ -168,6 +169,24 @@ export interface PerformanceMetrics {
   domContentLoadedMs: number | null;
 }
 
+export interface DeepSoakMetrics {
+  assertionsExecuted: number;
+  heapStartMb: number | null;
+  heapEndMb: number | null;
+  heapDeltaMb: number | null;
+  domNodesStart: number | null;
+  domNodesEnd: number | null;
+  domNodesDelta: number | null;
+  consoleWarningsCount: number;
+  duplicateApiCalls: Array<{ key: string; count: number }>;
+  brokenInternalLinks: Array<{ url: string; status: number }>;
+  unlabeledInputs: number;
+  duplicateIds: number;
+  missingMainLandmark: boolean;
+  stuckSpinners: number;
+  oversizedScripts: Array<{ url: string; sizeKb: number }>;
+}
+
 export interface RawScanEvidence {
   targetUrl: string;
   finalUrl: string;
@@ -195,4 +214,5 @@ export interface RawScanEvidence {
   blockedEgressUrls: string[];
   seo: SeoMetrics | null;
   performance: PerformanceMetrics | null;
+  deepSoakMetrics?: DeepSoakMetrics;
 }

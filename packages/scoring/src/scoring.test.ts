@@ -147,4 +147,37 @@ describe('@probe/scoring', () => {
     expect(usd).toBeGreaterThan(0);
     expect(usd).toBeLessThan(0.05);
   });
+
+  it('scores Deep Soak telemetry: heap/DOM leaks, polling storms, broken internal links, deep a11y & stuck spinners', () => {
+    const ev = baseEvidence();
+    ev.deepSoakMetrics = {
+      assertionsExecuted: 42,
+      heapStartMb: 18,
+      heapEndMb: 52,
+      heapDeltaMb: 34,
+      domNodesStart: 400,
+      domNodesEnd: 1850,
+      domNodesDelta: 1450,
+      consoleWarningsCount: 18,
+      duplicateApiCalls: [{ key: 'GET https://example.com/api/poll', count: 14 }],
+      brokenInternalLinks: [{ url: 'https://example.com/missing', status: 404 }],
+      unlabeledInputs: 2,
+      duplicateIds: 1,
+      missingMainLandmark: true,
+      stuckSpinners: 1,
+      oversizedScripts: [{ url: 'https://example.com/bundle.js', sizeKb: 640 }],
+    };
+    const report = normalizeAndScore('run_soak', ev);
+    const titles = report.issues.map((i) => i.title);
+    expect(titles.some((t) => t.includes('SPA memory leak'))).toBe(true);
+    expect(titles.some((t) => t.includes('Unbounded DOM growth'))).toBe(true);
+    expect(titles.some((t) => t.includes('API polling storm'))).toBe(true);
+    expect(titles.some((t) => t.includes('Broken internal link'))).toBe(true);
+    expect(titles.some((t) => t.includes('Console warning burst'))).toBe(true);
+    expect(titles.some((t) => t.includes('missing accessible label'))).toBe(true);
+    expect(titles.some((t) => t.includes('duplicate DOM id'))).toBe(true);
+    expect(titles.some((t) => t.includes('<main> landmark'))).toBe(true);
+    expect(titles.some((t) => t.includes('loading indicator'))).toBe(true);
+    expect(report.overallScore!).toBeLessThan(85);
+  });
 });

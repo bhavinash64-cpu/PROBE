@@ -390,3 +390,14 @@
   - **40/40** Vitest tests passed (`@probe/reviewer` 7/7 including real `.tar.gz` extraction, traversal blocking, AST traps, and cycle detection), `@probe/web` `tsc --noEmit --incremental false`, `next build` (`24/24` static + dynamic routes).
   - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (**`92,934,372` bytes**, `2026-12-21 19:12:31`, bundling full TS AST engine).
   - Live Chromium QA (`http://localhost:3000`, **0** console errors): verified `/app/code-review` (`109/123 seen`, `65/100`, `1,037 fns`, `Max CC: 75`, clickable Hotspot filtering `43 → 5`) and `/app/new-scan` `Deep Soak (5–10m)` (`20` pages / `100` clicks).
+
+### Complete 68/68 Hardcore Engine Pass: Path Traversal, Weak Random, Cookie AST & Deep Soak Telemetry (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **AST Security Completion (`packages/reviewer/src/ast-analyzer.ts`, `reviewer.test.ts`):**
+  - Added `sec-path-traversal` (`fs.readFile/writeFile/unlink/rm` with dynamic `path.join`/`path.resolve` lacking containment guard).
+  - Added `sec-weak-random` (`Math.random()` inside token/secret/password/session/otp/nonce/auth/csrf contexts, walking full chained call expressions like `Math.random().toString(36).slice(2)`).
+  - Added `sec-insecure-cookie` (`cookies.set` missing `httpOnly: true` / `secure: true`).
+- **Deep Soak Browser Engine (`packages/runner/src/types.ts`, `scanner.ts`, `packages/scoring/src/index.ts`, `scoring.test.ts`):**
+  - Auto-activates `deepSoak` (`timeoutMs: 600_000` / 10 min) when `maxPages >= 15 || maxActions >= 80`.
+  - Captures real `deepSoakMetrics`: Chromium JS heap & DOM node growth deltas (SPA memory leaks), duplicate API polling storms (`>= 6×`), console warning bursts (`>= 15`), read-only SSRF-safe broken internal `<a href>` probes, unlabeled visible form inputs, duplicate DOM `id`s, missing `<main>` landmark, stuck `[aria-busy="true"]`/`[role="progressbar"]` spinners, oversized scripts (`>= 500 KB`), and `assertionsExecuted`.
+  - Wired all Deep Soak metrics into scored deterministic `Issue` findings with exact `Copy Fix Prompt` payloads in `@probe/scoring`.
+- **Verified Green:** **42/42** Vitest tests passed (`@probe/reviewer` 8/8, `@probe/scoring` 9/9, `@probe/runner` 9/9, `@probe/worker` 5/5, `@probe/cli` 3/3, `@probe/schemas` 8/8) and live Chromium self-scan of `http://localhost:3000/app` scored **`99/100`** in `7.0s` (`0` dead buttons, `0` unlabeled inputs, `0` duplicate IDs, `0` broken links, `0` stuck spinners, `1` polish note for mobile tap targets).

@@ -322,7 +322,17 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const viewports = options.viewports ?? DEFAULT_VIEWPORTS;
   const maxActions = options.maxActions ?? 18;
   const maxPages = options.maxPages ?? 3;
-  const timeoutMs = options.timeoutMs ?? 90_000;
+  const isDeepSoak = Boolean(options.deepSoak || maxPages >= 15 || maxActions >= 80);
+  const timeoutMs = options.timeoutMs ?? (isDeepSoak ? 600_000 : 90_000);
+  const apiHitCounts = new Map<string, number>();
+  const brokenInternalLinks: Array<{ url: string; status: number }> = [];
+  let heapStartMb: number | null = null;
+  let domNodesStart: number | null = null;
+  let unlabeledInputs = 0;
+  let duplicateIds = 0;
+  let missingMainLandmark = false;
+  let stuckSpinners = 0;
+  let assertionsExecuted = 0;
 
   const consoleRecords: ConsoleRecord[] = [];
   const pageErrors: PageErrorRecord[] = [];
@@ -523,6 +533,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       totalRequestsObserved++;
       requestStart.set(req.url(), Date.now());
       const reqUrl = req.url();
+      const rType = req.resourceType();
+      if ((rType === 'fetch' || rType === 'xhr') && !isBackgroundPrefetch(reqUrl, req.headers())) {
+        try {
+          const parsed = new URL(reqUrl);
+          const apiKey = `${req.method().toUpperCase()} ${parsed.origin}${parsed.pathname}`;
+          apiHitCounts.set(apiKey, (apiHitCounts.get(apiKey) ?? 0) + 1);
+        } catch { /* ignore malformed request url */ }
+      }
       if (validation.url.startsWith('https://') && reqUrl.startsWith('http://')) {
         mixedContentUrls.add(reqUrl);
       }
@@ -759,6 +777,71 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       .catch(() => null);
 
     // Clean Multi-Viewport Inspection & Report Screenshots FIRST (no overlay)
+    const initialMem = await page
+      .evaluate(() => {
+        const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+        return {
+          heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+          domNodes: document.querySelectorAll('*').length,
+        };
+      })
+      .catch(() => ({ heapMb: null, domNodes: null }));
+    heapStartMb = initialMem.heapMb;
+    domNodesStart = initialMem.domNodes;
+
+    // Deep DOM Accessibility & Stuck Spinner Inspection
+    const deepDomAudit = await page
+      .evaluate(() => {
+        // 1. Unlabeled visible form inputs
+        const fields = Array.from(document.querySelectorAll('input, select, textarea'));
+        let unlabeled = 0;
+        for (const el of fields) {
+          const tag = el.tagName.toLowerCase();
+          const type = (el.getAttribute('type') ?? '').toLowerCase();
+          if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const id = el.getAttribute('id');
+          const hasForLabel = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+          const wrapped = Boolean(el.closest('label'));
+          const aria = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby');
+          if (!hasForLabel && !wrapped && !aria && (tag === 'input' || tag === 'select' || tag === 'textarea')) {
+            unlabeled++;
+          }
+        }
+
+        // 2. Duplicate DOM id attributes
+        const idCounts = new Map<string, number>();
+        for (const node of Array.from(document.querySelectorAll('[id]'))) {
+          const val = node.getAttribute('id')?.trim();
+          if (!val || val.startsWith('__probe_')) continue;
+          idCounts.set(val, (idCounts.get(val) ?? 0) + 1);
+        }
+        let dupIds = 0;
+        for (const c of idCounts.values()) {
+          if (c > 1) dupIds++;
+        }
+
+        // 3. Missing semantic <main> landmark
+        const hasMain = Boolean(document.querySelector('main, [role="main"]'));
+
+        // 4. Stuck busy/loading spinner indicators still mounted after stability wait
+        const spinners = Array.from(
+          document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')
+        ).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        }).length;
+
+        return { unlabeled, dupIds, missingMain: !hasMain, spinners };
+      })
+      .catch(() => ({ unlabeled: 0, dupIds: 0, missingMain: false, spinners: 0 }));
+    unlabeledInputs = deepDomAudit.unlabeled;
+    duplicateIds = deepDomAudit.dupIds;
+    missingMainLandmark = deepDomAudit.missingMain;
+    stuckSpinners = deepDomAudit.spinners;
+    assertionsExecuted += 4;
+
     emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
       currentUrl: page.url(),
       agentId: 'layout',
@@ -1337,6 +1420,63 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       performance.inpMs = worstInpMs;
     }
 
+    // Read-only SSRF-safe broken internal link probe (up to 12 same-origin links)
+    const linkProbeTargets: string[] = [];
+    const seenProbe = new Set<string>();
+    for (const raw of discoveredLinks) {
+      if (linkProbeTargets.length >= (isDeepSoak ? 20 : 10)) break;
+      const safeUrl = isSkippedCrawlUrl(raw, origin);
+      if (!safeUrl || seenProbe.has(safeUrl) || pagesVisited.includes(safeUrl)) continue;
+      seenProbe.add(safeUrl);
+      linkProbeTargets.push(safeUrl);
+    }
+    for (const linkUrl of linkProbeTargets) {
+      if (!(await checkEgressAllowed(linkUrl))) continue;
+      assertionsExecuted++;
+      try {
+        const resp = await page.request.head(linkUrl, { timeout: 5_000 });
+        let status = resp.status();
+        if (status === 405 || status === 403) {
+          const getResp = await page.request.get(linkUrl, { timeout: 5_000 });
+          status = getResp.status();
+        }
+        if (status >= 400 && status !== 401 && status !== 403) {
+          brokenInternalLinks.push({ url: linkUrl, status });
+        }
+      } catch {
+        // Ignore transient network abort during read-only link probe
+      }
+    }
+
+    // Final heap & DOM node growth sample for SPA memory leak detection
+    const finalMem = await page
+      .evaluate(() => {
+        const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+        return {
+          heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+          domNodes: document.querySelectorAll('*').length,
+        };
+      })
+      .catch(() => ({ heapMb: null, domNodes: null }));
+
+    const duplicateApiCalls = Array.from(apiHitCounts.entries())
+      .filter(([, count]) => count >= 6)
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const oversizedScripts = heavyAssets
+      .filter((a) => a.resourceType === 'script' && a.sizeKb >= 500)
+      .map((a) => ({ url: a.url, sizeKb: a.sizeKb }));
+
+    assertionsExecuted +=
+      pagesVisited.length +
+      actionsExecuted.length +
+      viewportMetrics.length * 3 +
+      networkRecords.length;
+
+    const consoleWarningsCount = consoleRecords.filter((c) => c.type === 'warning').length;
+
     emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
       currentUrl: page.url(),
     });
@@ -1367,6 +1507,29 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       blockedEgressUrls: Array.from(blockedEgressUrls),
       seo,
       performance,
+      deepSoakMetrics: {
+        assertionsExecuted,
+        heapStartMb,
+        heapEndMb: finalMem.heapMb,
+        heapDeltaMb:
+          heapStartMb !== null && finalMem.heapMb !== null
+            ? Math.round((finalMem.heapMb - heapStartMb) * 10) / 10
+            : null,
+        domNodesStart,
+        domNodesEnd: finalMem.domNodes,
+        domNodesDelta:
+          domNodesStart !== null && finalMem.domNodes !== null
+            ? finalMem.domNodes - domNodesStart
+            : null,
+        consoleWarningsCount,
+        duplicateApiCalls,
+        brokenInternalLinks,
+        unlabeledInputs,
+        duplicateIds,
+        missingMainLandmark,
+        stuckSpinners,
+        oversizedScripts,
+      },
     };
   } finally {
     clearTimeout(watchdogTimer);

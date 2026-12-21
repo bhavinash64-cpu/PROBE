@@ -620,6 +620,100 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
         );
       }
 
+      // Path traversal: fs read/write/unlink/rm with dynamic path.join/resolve and no containment check in enclosing function
+      if (
+        /(?:^|\.)(?:readFile|readFileSync|writeFile|writeFileSync|unlink|unlinkSync|rm|rmSync)$/.test(calleeText) &&
+        firstArg &&
+        !ts.isStringLiteral(firstArg) &&
+        !ts.isNoSubstitutionTemplateLiteral(firstArg)
+      ) {
+        const argText = firstArg.getText(sf);
+        if (/(?:path\.join|path\.resolve)/.test(argText)) {
+          let fnNode: ts.Node | undefined = node.parent;
+          while (fnNode && !ts.isFunctionLike(fnNode) && !ts.isSourceFile(fnNode)) {
+            fnNode = fnNode.parent;
+          }
+          const scopeText = fnNode ? fnNode.getText(sf) : content;
+          const hasContainmentGuard =
+            /startsWith\s*\(|isSafePath|isSafeArchivePath|path\.relative\s*\(/.test(scopeText);
+          if (!hasContainmentGuard) {
+            push(
+              'sec-path-traversal',
+              'security',
+              'warning',
+              line,
+              `Potential path traversal in ${calleeText}()`,
+              'Passing dynamic `path.join`/`path.resolve` input to filesystem APIs without verifying containment risks arbitrary file access.',
+              'Normalize with `path.resolve(baseDir, input)` and verify `target.startsWith(baseDir + path.sep)` before accessing disk.',
+              0.87,
+              { column }
+            );
+          }
+        }
+      }
+
+      // Weak randomness: Math.random() used in token/secret/password/session/otp/nonce/auth contexts
+      if (calleeText === 'Math.random') {
+        let cur: ts.Node | undefined = node.parent;
+        let ctxName = '';
+        for (let step = 0; step < 12 && cur; step++) {
+          if (ts.isBlock(cur) || ts.isSourceFile(cur)) break;
+          if (ts.isVariableDeclaration(cur) && ts.isIdentifier(cur.name)) {
+            ctxName = cur.name.text;
+            break;
+          }
+          if (ts.isPropertyAssignment(cur)) {
+            ctxName = cur.name.getText(sf);
+            break;
+          }
+          if (ts.isFunctionDeclaration(cur) && cur.name) {
+            ctxName = cur.name.text;
+            break;
+          }
+          cur = cur.parent;
+        }
+        if (/(?:token|secret|password|passwd|otp|pin|nonce|session|auth|csrf|salt|apiKey|resetCode|verifyCode)/i.test(ctxName)) {
+          push(
+            'sec-weak-random',
+            'security',
+            'warning',
+            line,
+            `Insecure Math.random() used for "${ctxName}"`,
+            '`Math.random()` is predictable and unsafe for security tokens, OTPs, session IDs, or nonces.',
+            'Use `crypto.randomBytes()` or `crypto.randomUUID()` from `node:crypto` / Web Crypto API.',
+            0.93,
+            { column }
+          );
+        }
+      }
+
+      // Insecure cookie attributes: cookies.set(name, value, opts) missing httpOnly/secure
+      if (calleeText.endsWith('cookies.set') && node.arguments.length >= 2) {
+        const optsArg = node.arguments.length >= 3 ? node.arguments[2] : node.arguments[0];
+        if (optsArg && ts.isObjectLiteralExpression(optsArg)) {
+          const optText = optsArg.getText(sf);
+          const missingHttpOnly = !/\bhttpOnly\s*:\s*true\b/.test(optText);
+          const insecureFlag = /\bsecure\s*:\s*false\b/.test(optText) || !/\bsecure\s*:\s*true\b/.test(optText);
+          if (missingHttpOnly || insecureFlag) {
+            const flags = [
+              ...(missingHttpOnly ? ['httpOnly: true'] : []),
+              ...(insecureFlag ? ['secure: true'] : []),
+            ];
+            push(
+              'sec-insecure-cookie',
+              'security',
+              'warning',
+              line,
+              `Cookie set without ${flags.join(' and ')}`,
+              `Missing ${flags.join(' / ')} exposes cookies to client XSS theft or plaintext HTTP interception.`,
+              `Add \`${flags.join(', ')}\` (and \`sameSite: 'lax'\`) to cookie options.`,
+              0.9,
+              { column }
+            );
+          }
+        }
+      }
+
       // Command injection (exec / execSync with dynamic args)
       if (
         /(?:^|\.)(?:exec|execSync)$/.test(calleeText) &&

@@ -154,6 +154,26 @@ export function Torture({ flag, input }: { flag: boolean; input: string }) {
     expect(report.overallScore).toBeLessThanOrEqual(59);
   });
 
+  it('catches path traversal, Math.random() token generation, and insecure cookie options', async () => {
+    const snippet = `import fs from 'node:fs';
+import path from 'node:path';
+
+export function readUserFile(baseDir: string, name: string) {
+  return fs.readFileSync(path.join(baseDir, name), 'utf8');
+}
+
+export function issueSession(res: { cookies: { set: (k: string, v: string, o: Record<string, unknown>) => void } }) {
+  const sessionToken = Math.random().toString(36).slice(2);
+  res.cookies.set('sid', sessionToken, { httpOnly: false, sameSite: 'lax' });
+}
+`;
+    const report = await reviewCodeSnippet({ filename: 'auth-files.ts', code: snippet });
+    const ids = new Set(report.findings.map((f) => f.ruleId));
+    expect(ids.has('sec-path-traversal')).toBe(true);
+    expect(ids.has('sec-weak-random')).toBe(true);
+    expect(ids.has('sec-insecure-cookie')).toBe(true);
+  });
+
   it('catches open redirects, target="_blank" tabnabbing, unawaited res.json(), clickable div, index key, and console leaks', async () => {
     const snippet = `'use client';
 export function RiskyNav({ items }: { items: string[] }) {

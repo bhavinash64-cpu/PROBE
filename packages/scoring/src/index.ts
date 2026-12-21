@@ -557,6 +557,173 @@ export function normalizeAndScore(
     });
   }
 
+  // 8. Deep Soak Telemetry (memory/DOM leaks, polling storms, broken links, stuck spinners, deep a11y)
+  const soak = evidence.deepSoakMetrics;
+  if (soak) {
+    if (soak.heapDeltaMb !== null && soak.heapDeltaMb >= 25) {
+      const title = `Possible SPA memory leak (+${soak.heapDeltaMb} MB JS heap)`;
+      const fix = 'Audit unmounted React effects, event listeners, timers, and growing module-level caches across route changes.';
+      pushUnique(issuesMap, 'soak:heap', {
+        id: issueId('soak:heap'),
+        category: 'performance',
+        severity: soak.heapDeltaMb >= 60 ? 'critical' : 'warning',
+        title,
+        description: `JS heap grew from ${soak.heapStartMb} MB to ${soak.heapEndMb} MB (+${soak.heapDeltaMb} MB) during navigation.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `heapStart=${soak.heapStartMb}MB, heapEnd=${soak.heapEndMb}MB` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.domNodesDelta !== null && soak.domNodesDelta >= 1200) {
+      const title = `Unbounded DOM growth (+${soak.domNodesDelta} nodes)`;
+      const fix = 'Virtualize large lists and confirm detached portals/modals unmount cleanly on route changes.';
+      pushUnique(issuesMap, 'soak:dom', {
+        id: issueId('soak:dom'),
+        category: 'performance',
+        severity: 'warning',
+        title,
+        description: `Total DOM node count grew from ${soak.domNodesStart} to ${soak.domNodesEnd} (+${soak.domNodesDelta}).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `domNodesStart=${soak.domNodesStart}, domNodesEnd=${soak.domNodesEnd}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    for (const poll of soak.duplicateApiCalls.slice(0, 3)) {
+      const title = `API polling storm (${poll.count}× calls): ${safePathname(poll.key.split(' ')[1] ?? poll.key)}`;
+      const fix = 'Check `useEffect` dependency arrays, add request deduplication/caching (React Query/SWR), or debounce repeated fetches.';
+      pushUnique(issuesMap, `soak:poll:${poll.key}`, {
+        id: issueId(`soak:poll:${poll.key}`),
+        category: 'performance',
+        severity: poll.count >= 12 ? 'critical' : 'warning',
+        title,
+        description: `Endpoint \`${poll.key}\` was called ${poll.count} times during a single audit session.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `${poll.count}× ${poll.key}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${poll.count}× ${poll.key}`, suggestedFix: fix }),
+      });
+    }
+    for (const broken of soak.brokenInternalLinks.slice(0, 6)) {
+      const title = `Broken internal link (HTTP ${broken.status}): ${safePathname(broken.url)}`;
+      const fix = 'Update the `<a href>` target or restore the missing route handler.';
+      pushUnique(issuesMap, `soak:link:${broken.url}`, {
+        id: issueId(`soak:link:${broken.url}`),
+        category: 'reliability',
+        severity: broken.status >= 500 ? 'critical' : 'warning',
+        title,
+        description: `Internal link \`${broken.url}\` returned HTTP ${broken.status} on read-only probe.`,
+        url: broken.url,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `HEAD/GET ${broken.url} → HTTP ${broken.status}`, requestUrl: broken.url, statusCode: broken.status }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: broken.status >= 500 ? 'critical' : 'warning', url: broken.url, evidenceSummary: `HTTP ${broken.status}`, suggestedFix: fix }),
+      });
+    }
+    if (soak.consoleWarningsCount >= 15) {
+      const title = `Console warning burst (${soak.consoleWarningsCount} warnings)`;
+      const fix = 'Resolve repeated React/runtime console warnings to prevent noisy production diagnostics.';
+      pushUnique(issuesMap, 'soak:warnburst', {
+        id: issueId('soak:warnburst'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Page emitted ${soak.consoleWarningsCount} console.warn messages during exploration.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'console_error', summary: `${soak.consoleWarningsCount} console warnings` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.unlabeledInputs > 0) {
+      const title = `${soak.unlabeledInputs} form input(s) missing accessible label`;
+      const fix = 'Pair every visible input/select/textarea with a `<label htmlFor="...">`, wrapping `<label>`, or `aria-label`.';
+      pushUnique(issuesMap, 'soak:unlabeled', {
+        id: issueId('soak:unlabeled'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Detected ${soak.unlabeledInputs} visible form field(s) lacking any label or ARIA name.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.unlabeledInputs} unlabeled input(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.duplicateIds > 0) {
+      const title = `${soak.duplicateIds} duplicate DOM id attribute(s)`;
+      const fix = 'Ensure every HTML `id` attribute on a rendered page is unique to preserve label linking and ARIA references.';
+      pushUnique(issuesMap, 'soak:dupid', {
+        id: issueId('soak:dupid'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: `Found ${soak.duplicateIds} duplicated DOM \`id\` value(s) which break \`<label for>\` and anchor targets.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.duplicateIds} duplicate id(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingMainLandmark) {
+      const title = 'Missing semantic <main> landmark';
+      const fix = 'Wrap primary page content inside `<main>` (or `role="main"`) for screen-reader navigation.';
+      pushUnique(issuesMap, 'soak:nomain', {
+        id: issueId('soak:nomain'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: 'No visible `<main>` or `[role="main"]` landmark was found on the landing view.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'No <main> landmark detected' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.stuckSpinners > 0) {
+      const title = `${soak.stuckSpinners} loading indicator(s) still active after stability wait`;
+      const fix = 'Verify async loading states resolve cleanly on success/error and clear `aria-busy` / skeleton nodes.';
+      pushUnique(issuesMap, 'soak:spinner', {
+        id: issueId('soak:spinner'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found ${soak.stuckSpinners} visible \`aria-busy="true"\` or \`role="progressbar"\` element(s) still mounted after initial render stabilized.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.8,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.stuckSpinners} active busy/progressbar indicator(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+  }
+
   if ((evidence.blockedEgressUrls?.length ?? 0) > 0) {
     const blockedList = evidence.blockedEgressUrls ?? [];
     const title = `${blockedList.length} blocked private/SSRF subrequest(s) detected`;
