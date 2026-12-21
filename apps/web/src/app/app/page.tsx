@@ -1,233 +1,355 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import type { Severity } from '@probe/schemas';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Activity,
-  AlertCircle,
-  AlertTriangle,
-  ArrowRight,
+  ArrowUp,
   Check,
-  CheckCircle2,
   ClipboardCopy,
-  Clock,
-  Cloud,
-  ExternalLink,
-  FolderKanban,
-  Globe,
-  Info,
+  Code2,
+  FolderOpen,
+  GitBranch,
+  Laptop,
+  Plus,
   Radio,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
+import { ProbeMark } from '@/components/probe/logo';
 import {
-  useRecentFindings,
-  useWorkspaceHealth,
-  useWorkspaceProjects,
-  useWorkspaceRuns,
-} from '@/lib/probe/queries';
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import '@/lib/probe/desktop-bridge';
+import { useWorkspaceRuns } from '@/lib/probe/queries';
 import { validateScanUrl } from '@/lib/probe/url';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
-const SEV_STYLE: Record<Severity, string> = {
-  critical: 'border-destructive/30 bg-destructive/10 text-destructive',
-  warning: 'border-warning/30 bg-warning/10 text-warning',
-  polish: 'border-border bg-secondary text-muted-foreground',
-};
+type CodeSourceTab = 'computer' | 'folder' | 'github' | 'snippet';
 
-export default function OverviewPage() {
+const CODE_TABS: Array<{
+  id: CodeSourceTab;
+  label: string;
+  shortLabel: string;
+  icon: typeof Laptop;
+}> = [
+  { id: 'computer', label: 'This computer', shortLabel: 'Local', icon: Laptop },
+  { id: 'folder', label: 'Choose folder', shortLabel: 'Folder', icon: FolderOpen },
+  { id: 'github', label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
+  { id: 'snippet', label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
+];
+
+const DRAFT_KEY = 'probe_codereview_draft_v1';
+
+function HomeCanvasInner() {
   const router = useRouter();
-  const [urlInput, setUrlInput] = useState('');
-  const [launchMode, setLaunchMode] = useState<'cloud' | 'cli'>('cloud');
-  const [urlError, setUrlError] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const mode = searchParams?.get('mode') === 'code' ? 'code' : 'qa';
 
-  const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
-  const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
-  const { data: health = null } = useWorkspaceHealth();
-  const { data: recentFindings = [] } = useRecentFindings();
-  const loading = pLoading || rLoading;
+  // QA Swarm state
+  const [urlInput, setUrlInput] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+
+  // Code Review state
+  const [codeTab, setCodeTab] = useState<CodeSourceTab>('computer');
+  const [codeValue, setCodeValue] = useState('');
+  const [aiEngine, setAiEngine] = useState<'auto' | 'nvidia' | 'openrouter'>('auto');
+
+  const { data: runs = [] } = useWorkspaceRuns();
 
   const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
-
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]
   );
-
   const scoredRuns = useMemo(
-    () => completedRuns.filter((r): r is WorkspaceRun & { overallScore: number } => r.overallScore !== null),
+    () =>
+      completedRuns.filter(
+        (r): r is WorkspaceRun & { overallScore: number } => r.overallScore !== null
+      ),
     [completedRuns]
   );
-
   const averageScore = useMemo(() => {
     if (scoredRuns.length === 0) return null;
-    const sum = scoredRuns.reduce((acc, r) => acc + r.overallScore, 0);
-    return Math.round(sum / scoredRuns.length);
+    return Math.round(scoredRuns.reduce((sum, r) => sum + r.overallScore, 0) / scoredRuns.length);
   }, [scoredRuns]);
 
-  const openGlitchesCount = useMemo(
-    () =>
-      recentFindings.filter(
-        (f) => f.issue.severity === 'critical' || f.issue.severity === 'warning'
-      ).length,
-    [recentFindings]
-  );
+  const isLocalhost = /localhost|127\.0\.0\.1/i.test(urlInput.trim());
 
   const localCliCommand = useMemo(() => {
     const clean = urlInput.trim() || 'http://localhost:3000';
-    return `node packages/cli/dist/index.js scan ${clean} --stress --repo . --upload ${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}`;
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    return `node packages/cli/dist/index.js scan ${clean} --stress --repo . --upload ${origin}`;
   }, [urlInput]);
 
-  function handleQuickLaunch(e: React.FormEvent) {
+  function handleQaSubmit(e: React.FormEvent) {
     e.preventDefault();
     const raw = urlInput.trim();
-    if (launchMode === 'cli' || /localhost|127\.0\.0\.1/i.test(raw)) {
-      if (launchMode === 'cloud' && /localhost|127\.0\.0\.1/i.test(raw)) {
-        setLaunchMode('cli');
-        setUrlError('Localhost URLs cannot be scanned from cloud workers. Use Local CLI command below.');
-        return;
-      }
+    if (!raw) {
+      setUrlError('Paste a public URL (e.g. https://orm.drizzle.team) or localhost:3000.');
+      return;
+    }
+    if (isLocalhost) {
       void navigator.clipboard.writeText(localCliCommand);
-      toast.success('Copied Localhost CLI command to clipboard');
+      toast.success('Copied local CLI command to clipboard');
       return;
     }
+    const check = validateScanUrl(raw);
+    if (!check.ok) {
+      setUrlError(check.error);
+      return;
+    }
+    setUrlError(null);
+    router.push(`/app/live?url=${encodeURIComponent(check.url)}`);
+  }
 
-    const res = validateScanUrl(raw);
-    if (!res.ok) {
-      setUrlError(res.error);
+  async function handlePickFolder() {
+    if (typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
+      const picked = await window.probeDesktop.pickFolder();
+      if (picked) {
+        setCodeValue(picked);
+        setCodeTab('computer');
+        toast.success(`Selected ${picked}`);
+      }
       return;
     }
-    router.push(`/app/live?url=${encodeURIComponent(res.url)}`);
+    setCodeTab('folder');
+  }
+
+  function handleCodeSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = codeValue.trim();
+    try {
+      const draft =
+        codeTab === 'github'
+          ? { mode: 'github', repoUrl: trimmed, aiProvider: aiEngine }
+          : codeTab === 'snippet'
+            ? { mode: 'snippet', code: trimmed, aiProvider: aiEngine }
+            : { mode: 'directory', dirPath: trimmed || '.', aiProvider: aiEngine };
+      window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // ignore storage restrictions
+    }
+    router.push('/app/code-review');
+  }
+
+  if (mode === 'code') {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-between px-4 sm:px-6 pt-12 pb-8 min-h-[calc(100vh-48px)]">
+        {/* Top spacer for balanced vertical optical center */}
+        <div className="h-4 shrink-0" />
+
+        {/* Serene Centered Brand Mark + Headline (Codex feel) */}
+        <div className="flex flex-col items-center text-center gap-4">
+          <div className="flex size-12 items-center justify-center rounded-2xl text-muted-foreground/75">
+            <ProbeMark size={38} className="text-muted-foreground/80" />
+          </div>
+          <h1 className="text-[28px] sm:text-[32px] font-medium tracking-[-0.025em] text-foreground">
+            What should we review?
+          </h1>
+        </div>
+
+        {/* Bottom-Anchored Composer with Floating Source Tab Bar */}
+        <div className="w-full max-w-[680px]">
+          {/* Floating Tab Bar flush above composer */}
+          <div
+            role="tablist"
+            aria-label="Code review source"
+            className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
+          >
+            {CODE_TABS.map((tab) => {
+              const active = codeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    if (tab.id === 'folder' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
+                      void handlePickFolder();
+                      return;
+                    }
+                    setCodeTab(tab.id);
+                    setCodeValue('');
+                  }}
+                  className={cn(
+                    'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
+                    active
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <tab.icon className="size-3.5 shrink-0" />
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Rounded Composer Card */}
+          <form
+            onSubmit={handleCodeSubmit}
+            className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3"
+          >
+            {codeTab === 'snippet' ? (
+              <textarea
+                value={codeValue}
+                onChange={(e) => setCodeValue(e.target.value)}
+                rows={3}
+                placeholder="Paste TypeScript, React, or API handler code to audit..."
+                className="w-full resize-none bg-transparent px-1 font-mono text-[13px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+              />
+            ) : (
+              <input
+                type="text"
+                value={codeValue}
+                onChange={(e) => setCodeValue(e.target.value)}
+                spellCheck={false}
+                placeholder={
+                  codeTab === 'github'
+                    ? 'https://github.com/owner/repo/blob/main/src/app.tsx'
+                    : codeTab === 'folder'
+                      ? 'Enter local folder path (or click Choose folder in Desktop app)...'
+                      : 'Local path (e.g. . or apps/web/src)'
+                }
+                aria-label="Code review target"
+                className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
+              />
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePickFolder()}
+                  aria-label="Attach or pick folder"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                >
+                  <Plus className="size-4" />
+                </button>
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
+                  <ShieldCheck className="size-3.5" />
+                  Read-only review
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={aiEngine}
+                  onChange={(e) => setAiEngine(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
+                  aria-label="AI review engine"
+                  className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
+                >
+                  <option value="auto">Auto · NIM/OR</option>
+                  <option value="nvidia">NVIDIA NIM</option>
+                  <option value="openrouter">OpenRouter</option>
+                </select>
+                <button
+                  type="submit"
+                  aria-label="Open Code Review"
+                  className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+                >
+                  <ArrowUp className="size-4" />
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <p className="mt-3 text-center text-[11px] text-muted-foreground">
+            Never uploads your full repository · Secrets redacted automatically ·{' '}
+            <Link href="/app/code-review" className="hover:text-foreground underline-offset-4 hover:underline">
+              Open full reviewer →
+            </Link>
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6">
-      {/* 1. Welcome Header + Environment Health */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[12px] font-medium uppercase tracking-wider text-muted-foreground">
-            Engineering Command Centre
-          </p>
-          <h2 className="mt-1 text-[28px] font-semibold tracking-tight leading-9 text-foreground">
-            Pre-flight Quality Workspace
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Real browser verification, glitch capture, and evidence-backed diagnostics across your apps.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs text-muted-foreground">
-            <span
-              className={cn(
-                'size-2 rounded-full',
-                health?.database === 'connected' ? 'bg-success' : 'bg-warning'
-              )}
-            />
-            {health?.database === 'connected' ? 'Neon PG live' : 'Connecting DB'}
-          </span>
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" />
-            {health?.ai.nvidiaConfigured && health?.ai.openRouterConfigured
-              ? 'NVIDIA + OpenRouter'
-              : health?.ai.nvidiaConfigured
-                ? 'NVIDIA NIM'
-                : health?.ai.openRouterConfigured
-                  ? 'OpenRouter Vision'
-                  : 'AI idle'}
-          </span>
+    <div className="flex flex-1 flex-col items-center justify-center px-4 sm:px-6 py-12 min-h-[calc(100vh-48px)]">
+      <div className="flex w-full max-w-[680px] flex-col items-center space-y-6 -mt-8">
+        {/* Active live run quiet indicator (only if a real scan is executing) */}
+        {activeRuns.length > 0 && (
           <Link
-            href="/app/new-scan"
-            className="inline-flex h-11 md:h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+            href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
+            className="inline-flex h-8 items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3.5 text-[12px] font-medium text-foreground hover:bg-primary/12 transition-colors"
           >
-            Full configuration <ArrowRight className="size-3.5" />
+            <span className="size-1.5 rounded-full bg-lime ring-2 ring-primary/40 animate-pulse" />
+            <span>{activeRuns.length} swarm running</span>
+            <span className="text-primary">Watch live →</span>
           </Link>
-        </div>
-      </div>
+        )}
 
-      {/* 2–4. Prominent Quick Audit Launcher */}
-      <section className="rounded-xl border border-border bg-card p-5 shadow-soft">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-[15px] font-semibold text-foreground">Quick Audit Launcher</h3>
-            <p className="text-[13px] text-muted-foreground">
-              Launch the 6-agent colored cursor swarm or run the zero-tunnel Local CLI.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-              {[
-                { label: 'Explorer', color: '#4E5BFF' },
-                { label: 'Clicker', color: '#84CC16' },
-                { label: 'Forms', color: '#F59E0B' },
-                { label: 'Layout', color: '#06B6D4' },
-                { label: 'Errors', color: '#F43F5E' },
-                { label: 'A11y', color: '#A855F7' },
-              ].map((bot) => (
-                <span
-                  key={bot.label}
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[10px] text-foreground/85"
-                >
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: bot.color }} />
-                  {bot.label}
-                </span>
-              ))}
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
-                Security paused
-              </span>
-            </div>
-          </div>
+        {/* Serene Centered Headline (ChatGPT Windows feel) */}
+        <h1 className="text-center text-[30px] sm:text-[34px] font-medium tracking-[-0.025em] text-foreground">
+          Ready when you are.
+        </h1>
 
+        {/* Iconic Centered Pill Composer Bar */}
+        <form onSubmit={handleQaSubmit} className="w-full space-y-3">
           <div
-            role="tablist"
-            aria-label="Execution mode"
-            className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs"
+            className={cn(
+              'flex h-[56px] w-full items-center gap-2 rounded-full border border-border bg-card pl-2.5 pr-2 shadow-lift transition-colors focus-within:border-foreground/30',
+              urlError && 'border-destructive focus-within:border-destructive'
+            )}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={launchMode === 'cloud'}
-              onClick={() => {
-                setLaunchMode('cloud');
-                setUrlError(null);
-              }}
-              className={cn(
-                'inline-flex h-11 md:h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
-                launchMode === 'cloud'
-                  ? 'bg-card text-foreground shadow-soft'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Cloud className="size-3.5 text-primary" /> Safe Cloud
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={launchMode === 'cli'}
-              onClick={() => {
-                setLaunchMode('cli');
-                setUrlError(null);
-              }}
-              className={cn(
-                'inline-flex h-11 md:h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 font-medium transition-colors',
-                launchMode === 'cli'
-                  ? 'bg-card text-foreground shadow-soft'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Terminal className="size-3.5" /> Local CLI
-            </button>
-          </div>
-        </div>
+            <Popover open={plusOpen} onOpenChange={setPlusOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Quick audit options"
+                  className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground/80 transition-colors hover:bg-secondary"
+                >
+                  <Plus className="size-4" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-60 p-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrlInput('https://orm.drizzle.team');
+                    setUrlError(null);
+                    setPlusOpen(false);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground hover:bg-secondary"
+                >
+                  <Sparkles className="size-4 text-primary" />
+                  <span>Try Drizzle demo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrlInput('http://localhost:3000');
+                    setUrlError(null);
+                    setPlusOpen(false);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground hover:bg-secondary"
+                >
+                  <Terminal className="size-4 text-muted-foreground" />
+                  <span>Audit localhost via CLI</span>
+                </button>
+                <Link
+                  href="/app/new-scan"
+                  onClick={() => setPlusOpen(false)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground hover:bg-secondary"
+                >
+                  <SlidersHorizontal className="size-4 text-muted-foreground" />
+                  <span>Full scan configuration</span>
+                </Link>
+              </PopoverContent>
+            </Popover>
 
-        <form onSubmit={handleQuickLaunch} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-          <div className="relative flex-1">
-            <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               value={urlInput}
@@ -235,353 +357,89 @@ export default function OverviewPage() {
                 setUrlInput(e.target.value);
                 if (urlError) setUrlError(null);
               }}
-              placeholder={launchMode === 'cli' ? 'http://localhost:3000' : 'https://your-app.com'}
               spellCheck={false}
+              autoComplete="off"
+              placeholder="Drop any public URL or localhost:3000"
               aria-label="Application URL"
-              className={cn(
-                'h-10 w-full rounded-md border border-input bg-background pl-9 pr-3 font-mono text-sm text-foreground outline-hidden placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20',
-                urlError && 'border-destructive focus:border-destructive focus:ring-destructive/20'
-              )}
+              className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-hidden placeholder:text-muted-foreground"
             />
+
+            <span className="hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium text-muted-foreground">
+              {isLocalhost ? (
+                <>
+                  <Terminal className="size-3.5" /> CLI
+                </>
+              ) : (
+                <>
+                  <Radio className="size-3.5 text-primary" /> 6-Agent
+                </>
+              )}
+            </span>
+
+            <button
+              type="submit"
+              aria-label={isLocalhost ? 'Copy localhost CLI command' : 'Launch 6-agent audit'}
+              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              {isLocalhost ? <ClipboardCopy className="size-4" /> : <ArrowUp className="size-4" />}
+            </button>
           </div>
-          <button
-            type="submit"
-            className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
-          >
-            {launchMode === 'cli' ? (
-              <>
-                <ClipboardCopy className="size-4" /> Copy CLI Command
-              </>
-            ) : (
-              <>
-                <Activity className="size-4" /> Start Inspection
-              </>
-            )}
-          </button>
+
+          {urlError && (
+            <p role="alert" className="text-center text-[12px] text-destructive">
+              {urlError}
+            </p>
+          )}
+
+          {isLocalhost && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3.5 py-2.5 text-xs">
+              <code className="truncate font-mono text-[11px] text-foreground">{localCliCommand}</code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(localCliCommand);
+                  toast.success('Copied CLI command');
+                }}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
+              >
+                <Check className="size-3" /> Copy
+              </button>
+            </div>
+          )}
         </form>
 
-        {urlError && (
-          <p role="alert" className="mt-2.5 flex items-center gap-1.5 text-xs text-destructive">
-            <AlertCircle className="size-3.5 shrink-0" />
-            <span>{urlError}</span>
-          </p>
-        )}
-
-        {launchMode === 'cli' ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/70 px-3 py-2 text-xs">
-            <code className="truncate font-mono text-[12px] text-foreground">{localCliCommand}</code>
-            <Link href="/app/cli" className="inline-flex min-h-11 md:min-h-0 items-center shrink-0 font-medium text-primary hover:underline">
-              Open CLI &amp; Pairing →
-            </Link>
-          </div>
-        ) : (
-          <div className="mt-3 flex flex-wrap items-center gap-4 text-[12px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-success" />
-              Safe Mode enforced: blocks destructive mutations, payments &amp; private IPs
-            </span>
-            <Link href="/app/new-scan" className="inline-flex min-h-11 md:min-h-0 items-center font-medium text-foreground hover:text-primary">
-              Customize viewports &amp; limits →
-            </Link>
-          </div>
-        )}
-      </section>
-
-      {/* 5. Four Compact KPI Cards + Real Trend Strip */}
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4" aria-label="Workspace metrics">
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Tracked Sites</span>
-            <FolderKanban className="size-4 text-muted-foreground" />
-          </div>
-          <p className="tabular mt-2 text-[32px] font-semibold tracking-tight leading-10 text-foreground">
-            {loading ? '—' : projects.length}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Persisted in Neon PG</p>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Completed Audits</span>
-            <CheckCircle2 className="size-4 text-success" />
-          </div>
-          <p className="tabular mt-2 text-[32px] font-semibold tracking-tight leading-10 text-foreground">
-            {loading ? '—' : completedRuns.length}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {runs.length} total recorded runs
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Average Score</span>
-            <Activity className="size-4 text-primary" />
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p
-              className={cn(
-                'tabular text-[32px] font-semibold tracking-tight leading-10',
-                averageScore === null
-                  ? 'text-muted-foreground'
-                  : scoreTone(averageScore) === 'good'
-                    ? 'text-success'
-                    : scoreTone(averageScore) === 'warn'
-                      ? 'text-warning'
-                      : 'text-destructive'
-              )}
-            >
-              {loading ? '—' : averageScore === null ? '—' : `${averageScore}`}
-            </p>
-            {scoredRuns.length >= 2 && (
-              <div className="flex h-7 items-end gap-1" aria-label="Recent audit score trajectory">
-                {scoredRuns
-                  .slice(0, 6)
-                  .reverse()
-                  .map((r) => (
-                    <span
-                      key={r.id}
-                      title={`${stripScheme(r.targetUrl)}: ${r.overallScore}/100`}
-                      className="w-1.5 rounded-xs bg-primary/70"
-                      style={{ height: `${Math.max(18, Math.round((r.overallScore / 100) * 100))}%` }}
-                    />
-                  ))}
-              </div>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {scoredRuns.length === 0 ? 'Run first scan to measure' : `Across ${scoredRuns.length} scored audit(s)`}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Open Critical / Warning</span>
-            <AlertTriangle className="size-4 text-warning" />
-          </div>
-          <p className="tabular mt-2 text-[32px] font-semibold tracking-tight leading-10 text-foreground">
-            {loading ? '—' : openGlitchesCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">From recent completed reports</p>
-        </div>
-      </section>
-
-      {/* 6. Active Scan Section */}
-      {activeRuns.length > 0 ? (
-        <section className="rounded-xl border border-primary/30 bg-primary/5 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                <Radio className="size-4 animate-pulse" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-foreground">
-                  {activeRuns.length} Active Inspection{activeRuns.length > 1 ? 's' : ''} Running
-                </p>
-                <p className="truncate font-mono text-xs text-muted-foreground">
-                  {stripScheme(activeRuns[0]!.targetUrl)} · {activeRuns[0]!.id} ({activeRuns[0]!.status})
-                </p>
-              </div>
-            </div>
-            <Link
-              href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
-            >
-              Open Live Workstation <ArrowRight className="size-3.5" />
-            </Link>
-          </div>
-        </section>
-      ) : (
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5 text-xs">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <span className="size-2 rounded-full bg-lime ring-2 ring-success/20" />
-            <span className="font-medium text-foreground">Active Execution Queue Idle</span>
-            <span>· Bounded Playwright worker pool ready (max 3 parallel sessions)</span>
-          </div>
-          <Link href="/app/live" className="inline-flex min-h-11 md:min-h-0 items-center font-medium text-primary hover:underline">
-            Open Browser Lab →
+        {/* Quiet 1-line status strip instead of heavy KPI card walls */}
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+          <span className="tabular">{completedRuns.length} completed audits</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular">
+            {averageScore !== null ? `avg ${averageScore}/100` : 'No scores yet'}
+          </span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => router.push('/app/live?demo=drizzle')}
+            className="cursor-pointer font-medium text-foreground/85 hover:text-primary transition-colors"
+          >
+            Try Drizzle Demo
+          </button>
+          <span aria-hidden="true">·</span>
+          <Link
+            href="/app/history"
+            className="font-medium text-foreground/85 hover:text-primary transition-colors"
+          >
+            Open Library →
           </Link>
-        </section>
-      )}
-
-      {/* 7 & 8. Operational Feeds: Recent Findings + Recent Activity */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        {/* Recent Findings Feed */}
-        <section className="min-w-0 rounded-xl border border-border bg-card shadow-soft">
-          <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-            <div>
-              <h3 className="text-[15px] font-semibold text-foreground">Recent Findings</h3>
-              <p className="text-xs text-muted-foreground">
-                Verified defects captured across latest completed reports
-              </p>
-            </div>
-            <Link href="/app/history" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
-              All reports →
-            </Link>
-          </div>
-
-          {recentFindings.length === 0 ? (
-            <div className="p-6 text-center">
-              <Info className="mx-auto size-6 text-muted-foreground" />
-              <p className="mt-2.5 text-sm font-medium text-foreground">
-                {completedRuns.length === 0 ? 'No verified issues yet' : 'Latest completed audits reported 0 open glitches'}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground max-w-sm mx-auto">
-                {completedRuns.length === 0
-                  ? 'Submit a public URL above or run Probe CLI locally to populate real runtime traces, layout metrics, and fix prompts.'
-                  : 'All checked console, HTTP, header, and layout assertions passed cleanly.'}
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-border">
-              {recentFindings.slice(0, 7).map((item) => (
-                <li key={`${item.runId}-${item.issue.id}`}>
-                  <Link
-                    href={`/app/reports/${encodeURIComponent(item.runId)}?q=${encodeURIComponent(item.issue.title.slice(0, 28))}`}
-                    className="flex min-w-0 items-start justify-between gap-3 overflow-hidden px-5 py-3 text-sm hover:bg-secondary/60 transition-colors"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={cn(
-                            'inline-flex rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium uppercase',
-                            SEV_STYLE[item.issue.severity]
-                          )}
-                        >
-                          {item.issue.severity}
-                        </span>
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
-                          {stripScheme(item.targetUrl)}
-                        </span>
-                      </div>
-                      <p className="truncate font-medium text-foreground">{item.issue.title}</p>
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground flex items-center gap-1 pt-0.5">
-                      <Clock className="size-3" />
-                      {formatDateTime(item.issue.timestamp).split('·')[0]}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* Right Column: Recent Audit Activity + Monitored Projects */}
-        <div className="min-w-0 space-y-6">
-          <section className="rounded-xl border border-border bg-card shadow-soft">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-              <h3 className="text-[15px] font-semibold text-foreground">Recent Audit Activity</h3>
-              <Link href="/app/history" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
-                View table →
-              </Link>
-            </div>
-
-            {runs.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                No audit runs recorded in this workspace yet.
-              </div>
-            ) : (
-              <ul className="divide-y divide-border">
-                {runs.slice(0, 5).map((r) => (
-                  <li key={r.id}>
-                    <Link
-                      href={`/app/reports/${encodeURIComponent(r.id)}`}
-                      className="flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-secondary/60 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-foreground">{stripScheme(r.targetUrl)}</p>
-                        <p className="truncate font-mono text-[11px] text-muted-foreground">
-                          {r.executionMode === 'local_cli' ? 'CLI' : 'Cloud'} · {formatDateTime(r.startedAt)}
-                        </p>
-                      </div>
-                      <span
-                        className={cn(
-                          'tabular shrink-0 font-mono text-xs font-semibold',
-                          r.overallScore === null
-                            ? 'text-muted-foreground'
-                            : r.overallScore >= 85
-                              ? 'text-success'
-                              : r.overallScore >= 65
-                                ? 'text-warning'
-                                : 'text-destructive'
-                        )}
-                      >
-                        {r.overallScore === null ? r.status : `${r.overallScore}/100`}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* 9. Quick Access to Monitored Projects */}
-          <section className="rounded-xl border border-border bg-card shadow-soft">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-              <h3 className="text-[15px] font-semibold text-foreground">Monitored Projects</h3>
-              <Link href="/app/projects" className="inline-flex min-h-11 md:min-h-0 items-center text-xs font-medium text-primary hover:underline">
-                All projects →
-              </Link>
-            </div>
-
-            {projects.length === 0 ? (
-              <div className="p-5 space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Quick checklists to start monitoring your first app:
-                </p>
-                <div className="space-y-1.5 text-xs">
-                  <Link href="/app/new-scan" className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-secondary">
-                    <span className="flex items-center gap-2 font-medium">
-                      <Check className="size-3.5 text-primary" /> Configure hosted Safe Mode audit
-                    </span>
-                    <ArrowRight className="size-3.5 text-muted-foreground" />
-                  </Link>
-                  <Link href="/app/cli" className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-secondary">
-                    <span className="flex items-center gap-2 font-medium">
-                      <Terminal className="size-3.5 text-primary" /> Pair Probe CLI for localhost
-                    </span>
-                    <ArrowRight className="size-3.5 text-muted-foreground" />
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <ul className="divide-y divide-border">
-                {projects.slice(0, 4).map((p) => (
-                  <li key={p.id} className="flex items-center justify-between gap-2 px-5 py-3 text-xs">
-                    <div className="min-w-0 flex items-center gap-2">
-                      <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-                      <Link
-                        href={`/app/history?project=${encodeURIComponent(p.id)}`}
-                        className="inline-flex min-h-11 md:min-h-0 items-center truncate font-medium text-foreground hover:text-primary"
-                      >
-                        {p.name}
-                      </Link>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Link
-                        href={`/app/new-scan?url=${encodeURIComponent(p.targetUrl)}`}
-                        className="inline-flex h-11 md:h-auto items-center rounded border border-border px-3 md:px-2 py-1 font-medium hover:bg-secondary"
-                      >
-                        Re-scan
-                      </Link>
-                      <a
-                        href={p.targetUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open ${p.targetUrl}`}
-                        className="inline-flex size-11 md:size-auto items-center justify-center text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLink className="size-3.5" />
-                      </a>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function OverviewPage() {
+  return (
+    <Suspense fallback={<div className="flex-1 bg-card" />}>
+      <HomeCanvasInner />
+    </Suspense>
   );
 }

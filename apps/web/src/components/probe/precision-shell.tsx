@@ -2,11 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Activity,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Command as CommandIcon,
   FileCode2,
@@ -14,22 +15,26 @@ import {
   Globe,
   History,
   Laptop,
-  LayoutDashboard,
+  LogOut,
   Menu,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pin,
+  Plus,
   PlusCircle,
   Radio,
   Search,
   Settings,
   ShieldCheck,
+  SquarePen,
   Sun,
   Terminal,
+  X,
 } from 'lucide-react';
 
-import { ProbeLogo, ProbeMark } from '@/components/probe/logo';
+import { ProbeMark } from '@/components/probe/logo';
 import { useTheme, type Theme } from '@/components/theme-provider';
 import {
   CommandDialog,
@@ -47,6 +52,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -58,6 +66,12 @@ import {
   useWorkspaceProjects,
   useWorkspaceRuns,
 } from '@/lib/probe/queries';
+import {
+  clearOperatorSession,
+  useOperatorSession,
+  usePinnedSites,
+  wasExplicitlySignedOut,
+} from '@/lib/probe/session';
 import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -66,18 +80,18 @@ export type { WorkspaceProject, WorkspaceRun, WorkspaceHealth };
 interface NavItem {
   href: string;
   label: string;
-  icon: typeof LayoutDashboard;
+  icon: typeof SquarePen;
   shortcut: string;
   match: (pathname: string) => boolean;
 }
 
-const NAV_ITEMS: NavItem[] = [
+const CORE_NAV: NavItem[] = [
   {
     href: '/app',
-    label: 'Home',
-    icon: LayoutDashboard,
+    label: 'New audit',
+    icon: SquarePen,
     shortcut: 'G H',
-    match: (p) => p === '/app' || p.startsWith('/app/new-scan'),
+    match: (p) => p === '/app',
   },
   {
     href: '/app/live',
@@ -87,27 +101,34 @@ const NAV_ITEMS: NavItem[] = [
     match: (p) => p.startsWith('/app/live'),
   },
   {
+    href: '/app/code-review',
+    label: 'Code review',
+    icon: FileCode2,
+    shortcut: 'G C',
+    match: (p) => p.startsWith('/app/code-review'),
+  },
+  {
+    href: '/app/cli',
+    label: 'CLI & local',
+    icon: Terminal,
+    shortcut: 'G X',
+    match: (p) => p.startsWith('/app/cli'),
+  },
+  {
     href: '/app/history',
-    label: 'Runs',
+    label: 'Library',
     icon: History,
     shortcut: 'G R',
     match: (p) =>
       p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
   },
-  {
-    href: '/app/code-review',
-    label: 'Code',
-    icon: FileCode2,
-    shortcut: 'G C',
-    match: (p) => p.startsWith('/app/code-review') || p.startsWith('/app/cli'),
-  },
 ];
 
 const COMMAND_DESTINATIONS: NavItem[] = [
-  ...NAV_ITEMS,
+  ...CORE_NAV,
   {
     href: '/app/new-scan',
-    label: 'New Scan',
+    label: 'Full Scan Config',
     icon: PlusCircle,
     shortcut: 'G N',
     match: (p) => p.startsWith('/app/new-scan'),
@@ -118,13 +139,6 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     icon: FolderKanban,
     shortcut: 'G P',
     match: (p) => p.startsWith('/app/projects'),
-  },
-  {
-    href: '/app/cli',
-    label: 'CLI & Code Fixer',
-    icon: Terminal,
-    shortcut: 'G X',
-    match: (p) => p.startsWith('/app/cli'),
   },
   {
     href: '/app/settings',
@@ -177,59 +191,53 @@ const HUB_TABS: Array<{
 
 const SWARM_DOT_COLORS = ['#4E5BFF', '#84CC16', '#F59E0B', '#06B6D4', '#F43F5E', '#A855F7'];
 
-function getRouteMeta(pathname: string): { title: string; crumbs: Array<{ label: string; href?: string }> } {
-  if (pathname === '/app') {
-    return { title: 'Overview', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Overview' }] };
-  }
-  if (pathname.startsWith('/app/new-scan')) {
-    return { title: 'New Scan', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'New Scan' }] };
-  }
-  if (pathname.startsWith('/app/live')) {
-    return { title: 'Live Bot', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Live Workstation' }] };
-  }
-  if (pathname.startsWith('/app/projects')) {
-    return { title: 'Projects', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Projects' }] };
-  }
-  if (pathname.startsWith('/app/history')) {
-    return { title: 'Scan History', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Scan History' }] };
-  }
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'PR';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+}
+
+function getRouteLabel(pathname: string): string {
+  if (pathname === '/app') return '';
+  if (pathname.startsWith('/app/new-scan')) return 'New Scan';
+  if (pathname.startsWith('/app/live')) return 'Live Swarm';
+  if (pathname.startsWith('/app/projects')) return 'Projects';
+  if (pathname.startsWith('/app/history')) return 'Library';
   if (pathname.startsWith('/app/reports/')) {
     const id = decodeURIComponent(pathname.replace('/app/reports/', '').split('?')[0] ?? '');
-    return {
-      title: 'Scan Report',
-      crumbs: [
-        { label: 'Scan History', href: '/app/history' },
-        { label: id || 'Report' },
-      ],
-    };
+    return id ? `Report · ${id.slice(0, 12)}` : 'Report';
   }
-  if (pathname.startsWith('/app/code-review')) {
-    return { title: 'Code Review', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Code Review' }] };
-  }
-  if (pathname.startsWith('/app/cli')) {
-    return { title: 'CLI & Code Fixer', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'CLI & Code Fixer' }] };
-  }
-  if (pathname.startsWith('/app/settings')) {
-    return { title: 'Settings', crumbs: [{ label: 'Workspace', href: '/app' }, { label: 'Settings' }] };
-  }
-  return { title: 'Probe', crumbs: [{ label: 'Workspace', href: '/app' }] };
+  if (pathname.startsWith('/app/code-review')) return 'Code Review';
+  if (pathname.startsWith('/app/cli')) return 'CLI & Local';
+  if (pathname.startsWith('/app/settings')) return 'Settings';
+  return 'Probe';
 }
 
 export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? '/app';
+  const searchParams = useSearchParams();
   const router = useRouter();
   const { theme, resolved, setTheme } = useTheme();
+  const [session, sessionReady] = useOperatorSession();
+  const { pinned, togglePin, isPinned } = usePinnedSites();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
-  const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
 
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
   const { data: health = null } = useWorkspaceHealth();
+
+  const isHomeCanvas = pathname === '/app';
+  const currentHomeMode =
+    pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
+      ? 'code'
+      : 'qa';
 
   useEffect(() => {
     try {
@@ -244,6 +252,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         .catch(() => setDesktopVersion('0.1.0'));
     }
   }, []);
+
+  useEffect(() => {
+    if (sessionReady && wasExplicitlySignedOut() && !session) {
+      router.replace('/auth');
+    }
+  }, [sessionReady, session, router]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.probeDesktop?.setTheme) {
@@ -284,242 +298,375 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
     });
   }
 
+  function handleSignOut() {
+    clearOperatorSession();
+    router.replace('/auth');
+  }
+
+  const recentUniqueRuns = useMemo(() => {
+    const seen = new Set<string>();
+    const list: WorkspaceRun[] = [];
+    for (const r of runs) {
+      const key = stripScheme(r.targetUrl).replace(/\/$/, '').toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(r);
+      if (list.length >= 10) break;
+    }
+    return list;
+  }, [runs]);
+
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]
   );
-  const routeMeta = useMemo(() => getRouteMeta(pathname), [pathname]);
-  const selectedWorkspaceProject = projects.find((p) => p.id === workspaceFilter);
+  const routeLabel = useMemo(() => getRouteLabel(pathname), [pathname]);
+  const displayName = session?.name ?? 'Local Operator';
+  const displayEmail = session?.email ?? 'local@probe.dev';
+  const initials = getInitials(displayName);
 
   const trimmedCmdUrl = cmdQuery.trim();
   const looksLikeUrl = /^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$|^https?:\/\/.+/i.test(trimmedCmdUrl);
+  const activeHub = HUB_TABS.find((h) => h.match(pathname));
 
-  function renderNavBody(isCompact: boolean) {
+  function openPinnedTarget(url: string) {
+    if (/localhost|127\.0\.0\.1/i.test(url)) {
+      router.push('/app/cli');
+    } else {
+      router.push(`/app/live?url=${encodeURIComponent(url)}`);
+    }
+  }
+
+  function renderNavBody(isCompact: boolean, inDrawer = false) {
     return (
-      <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground select-none">
-        {/* Brand Row */}
+      <div className="flex h-full flex-col bg-background text-foreground select-none">
+        {/* Top Mode Switcher Row: Probe ▾  [Search] */}
         <div
           className={cn(
-            'flex h-16 shrink-0 items-center border-b border-sidebar-border',
-            isCompact ? 'justify-center px-2' : 'justify-between px-4'
+            'flex h-12 shrink-0 items-center',
+            isCompact ? 'justify-center px-1.5' : 'justify-between px-3',
+            inDrawer && 'pr-11'
           )}
         >
-          <Link
-            href="/app"
-            className="flex items-center gap-2 rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {isCompact ? <ProbeMark size={20} accentDot className="text-primary" /> : <ProbeLogo size={18} />}
-          </Link>
-          {!isCompact && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={toggleCollapsed}
-                  aria-label="Collapse sidebar"
-                  className="hidden md:inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
-                >
-                  <PanelLeftClose className="size-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">Collapse sidebar (Ctrl+B)</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-
-        {/* Workspace Scope Switcher */}
-        <div className={cn('px-3 pt-3 pb-2', isCompact && 'px-2 flex justify-center')}>
           <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Switch workspace target scope"
-                    className={cn(
-                      'flex h-9 cursor-pointer items-center rounded-md border border-sidebar-border bg-background/60 text-xs transition-colors hover:bg-sidebar-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                      isCompact ? 'w-10 justify-center px-0' : 'w-full justify-between px-2.5'
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-primary">
-                        <Laptop className="size-3" />
-                      </span>
-                      {!isCompact && (
-                        <span className="truncate font-medium text-foreground">
-                          {selectedWorkspaceProject ? selectedWorkspaceProject.name : 'All Workspaces'}
-                        </span>
-                      )}
-                    </span>
-                    {!isCompact && <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
-                  </button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              {isCompact && <TooltipContent side="right">Workspace scope</TooltipContent>}
-            </Tooltip>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Switch Probe mode"
+                className={cn(
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg text-[14px] font-semibold tracking-tight text-foreground transition-colors hover:bg-secondary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  isCompact ? 'size-8 justify-center px-0' : 'px-2'
+                )}
+              >
+                <ProbeMark size={16} accentDot className="text-foreground shrink-0" />
+                {!isCompact && (
+                  <>
+                    <span>{currentHomeMode === 'code' ? 'Code' : 'Probe'}</span>
+                    <ChevronDown className="size-3.5 text-muted-foreground" />
+                  </>
+                )}
+              </button>
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
               <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                Target Workspace
+                Workspace Mode
               </DropdownMenuLabel>
               <DropdownMenuItem
-                onSelect={() => {
-                  setWorkspaceFilter('all');
-                  router.push('/app');
-                }}
+                onSelect={() => router.push('/app')}
                 className="justify-between"
               >
                 <span className="flex items-center gap-2">
-                  <Laptop className="size-3.5 text-muted-foreground" /> All Workspaces
-                </span>
-                {workspaceFilter === 'all' ? <Check className="size-3.5 text-primary" /> : null}
-              </DropdownMenuItem>
-              {projects.length > 0 && <DropdownMenuSeparator />}
-              {projects.slice(0, 6).map((proj) => (
-                <DropdownMenuItem
-                  key={proj.id}
-                  onSelect={() => {
-                    setWorkspaceFilter(proj.id);
-                    router.push(`/app/history?project=${encodeURIComponent(proj.id)}`);
-                  }}
-                  className="justify-between"
-                >
-                  <span className="truncate flex items-center gap-2">
-                    <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{proj.name}</span>
+                  <Radio className="size-3.5 text-primary" />
+                  <span>
+                    <span className="block text-[13px] font-medium">QA Swarm</span>
+                    <span className="block text-[11px] text-muted-foreground">6-agent live browser audit</span>
                   </span>
-                  {workspaceFilter === proj.id ? <Check className="size-3.5 text-primary" /> : null}
-                </DropdownMenuItem>
-              ))}
+                </span>
+                {currentHomeMode === 'qa' ? <Check className="size-3.5 text-primary" /> : null}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => router.push('/app?mode=code')}
+                className="justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <FileCode2 className="size-3.5 text-primary" />
+                  <span>
+                    <span className="block text-[13px] font-medium">Code Review</span>
+                    <span className="block text-[11px] text-muted-foreground">Local repo, GitHub &amp; snippets</span>
+                  </span>
+                </span>
+                {currentHomeMode === 'code' ? <Check className="size-3.5 text-primary" /> : null}
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => router.push('/app/projects')}>
-                <FolderKanban className="size-3.5 text-muted-foreground" /> Manage all projects
+              <DropdownMenuItem onSelect={() => router.push('/app/new-scan')}>
+                <Plus className="size-3.5 text-muted-foreground" /> Full scan configuration
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {!isCompact && (
+            <div className="flex items-center gap-0.5">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => setCmdOpen(true)}
+                    aria-label="Search workspace"
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <Search className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Search (Ctrl+K)</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-2" aria-label="Main Navigation">
-          {NAV_ITEMS.map((item) => {
-            const active = item.match(pathname);
-            const linkEl = (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'group relative flex h-9 items-center rounded-md text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                  isCompact ? 'justify-center px-0' : 'gap-2.5 px-2.5',
-                  active
-                    ? 'bg-sidebar-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground'
-                )}
-              >
-                {active && (
-                  <span
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-primary"
-                    aria-hidden="true"
-                  />
-                )}
-                <item.icon
+        {/* Scrollable Primary Nav + Pinned + Projects + Recents */}
+        <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-5">
+          <nav className="space-y-0.5 pt-1" aria-label="Main Navigation">
+            {CORE_NAV.map((item) => {
+              const active = item.match(pathname);
+              const linkEl = (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'size-4 shrink-0 transition-colors',
-                    active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'
+                    'flex h-8 items-center rounded-lg text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                    isCompact ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+                    active
+                      ? 'bg-secondary font-medium text-foreground'
+                      : 'text-foreground/80 hover:bg-secondary/75 hover:text-foreground'
                   )}
-                />
-                {!isCompact && <span className="truncate">{item.label}</span>}
-              </Link>
-            );
-
-            if (isCompact) {
-              return (
-                <Tooltip key={item.href}>
-                  <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-                  <TooltipContent side="right">{item.label}</TooltipContent>
-                </Tooltip>
-              );
-            }
-            return linkEl;
-          })}
-        </nav>
-
-        {/* Expand button when collapsed + Bottom User/Account Status */}
-        <div className="shrink-0 border-t border-sidebar-border p-3 space-y-2">
-          {isCompact && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={toggleCollapsed}
-                  aria-label="Expand sidebar"
-                  className="flex h-9 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
                 >
-                  <PanelLeftOpen className="size-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">Expand sidebar (Ctrl+B)</TooltipContent>
-            </Tooltip>
+                  <item.icon className="size-4 shrink-0 text-muted-foreground" />
+                  {!isCompact && <span className="truncate">{item.label}</span>}
+                </Link>
+              );
+
+              if (isCompact) {
+                return (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
+                    <TooltipContent side="right">{item.label}</TooltipContent>
+                  </Tooltip>
+                );
+              }
+              return linkEl;
+            })}
+          </nav>
+
+          {/* Pinned Sites (only shown when expanded) */}
+          {!isCompact && pinned.length > 0 && (
+            <div className="space-y-0.5">
+              <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">Pinned</p>
+              {pinned.map((site) => (
+                <div
+                  key={site.url}
+                  className="group flex h-8 items-center justify-between gap-1 rounded-lg px-2.5 text-[13px] text-foreground/85 transition-colors hover:bg-secondary/75"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openPinnedTarget(site.url)}
+                    className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                    title={`Re-run audit for ${site.url}`}
+                  >
+                    {site.label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => togglePin(site.url, site.label)}
+                    aria-label={`Unpin ${site.label}`}
+                    className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover:inline-flex"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
 
-          <div className={cn('flex items-center gap-1.5', isCompact && 'flex-col')}>
-            <Link
-              href="/app/settings?tab=account"
-              className={cn(
-                'flex flex-1 items-center rounded-md border border-sidebar-border bg-background/60 transition-colors hover:bg-sidebar-accent',
-                isCompact ? 'justify-center p-2 w-full' : 'gap-2 px-2 py-1.5 min-w-0'
-              )}
-            >
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] font-semibold text-primary">
-                PR
-              </div>
-              {!isCompact && (
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-foreground">Operator</p>
-                  <p className="truncate font-mono text-[10px] text-muted-foreground flex items-center gap-1">
-                    <span
-                      className={cn(
-                        'inline-block size-1.5 rounded-full',
-                        health?.database === 'connected' ? 'bg-success' : 'bg-warning'
-                      )}
-                    />
-                    {health?.database === 'connected' ? 'Neon PG' : 'Local'}
-                  </p>
+          {/* Collapsible Projects ▸ */}
+          {!isCompact && (
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setProjectsOpen((v) => !v)}
+                className="flex h-7 w-full cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <span>Projects</span>
+                <ChevronRight
+                  className={cn('size-3 transition-transform', projectsOpen && 'rotate-90')}
+                />
+              </button>
+              {projectsOpen && (
+                <div className="space-y-0.5 pt-0.5">
+                  {projects.length === 0 ? (
+                    <p className="px-2.5 py-1 text-[12px] text-muted-foreground">
+                      No saved projects yet
+                    </p>
+                  ) : (
+                    projects.slice(0, 8).map((p) => (
+                      <Link
+                        key={p.id}
+                        href={`/app/history?project=${encodeURIComponent(p.id)}`}
+                        className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] text-foreground/80 transition-colors hover:bg-secondary/75 hover:text-foreground"
+                      >
+                        <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{p.name}</span>
+                      </Link>
+                    ))
+                  )}
                 </div>
               )}
-            </Link>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Link
-                  href="/app/settings"
-                  aria-label="Settings"
-                  className={cn(
-                    'inline-flex shrink-0 items-center justify-center rounded-md border transition-colors',
-                    isCompact ? 'h-9 w-full' : 'size-9',
-                    pathname.startsWith('/app/settings')
-                      ? 'border-primary/40 bg-primary/10 text-primary'
-                      : 'border-sidebar-border bg-background/60 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
-                  )}
-                >
-                  <Settings className="size-4" />
-                </Link>
-              </TooltipTrigger>
-              <TooltipContent side="right">Settings</TooltipContent>
-            </Tooltip>
-          </div>
+            </div>
+          )}
+
+          {/* Recents Feed (Real unique Neon PG runs) */}
+          {!isCompact && (
+            <div className="space-y-0.5">
+              <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">Recents</p>
+              {recentUniqueRuns.length === 0 ? (
+                <p className="px-2.5 py-1 text-[12px] text-muted-foreground">
+                  Runs will appear here
+                </p>
+              ) : (
+                recentUniqueRuns.map((r) => {
+                  const host = stripScheme(r.targetUrl).replace(/\/$/, '');
+                  const alreadyPinned = isPinned(r.targetUrl);
+                  return (
+                    <div
+                      key={r.id}
+                      className="group flex h-8 items-center justify-between gap-1 rounded-lg px-2.5 text-[13px] text-foreground/80 transition-colors hover:bg-secondary/75 hover:text-foreground"
+                    >
+                      <Link
+                        href={`/app/reports/${encodeURIComponent(r.id)}`}
+                        className="min-w-0 flex-1 truncate"
+                        title={`${host}${r.overallScore !== null ? ` · ${r.overallScore}/100` : ''}`}
+                      >
+                        {host}
+                      </Link>
+                      {r.overallScore !== null && (
+                        <span className="tabular font-mono text-[10px] text-muted-foreground group-hover:hidden">
+                          {r.overallScore}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => togglePin(r.targetUrl, host)}
+                        aria-label={alreadyPinned ? `Unpin ${host}` : `Pin ${host}`}
+                        className={cn(
+                          'size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground',
+                          alreadyPinned ? 'inline-flex text-primary' : 'hidden group-hover:inline-flex'
+                        )}
+                      >
+                        <Pin className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Profile Row */}
+        <div className="shrink-0 p-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Operator profile menu"
+                className={cn(
+                  'flex w-full cursor-pointer items-center rounded-lg p-1.5 text-left transition-colors hover:bg-secondary/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                  isCompact ? 'justify-center' : 'gap-2.5'
+                )}
+              >
+                <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-[11px] font-semibold text-background">
+                  {initials}
+                </div>
+                {!isCompact && (
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium leading-tight text-foreground">
+                      {displayName}
+                    </p>
+                    <p className="truncate text-[11px] leading-tight text-muted-foreground flex items-center gap-1">
+                      <span
+                        className={cn(
+                          'inline-block size-1.5 rounded-full',
+                          health?.database === 'connected' ? 'bg-success' : 'bg-muted-foreground/60'
+                        )}
+                      />
+                      {health?.database === 'connected' ? 'Connected' : 'Local'}
+                      {desktopVersion ? ` · v${desktopVersion}` : ''}
+                    </p>
+                  </div>
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start" className="w-56">
+              <DropdownMenuLabel className="font-normal">
+                <p className="truncate text-xs font-medium text-foreground">{displayName}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{displayEmail}</p>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Sun className="size-3.5 dark:hidden" />
+                  <Moon className="hidden size-3.5 dark:block" />
+                  Theme
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-36">
+                  {(['light', 'dark', 'system'] as Theme[]).map((mode) => (
+                    <DropdownMenuItem
+                      key={mode}
+                      onSelect={() => setTheme(mode)}
+                      className="justify-between capitalize"
+                    >
+                      <span className="flex items-center gap-2">
+                        {mode === 'light' ? (
+                          <Sun className="size-3.5" />
+                        ) : mode === 'dark' ? (
+                          <Moon className="size-3.5" />
+                        ) : (
+                          <Monitor className="size-3.5" />
+                        )}
+                        {mode}
+                      </span>
+                      {theme === mode ? <Check className="size-3.5 text-primary" /> : null}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuItem onSelect={() => router.push('/app/settings')}>
+                <Settings className="size-3.5" /> Settings
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => router.push('/app/cli')}>
+                <Terminal className="size-3.5" /> CLI &amp; local setup
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={handleSignOut}
+                className="text-destructive focus:text-destructive"
+              >
+                <LogOut className="size-3.5" /> Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     );
   }
 
-  const activeHub = HUB_TABS.find((h) => h.match(pathname));
-
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Desktop Collapsible Slim Sidebar (216px / 68px — Option B Consolidated 4-Link Rail) */}
+    <div className="flex h-screen w-full overflow-hidden bg-card text-foreground">
+      {/* Whisper-quiet Desktop Sidebar */}
       <aside
         className={cn(
-          'hidden md:block shrink-0 border-r border-border transition-[width] duration-150 ease-out',
-          collapsed ? 'w-[68px]' : 'w-[216px]'
+          'hidden md:block shrink-0 border-r border-border/60 transition-[width] duration-150 ease-out',
+          collapsed ? 'w-[56px]' : 'w-[240px]'
         )}
       >
         {renderNavBody(collapsed)}
@@ -527,98 +674,145 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Navigation Drawer */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-[268px] p-0">
+        <SheetContent side="left" className="w-[264px] p-0">
           <SheetTitle className="sr-only">Probe Navigation Menu</SheetTitle>
-          {renderNavBody(false)}
+          {renderNavBody(false, true)}
         </SheetContent>
       </Sheet>
 
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Topbar (64px height) */}
-        <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 md:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+      {/* Main Seamless Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
+        {/* Seamless 40px Topbar matching Electron titleBarOverlay */}
+        <header className="relative flex h-10 shrink-0 items-center justify-between gap-2 px-2.5 md:px-3">
+          {/* Left: Mobile Drawer, Collapse, Back / Forward, Optional Route Label */}
+          <div className="flex min-w-0 items-center gap-0.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation drawer"
-              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md border border-border bg-background text-foreground hover:bg-secondary md:hidden"
+              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground md:hidden"
             >
               <Menu className="size-4" />
             </button>
 
-            <div className="min-w-0">
-              <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1 text-[11px] text-muted-foreground">
-                {routeMeta.crumbs.map((c, idx) => (
-                  <React.Fragment key={`${c.label}-${idx}`}>
-                    {idx > 0 && <ChevronRight className="size-3 shrink-0" />}
-                    {c.href ? (
-                      <Link href={c.href} className="truncate hover:text-foreground transition-colors">
-                        {c.label}
-                      </Link>
-                    ) : (
-                      <span className="truncate font-mono text-foreground/80">{c.label}</span>
-                    )}
-                  </React.Fragment>
-                ))}
-              </nav>
-              <h1 className="truncate text-[16px] font-semibold tracking-tight leading-tight text-foreground">
-                {routeMeta.title}
-              </h1>
-            </div>
-          </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={toggleCollapsed}
+                  aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  className="hidden md:inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+              </TooltipContent>
+            </Tooltip>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {desktopVersion && (
-              <span className="hidden lg:inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 font-mono text-[11px] font-medium text-foreground">
-                <Laptop className="size-3.5 text-primary" />
-                Desktop v{desktopVersion}
+            <button
+              type="button"
+              onClick={() => router.back()}
+              aria-label="Go back"
+              className="hidden sm:inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => router.forward()}
+              aria-label="Go forward"
+              className="hidden sm:inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+
+            {routeLabel && (
+              <span className="ml-2 truncate text-[12px] font-medium text-muted-foreground">
+                {routeLabel}
               </span>
             )}
-            {/* Real Live Scan Indicator (only shown when actual runs are executing) */}
+          </div>
+
+          {/* Center: Mode Pill on Home Canvas only */}
+          {isHomeCanvas && (
+            <div
+              role="tablist"
+              aria-label="Home workspace mode"
+              className="absolute left-1/2 -translate-x-1/2 inline-flex items-center rounded-full bg-secondary/80 p-0.5 text-[12px]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={currentHomeMode === 'qa'}
+                onClick={() => router.push('/app')}
+                className={cn(
+                  'h-7 cursor-pointer rounded-full px-3.5 font-medium transition-colors duration-100',
+                  currentHomeMode === 'qa'
+                    ? 'bg-card text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Web URL
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={currentHomeMode === 'code'}
+                onClick={() => router.push('/app?mode=code')}
+                className={cn(
+                  'h-7 cursor-pointer rounded-full px-3.5 font-medium transition-colors duration-100',
+                  currentHomeMode === 'code'
+                    ? 'bg-card text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                Code Review
+              </button>
+            </div>
+          )}
+
+          {/* Right: Quiet Actions (Live Pill, Command, Theme, Settings) */}
+          <div className="flex shrink-0 items-center gap-1 pr-0 md:pr-2">
             {activeRuns.length > 0 && (
               <Link
                 href={`/app/live?runId=${encodeURIComponent(activeRuns[0]!.id)}`}
-                className="inline-flex h-11 md:h-8 items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 text-xs font-medium text-foreground hover:bg-primary/15 transition-colors"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 text-[11px] font-medium text-foreground hover:bg-primary/15 transition-colors"
               >
-                <span className="size-2 rounded-full bg-lime ring-2 ring-primary/40 animate-pulse" />
-                <span className="hidden sm:inline">Live scan</span>
-                <span className="tabular font-mono text-[11px] text-primary">
-                  {activeRuns.length} running
-                </span>
+                <span className="size-1.5 rounded-full bg-lime ring-2 ring-primary/40 animate-pulse" />
+                <span className="tabular font-mono text-primary">{activeRuns.length} live</span>
               </Link>
             )}
 
-            {/* Global Search / Command Palette Trigger (Cmd/Ctrl + K) */}
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              aria-label="Open command palette"
-              className="inline-flex h-11 md:h-9 cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-3 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
-            >
-              <Search className="size-3.5 shrink-0" />
-              <span className="hidden lg:inline">Search workspace or jump to URL...</span>
-              <span className="hidden sm:inline lg:hidden">Search</span>
-              <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                <CommandIcon className="size-2.5" />K
-              </kbd>
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(true)}
+                  aria-label="Open command palette"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <CommandIcon className="size-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Command palette (Ctrl+K)</TooltipContent>
+            </Tooltip>
 
-            {/* Theme Selector */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label="Change theme"
-                  className="inline-flex size-11 md:size-9 cursor-pointer items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
-                  <Sun className="size-4 dark:hidden" />
-                  <Moon className="hidden size-4 dark:block" />
+                  <Sun className="size-3.5 dark:hidden" />
+                  <Moon className="hidden size-3.5 dark:block" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-40">
-                <DropdownMenuLabel className="text-[11px] text-muted-foreground font-normal">
-                  Appearance
+              <DropdownMenuContent align="end" className="w-36">
+                <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+                  Theme
                 </DropdownMenuLabel>
                 {(['light', 'dark', 'system'] as Theme[]).map((mode) => (
                   <DropdownMenuItem
@@ -642,54 +836,70 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Link
-              href="/app/new-scan"
-              className="hidden sm:inline-flex h-11 md:h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
-            >
-              <Activity className="size-3.5" />
-              New Audit
-            </Link>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  href="/app/settings"
+                  aria-label="Settings"
+                  className={cn(
+                    'hidden sm:inline-flex size-7 items-center justify-center rounded-md transition-colors',
+                    pathname.startsWith('/app/settings')
+                      ? 'bg-secondary text-foreground'
+                      : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                  )}
+                >
+                  <Settings className="size-3.5" />
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Settings</TooltipContent>
+            </Tooltip>
           </div>
         </header>
 
         {/* Scrollable Workspace Content */}
-        <main className="flex-1 overflow-y-auto">
-          <div
-            className={cn(
-              'mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8 space-y-5',
-              activeRuns.length > 0 && !pathname.startsWith('/app/live') && 'pb-20'
-            )}
-          >
-            {activeHub && (
-              <div
-                role="tablist"
-                aria-label="Workspace section tabs"
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-secondary/70 p-1"
-              >
-                {activeHub.tabs.map((tab) => {
-                  const isActive = tab.active(pathname);
-                  return (
-                    <Link
-                      key={tab.href}
-                      href={tab.href}
-                      role="tab"
-                      aria-selected={isActive}
-                      className={cn(
-                        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all',
-                        isActive
-                          ? 'bg-card text-foreground shadow-sm border border-border/80'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      <tab.icon className={cn('size-3.5', isActive ? 'text-primary' : 'text-muted-foreground')} />
-                      {tab.label}
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-            {children}
-          </div>
+        <main className={cn('flex-1 overflow-y-auto', isHomeCanvas ? 'flex flex-col bg-card' : 'bg-background')}>
+          {isHomeCanvas ? (
+            <div className={cn('flex flex-1 flex-col', activeRuns.length > 0 && 'pb-20')}>
+              {children}
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'mx-auto w-full max-w-[1440px] px-4 py-6 md:px-6 lg:px-8 space-y-5',
+                activeRuns.length > 0 && !pathname.startsWith('/app/live') && 'pb-20'
+              )}
+            >
+              {activeHub && (
+                <div
+                  role="tablist"
+                  aria-label="Workspace section tabs"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-secondary/70 p-1"
+                >
+                  {activeHub.tabs.map((tab) => {
+                    const isActive = tab.active(pathname);
+                    return (
+                      <Link
+                        key={tab.href}
+                        href={tab.href}
+                        role="tab"
+                        aria-selected={isActive}
+                        className={cn(
+                          'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-all',
+                          isActive
+                            ? 'bg-card text-foreground shadow-sm border border-border/80'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        <tab.icon className={cn('size-3.5', isActive ? 'text-primary' : 'text-muted-foreground')} />
+                        {tab.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+              {children}
+            </div>
+          )}
         </main>
       </div>
 
@@ -720,7 +930,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         <CommandInput
           value={cmdQuery}
           onValueChange={setCmdQuery}
-          placeholder="Search pages, saved sites, scan IDs, or paste a URL to audit..."
+          placeholder="Search pages, pinned sites, scan IDs, or paste a URL to audit..."
         />
         <CommandList>
           <CommandEmpty>No matching page, project, or audit found.</CommandEmpty>
@@ -813,7 +1023,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
           )}
 
           <CommandSeparator />
-          <CommandGroup heading="Appearance & Shortcuts">
+          <CommandGroup heading="Workspace">
             <CommandItem onSelect={() => { setTheme('light'); setCmdOpen(false); }}>
               <Sun />
               <span>Switch to Light Theme</span>
@@ -826,6 +1036,10 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               <PanelLeftClose />
               <span>Toggle Sidebar Collapse</span>
               <CommandShortcut>Ctrl+B</CommandShortcut>
+            </CommandItem>
+            <CommandItem onSelect={() => { setCmdOpen(false); handleSignOut(); }}>
+              <LogOut />
+              <span>Sign out</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>

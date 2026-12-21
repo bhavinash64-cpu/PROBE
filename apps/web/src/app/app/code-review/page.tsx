@@ -68,6 +68,28 @@ export default function CodeReviewPage() {
         const parsed = JSON.parse(raw) as CodeReviewReport[];
         if (Array.isArray(parsed)) setRecentReports(parsed.slice(0, 6));
       }
+      const draftRaw = window.sessionStorage.getItem('probe_codereview_draft_v1');
+      if (draftRaw) {
+        window.sessionStorage.removeItem('probe_codereview_draft_v1');
+        const draft = JSON.parse(draftRaw) as {
+          mode?: 'directory' | 'github' | 'snippet';
+          dirPath?: string;
+          repoUrl?: string;
+          code?: string;
+          aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+        };
+        if (draft.mode === 'github') {
+          setMode('github');
+          if (draft.repoUrl) setRepoUrl(draft.repoUrl);
+        } else if (draft.mode === 'snippet') {
+          setMode('snippet');
+          if (draft.code) setSnippetCode(draft.code);
+        } else if (draft.mode === 'directory') {
+          setMode('directory');
+          if (draft.dirPath) setDirPath(draft.dirPath);
+        }
+        if (draft.aiProvider) setAiProvider(draft.aiProvider);
+      }
     } catch { /* ignore */ }
   }, []);
 

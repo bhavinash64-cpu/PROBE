@@ -48,32 +48,53 @@ let tray: Tray | null = null;
 const SPLASH_HTML = `<!doctype html>
 <meta charset="utf-8" />
 <style>
-  html, body { margin: 0; height: 100%; background: transparent; font-family: "Geist", "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; -webkit-app-region: drag; }
-  .card {
-    position: absolute; inset: 10px; border-radius: 16px;
-    background: #FFFFFF; border: 1px solid #E4E7EC;
-    box-shadow: 0 18px 42px rgba(16, 24, 40, 0.16);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #171B25;
+  html, body {
+    margin: 0; height: 100%; background: transparent;
+    font-family: "Geist", "Segoe UI", system-ui, -apple-system, sans-serif;
+    overflow: hidden; user-select: none; -webkit-app-region: drag;
   }
-  .badge { width: 52px; height: 52px; border-radius: 12px; background: #4E5BFF; display: flex; align-items: center; justify-content: center; }
-  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
-  p { margin: 0; font-size: 12px; color: #667085; display: flex; align-items: center; gap: 8px; }
-  .dot { width: 8px; height: 8px; border-radius: 999px; background: #C9F26F; box-shadow: 0 0 0 3px rgba(78, 91, 255, 0.25); animation: pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+  .card {
+    position: absolute; inset: 12px; border-radius: 16px;
+    background: #FFFFFF; border: 1px solid #E4E7EC;
+    box-shadow: 0 20px 48px rgba(16, 24, 40, 0.12);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    color: #171B25;
+    animation: fadeIn 260ms ease-out both;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+  }
+  h1 {
+    margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.03em; line-height: 1;
+    color: #171B25;
+  }
+  p {
+    margin: 0; font-size: 12px; font-weight: 400; letter-spacing: -0.01em; color: #667085;
+  }
+  .track {
+    width: 96px; height: 2px; border-radius: 999px; background: #F1F3F6; overflow: hidden; margin-top: 4px;
+  }
+  .bar {
+    height: 100%; width: 42%; border-radius: 999px; background: #171B25;
+    animation: slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
 </style>
 <div class="card">
-  <div class="badge">
-    <svg width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M5 11V6.5C5 5.67 5.67 5 6.5 5H11" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="square"/>
-      <path d="M21 5H25.5C26.33 5 27 5.67 27 6.5V11" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="square"/>
-      <path d="M5 21V25.5C5 26.33 5.67 27 6.5 27H11" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="square"/>
-      <path d="M21 27H25.5C26.33 27 27 26.33 27 25.5V21" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="square"/>
-      <path d="M16 10.25C12.82 10.25 10.25 12.82 10.25 16C10.25 19.18 12.82 21.75 16 21.75C19.18 21.75 21.75 19.18 21.75 16" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
-      <circle cx="16" cy="16" r="2.6" fill="#C9F26F"/>
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M5 11V6.5C5 5.67 5.67 5 6.5 5H11" stroke="#171B25" stroke-width="2.4" stroke-linecap="square"/>
+      <path d="M21 5H25.5C26.33 5 27 5.67 27 6.5V11" stroke="#171B25" stroke-width="2.4" stroke-linecap="square"/>
+      <path d="M5 21V25.5C5 26.33 5.67 27 6.5 27H11" stroke="#171B25" stroke-width="2.4" stroke-linecap="square"/>
+      <path d="M21 27H25.5C26.33 27 27 26.33 27 25.5V21" stroke="#171B25" stroke-width="2.4" stroke-linecap="square"/>
+      <path d="M16 10.25C12.82 10.25 10.25 12.82 10.25 16C10.25 19.18 12.82 21.75 16 21.75C19.18 21.75 21.75 19.18 21.75 16" stroke="#171B25" stroke-width="2.1" stroke-linecap="round"/>
+      <circle cx="16" cy="16" r="2.6" fill="#4E5BFF"/>
     </svg>
+    <h1>probe</h1>
   </div>
-  <h1>PROBE</h1>
-  <p><span class="dot"></span>Starting browser &amp; code intelligence engine…</p>
+  <p>Find what breaks before your users do.</p>
+  <div class="track"><div class="bar"></div></div>
 </div>`;
 
 function getIconPath(): string | undefined {
@@ -110,7 +131,7 @@ function createWindow(): void {
     titleBarOverlay: {
       color: '#FFFFFF',
       symbolColor: '#171B25',
-      height: 44,
+      height: 40,
     },
     webPreferences: {
       preload: fs.existsSync(path.join(_dirname, 'preload.cjs'))
@@ -215,7 +236,7 @@ function registerIpcHandlers(): void {
     mainWindow.setTitleBarOverlay({
       color: theme === 'dark' ? '#111827' : '#FFFFFF',
       symbolColor: theme === 'dark' ? '#F3F5F9' : '#171B25',
-      height: 44,
+      height: 40,
     });
   });
 
