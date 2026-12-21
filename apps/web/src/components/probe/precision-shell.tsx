@@ -11,8 +11,10 @@ import {
   ChevronRight,
   Command as CommandIcon,
   CreditCard,
+  Crosshair,
   FileCode2,
   FolderKanban,
+  GitCompareArrows,
   Globe,
   History,
   Laptop,
@@ -29,7 +31,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  SquarePen,
   Sun,
   Terminal,
   X,
@@ -86,7 +87,7 @@ export type { WorkspaceProject, WorkspaceRun, WorkspaceHealth };
 interface NavItem {
   href: string;
   label: string;
-  icon: typeof SquarePen;
+  icon: typeof Crosshair;
   shortcut: string;
   match: (pathname: string) => boolean;
 }
@@ -94,21 +95,47 @@ interface NavItem {
 const CORE_NAV: NavItem[] = [
   {
     href: '/app',
-    label: 'New audit',
-    icon: SquarePen,
+    label: 'Target Bay',
+    icon: Crosshair,
     shortcut: 'G H',
     match: (p) => p === '/app',
   },
   {
+    href: '/app/history?tab=compare',
+    label: 'Compare',
+    icon: GitCompareArrows,
+    shortcut: 'G D',
+    match: () => false,
+  },
+  {
+    href: '/app/history',
+    label: 'Library',
+    icon: History,
+    shortcut: 'G R',
+    match: (p) =>
+      p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
+  },
+  {
+    href: '/app/billing',
+    label: 'Plan & quotas',
+    icon: CreditCard,
+    shortcut: 'G B',
+    match: (p) => p.startsWith('/app/billing'),
+  },
+];
+
+const COMMAND_DESTINATIONS: NavItem[] = [
+  ...CORE_NAV,
+  {
     href: '/app/live',
-    label: 'Swarm',
+    label: 'Live Swarm',
     icon: Radio,
     shortcut: 'G L',
     match: (p) => p.startsWith('/app/live'),
   },
   {
     href: '/app/code-review',
-    label: 'Code review',
+    label: 'Code Review',
     icon: FileCode2,
     shortcut: 'G C',
     match: (p) => p.startsWith('/app/code-review'),
@@ -120,18 +147,6 @@ const CORE_NAV: NavItem[] = [
     shortcut: 'G X',
     match: (p) => p.startsWith('/app/cli'),
   },
-  {
-    href: '/app/history',
-    label: 'Library',
-    icon: History,
-    shortcut: 'G R',
-    match: (p) =>
-      p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
-  },
-];
-
-const COMMAND_DESTINATIONS: NavItem[] = [
-  ...CORE_NAV,
   {
     href: '/app/new-scan',
     label: 'Full Scan Config',
@@ -145,13 +160,6 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     icon: FolderKanban,
     shortcut: 'G P',
     match: (p) => p.startsWith('/app/projects'),
-  },
-  {
-    href: '/app/billing',
-    label: 'Plan & billing',
-    icon: CreditCard,
-    shortcut: 'G B',
-    match: (p) => p.startsWith('/app/billing'),
   },
   {
     href: '/app/settings',
@@ -340,6 +348,17 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]
   );
+  const pulseData = useMemo(() => {
+    const scored = runs
+      .filter((r): r is WorkspaceRun & { overallScore: number } => r.overallScore !== null)
+      .slice(0, 8)
+      .reverse();
+    const avg =
+      scored.length > 0
+        ? Math.round(scored.reduce((acc, r) => acc + r.overallScore, 0) / scored.length)
+        : null;
+    return { scored, avg };
+  }, [runs]);
   const routeLabel = useMemo(() => getRouteLabel(pathname), [pathname]);
   const displayName = session?.name ?? 'Local Operator';
   const displayEmail = session?.email ?? 'local@probe.dev';
@@ -477,6 +496,38 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               return linkEl;
             })}
           </nav>
+
+          {/* Signature Probe Health Pulse Mini-Card (real Neon PG scores only) */}
+          {!isCompact && pulseData.avg !== null && (
+            <Link
+              href="/app/history"
+              className="mx-1.5 block rounded-xl border border-border/70 bg-card/70 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-card"
+            >
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                <span>Health pulse</span>
+                <span className="tabular font-semibold text-foreground">{pulseData.avg}/100</span>
+              </div>
+              <div className="mt-2 flex h-5 items-end gap-1" aria-hidden="true">
+                {pulseData.scored.map((r) => (
+                  <span
+                    key={r.id}
+                    className={cn(
+                      'flex-1 rounded-xs',
+                      r.overallScore >= 85
+                        ? 'bg-success/80'
+                        : r.overallScore >= 65
+                          ? 'bg-warning/80'
+                          : 'bg-destructive/80'
+                    )}
+                    style={{ height: `${Math.max(20, r.overallScore)}%` }}
+                  />
+                ))}
+              </div>
+              <p className="mt-1.5 text-[10.5px] text-muted-foreground">
+                Last {pulseData.scored.length} scored audit{pulseData.scored.length === 1 ? '' : 's'}
+              </p>
+            </Link>
+          )}
 
           {/* Pinned Sites (only shown when expanded) */}
           {!isCompact && pinned.length > 0 && (

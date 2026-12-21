@@ -440,3 +440,13 @@
   - `prefs.showShortcutHints` now actually toggles inline `J/K/X/C` keyboard shortcut hints across Code Review and Scan Reports.
 - **Rebuilt Windows Desktop Installer (`apps/desktop/dist-win/Probe-Setup-0.1.0.exe`):** Bundled the extracted `@probe/runner` `dom-probes` engine along with `@probe/reviewer` v2 AST + GitHub tarball streaming and persisted `deepSoakMetrics` schema.
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc --noEmit --incremental false`, `next build`, and `electron-builder` packaging.
+
+### Signature Probe Diagnostic Target Bay (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Original Brand Launcher (`apps/web/src/components/probe/target-bay.tsx`, `apps/web/src/app/app/page.tsx`):**
+  - Replaced the generic ChatGPT-style input box with **Probe's own Diagnostic Target Bay** — four geometric corner-scanning brackets that lock into Electric Indigo on focus/target acquisition, paired with **`Lock a target. Find what breaks.`**
+  - Real-time auto-detection morphs the badge, icon, CTA, and pre-flight checklist strip across 5 target classes: **`WEB TARGET`**, **`LOCALHOST`**, **`GITHUB TARBALL`**, **`PR DIFF`**, and **`CODE SNIPPET`**.
+  - Added one-click clipboard **`Paste`**, inline **`Quick (~45s) | Standard (~2m) | Deep Soak (5–10m)`** depth chips, dynamic `[✓]` readiness strip, copyable zero-tunnel CLI drawer for localhost targets, and real Neon PG **Quick aim** target pills with score dots.
+- **Original Focused Sidebar (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Hid `Swarm`, `Code review`, and `CLI & local` from the primary left rail (still fully accessible via `Target Bay`, `Probe ▾`, and `⌘K`), replacing them with **`Target Bay`**, **`Compare`** (Before/After diffs), **`Library`**, and **`Plan & quotas`**.
+  - Added a real-data **`HEALTH PULSE`** mini-card displaying the workspace average score and color-coded 8-bar trajectory sparkline from Neon PostgreSQL.
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc --noEmit --incremental false` and `next build`.
