@@ -401,3 +401,15 @@
   - Captures real `deepSoakMetrics`: Chromium JS heap & DOM node growth deltas (SPA memory leaks), duplicate API polling storms (`>= 6×`), console warning bursts (`>= 15`), read-only SSRF-safe broken internal `<a href>` probes, unlabeled visible form inputs, duplicate DOM `id`s, missing `<main>` landmark, stuck `[aria-busy="true"]`/`[role="progressbar"]` spinners, oversized scripts (`>= 500 KB`), and `assertionsExecuted`.
   - Wired all Deep Soak metrics into scored deterministic `Issue` findings with exact `Copy Fix Prompt` payloads in `@probe/scoring`.
 - **Verified Green:** **42/42** Vitest tests passed (`@probe/reviewer` 8/8, `@probe/scoring` 9/9, `@probe/runner` 9/9, `@probe/worker` 5/5, `@probe/cli` 3/3, `@probe/schemas` 8/8) and live Chromium self-scan of `http://localhost:3000/app` scored **`99/100`** in `7.0s` (`0` dead buttons, `0` unlabeled inputs, `0` duplicate IDs, `0` broken links, `0` stuck spinners, `1` polish note for mobile tap targets).
+
+### Deep Telemetry Report Strip & Live Swarm Modularization (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Persisted Deep Telemetry (`packages/schemas/src/index.ts`, `packages/scoring/src/index.ts`, `apps/web/src/app/app/reports/[scanId]/page.tsx`):**
+  - Added optional `DeepSoakMetricsSchema` to `AuditReportSchema` (keeping older Neon PG reports 100% compatible) and attached `evidence.deepSoakMetrics` in `normalizeAndScore()`.
+  - Added a clean single-row **Deep Telemetry** strip directly under the 5 weighted category cards inside `/app/reports/[scanId]` displaying `Assertions`, `JS Heap Δ`, `DOM Δ`, `Broken links`, `Polling storms`, `Unlabeled inputs`, `Dup IDs`, `Stuck spinners`, and `Missing <main>`.
+- **Hotspot Refactor (`apps/web/src/components/probe/live/*`, `apps/web/src/app/app/live/page.tsx`):**
+  - Extracted `types.ts`, `swarm-inspector.tsx`, and `swarm-grid.tsx` out of `live/page.tsx` (`-343` lines total; `LiveScanInner` dropped from **`1,490L / CC 75`** → **`1,271L / CC 66`**, removing it from #1 hotspot in `apps/web`).
+  - Converted War Room Feed clickable `<li>` items into semantic keyboard-accessible `<button>` elements.
+- **Verified Green & Visually Checked:**
+  - Rebuilt `@probe/schemas`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, `@probe/web` (`next build`, `24/24` static + dynamic routes), and `Probe-Setup-0.1.0.exe` (**`92,937,844` bytes**, `2026-12-21 19:28:44`).
+  - **42/42** Vitest tests passed.
+  - Real CLI scan uploaded to Neon PG (`/app/reports/cli_3299a0001711`, **`95/100`**); verified visually in headless Chromium (`0` console errors): **Deep Telemetry** (`Assertions: 29`, `JS Heap Δ: +0 MB`, `DOM Δ: +49`, `Broken links: 0`, `Polling storms: 0`, `Unlabeled inputs: 0`, `Dup IDs: 0`, `Stuck spinners: 0`) + refactored `/app/live` 6-agent grid.

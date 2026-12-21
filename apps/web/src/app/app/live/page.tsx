@@ -7,29 +7,40 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
-  Check,
   ClipboardCopy,
-  Compass,
   Crosshair,
   Download,
   Expand,
-  Eye,
-  FileWarning,
   Flame,
-  FormInput,
   Globe,
   GripVertical,
-  LayoutTemplate,
   Loader2,
-  MousePointerClick,
   Pause,
   Play,
   RefreshCw,
   ShieldOff,
-  TerminalSquare,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+
+import {
+  SwarmGrid,
+} from '@/components/probe/live/swarm-grid';
+import {
+  SwarmInspector,
+} from '@/components/probe/live/swarm-inspector';
+import {
+  SWARM_AGENTS,
+  VP_DIMS,
+  type AgentFinding,
+  type LiveCounts,
+  type ReplayFrame,
+  type RunStatus,
+  type SwarmAgentId,
+  type SwarmCursorPoint,
+  type TrailDot,
+  type WarRoomMessage,
+} from '@/components/probe/live/types';
 
 import {
   AlertDialog,
@@ -50,139 +61,6 @@ import { Slider } from '@/components/ui/slider';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
 import { cn } from '@/lib/utils';
-
-type SwarmAgentId = 'explorer' | 'clicker' | 'forms' | 'layout' | 'network' | 'a11y';
-
-interface SwarmCursorPoint {
-  agentId: SwarmAgentId;
-  label: string;
-  color: string;
-  x: number;
-  y: number;
-  action: string;
-  clicking?: boolean;
-  alert?: boolean;
-}
-
-interface AgentFinding {
-  agentId: SwarmAgentId;
-  severity: 'critical' | 'warning' | 'polish';
-  message: string;
-  detail?: string;
-  x?: number;
-  y?: number;
-  timestamp: string;
-}
-
-interface LiveCounts {
-  pagesVisited: number;
-  actionsRun: number;
-  consoleErrors: number;
-  networkFailures: number;
-  deadControls: number;
-}
-
-interface ReplayFrame {
-  frameBase64: string;
-  cursors: SwarmCursorPoint[];
-  viewport: 'desktop' | 'tablet' | 'mobile';
-  percent: number;
-  message: string;
-  agentId: SwarmAgentId | null;
-  currentUrl: string;
-  severity?: 'critical' | 'warning' | 'polish';
-}
-
-interface WarRoomMessage {
-  id: string;
-  agentId: SwarmAgentId;
-  text: string;
-  severity?: 'critical' | 'warning' | 'polish';
-  time: string;
-}
-
-interface AgentMeta {
-  id: SwarmAgentId;
-  label: string;
-  title: string;
-  color: string;
-  textOnColor: string;
-  role: string;
-  icon: typeof Compass;
-}
-
-const SWARM_AGENTS: AgentMeta[] = [
-  {
-    id: 'explorer',
-    label: 'Explorer',
-    title: 'Navigation & Routes',
-    color: '#4E5BFF',
-    textOnColor: '#FFFFFF',
-    role: 'Discovers internal links, crawls routes & checks navigation transitions',
-    icon: Compass,
-  },
-  {
-    id: 'clicker',
-    label: 'Clicker',
-    title: 'Buttons & Interactions',
-    color: '#84CC16',
-    textOnColor: '#0B0F17',
-    role: 'Clicks buttons, tabs & modals, flags unresponsive controls & INP',
-    icon: MousePointerClick,
-  },
-  {
-    id: 'forms',
-    label: 'Forms',
-    title: 'Inputs & Search',
-    color: '#F59E0B',
-    textOnColor: '#0B0F17',
-    role: 'Probes search/filter inputs, focus feedback & safe clear/reset',
-    icon: FormInput,
-  },
-  {
-    id: 'layout',
-    label: 'Layout',
-    title: 'Responsive & Overlaps',
-    color: '#06B6D4',
-    textOnColor: '#0B0F17',
-    role: 'Sweeps 1440 / 768 / 390 viewports for overflow, clips & real overlaps',
-    icon: LayoutTemplate,
-  },
-  {
-    id: 'network',
-    label: 'Errors',
-    title: 'Console & Network',
-    color: '#F43F5E',
-    textOnColor: '#FFFFFF',
-    role: 'Catches JS crashes, hydration mismatches & 4xx/5xx/slow APIs',
-    icon: FileWarning,
-  },
-  {
-    id: 'a11y',
-    label: 'A11y',
-    title: 'A11y, SEO & Vitals',
-    color: '#A855F7',
-    textOnColor: '#FFFFFF',
-    role: 'Checks LCP/CLS/TTFB, H1 heading, image alt text & touch targets',
-    icon: Eye,
-  },
-];
-
-const VP_DIMS: Record<'desktop' | 'tablet' | 'mobile', { w: number; h: number }> = {
-  desktop: { w: 1440, h: 900 },
-  tablet: { w: 768, h: 1024 },
-  mobile: { w: 390, h: 844 },
-};
-
-type RunStatus = 'idle' | 'queued' | 'running' | 'completed' | 'blocked' | 'failed' | 'cancelled';
-
-interface TrailDot {
-  xPct: number;
-  yPct: number;
-  color: string;
-  agentId: SwarmAgentId;
-  key: string;
-}
 
 function LiveScanInner() {
   const searchParams = useSearchParams();
@@ -1375,253 +1253,34 @@ function LiveScanInner() {
 
         {/* RIGHT: Selected Specialist Agent Spotlight + War Room Ticker */}
         <div className="min-w-0 flex-1">
-          <aside
-            className="flex h-full flex-col overflow-hidden bg-card"
-            style={{ borderTopWidth: 4, borderTopColor: selectedMeta.color }}
-          >
-            <div className="border-b border-border p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
-                    style={{ backgroundColor: selectedMeta.color, color: selectedMeta.textOnColor }}
-                  >
-                    <selectedMeta.icon className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-foreground">
-                      {selectedMeta.label} · {selectedMeta.title}
-                    </h3>
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      {selectedCursor
-                        ? `Cursor at (${selectedCursor.x}, ${selectedCursor.y})`
-                        : 'Waiting for target coordinates'}
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase"
-                  style={{ backgroundColor: `${selectedMeta.color}20`, color: selectedMeta.color }}
-                >
-                  {getAgentStatusLabel(selectedMeta.id)}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">{selectedMeta.role}</p>
-              <div className="flex items-center justify-between rounded-md border border-border bg-secondary/50 px-3 py-1.5 font-mono text-[11px]">
-                <span className="text-muted-foreground">Agent metrics</span>
-                <span className="font-semibold text-foreground">{getAgentMetric(selectedMeta.id)}</span>
-              </div>
-            </div>
-
-            {/* Agent-Specific Findings */}
-            <div className="border-b border-border p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  {selectedMeta.label} Findings ({selectedFindings.length})
-                </p>
-                {allFindings.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={copySwarmSummary}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-foreground hover:bg-secondary/80 transition-colors"
-                  >
-                    <ClipboardCopy className="size-3 text-primary" /> Copy Summary
-                  </button>
-                )}
-              </div>
-              {selectedFindings.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No issues flagged by {selectedMeta.label} yet.
-                </p>
-              ) : (
-                <ul className="max-h-36 space-y-1.5 overflow-y-auto">
-                  {selectedFindings.map((f, idx) => (
-                    <li
-                      key={`${idx}-${f.message}`}
-                      className={cn(
-                        'rounded-md border px-2.5 py-1.5 text-[11px] space-y-0.5',
-                        f.severity === 'critical'
-                          ? 'border-destructive/30 bg-destructive/10 text-destructive'
-                          : f.severity === 'warning'
-                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                            : 'border-border bg-secondary/60 text-foreground'
-                      )}
-                    >
-                      <div>
-                        <span className="mr-1.5 font-mono text-[9.5px] font-bold uppercase">{f.severity}</span>
-                        {f.message}
-                      </div>
-                      {f.detail && (
-                        <p className="font-mono text-[10px] opacity-80 break-words line-clamp-2">
-                          {f.detail}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            {/* Agent-Specific Real Activity Log */}
-            <div className="border-b border-border p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <TerminalSquare className="size-3.5" /> {selectedMeta.label} Trace
-                </p>
-                <span className="font-mono text-[10.5px] text-muted-foreground">
-                  {selectedLogs.length} events
-                </span>
-              </div>
-              {selectedLogs.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {selectedMeta.id === 'forms' && status === 'completed'
-                    ? '0 inline search/filter inputs detected on crawled pages.'
-                    : `Waiting for ${selectedMeta.label} to inspect this page...`}
-                </p>
-              ) : (
-                <ul className="max-h-36 space-y-1.5 overflow-y-auto font-mono text-[11px]">
-                  {selectedLogs.map((line, i) => (
-                    <li key={`${i}-${line}`} className="flex items-start gap-2 text-foreground/90">
-                      <span
-                        className="mt-1.5 size-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: selectedMeta.color }}
-                      />
-                      <span className="break-words">{line}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            {/* Live War Room Ticker (All 6 bots chatting in color!) */}
-            <div className="flex-1 p-4 space-y-2 overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  War Room Feed
-                </p>
-                <div className="inline-flex rounded border border-border bg-secondary p-0.5 font-mono text-[10px]">
-                  <button
-                    type="button"
-                    onClick={() => setWarRoomFilter('all')}
-                    className={cn(
-                      'cursor-pointer rounded px-1.5 py-0.5 transition-colors',
-                      warRoomFilter === 'all' ? 'bg-card text-foreground font-semibold' : 'text-muted-foreground'
-                    )}
-                  >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWarRoomFilter('issues')}
-                    className={cn(
-                      'cursor-pointer rounded px-1.5 py-0.5 transition-colors',
-                      warRoomFilter === 'issues' ? 'bg-card text-destructive font-semibold' : 'text-muted-foreground'
-                    )}
-                  >
-                    Issues
-                  </button>
-                </div>
-              </div>
-              {filteredWarRoom.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {warRoomFilter === 'issues' ? 'No issues reported yet.' : 'Waiting for bots to report in...'}
-                </p>
-              ) : (
-                <ul className="flex-1 max-h-40 space-y-1.5 overflow-y-auto text-[11px]">
-                  {filteredWarRoom.slice(0, 12).map((msg) => {
-                    const meta = SWARM_AGENTS.find((a) => a.id === msg.agentId);
-                    return (
-                      <li
-                        key={msg.id}
-                        onClick={() => setSelectedAgentId(msg.agentId)}
-                        className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 hover:bg-secondary/60 transition-colors"
-                      >
-                        <span
-                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] font-bold"
-                          style={{
-                            backgroundColor: meta?.color ?? '#4E5BFF',
-                            color: meta?.textOnColor ?? '#FFFFFF',
-                          }}
-                        >
-                          {meta?.label ?? msg.agentId}
-                        </span>
-                        <span className="flex-1 truncate text-foreground/90">{msg.text}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </aside>
+          <SwarmInspector
+            selectedMeta={selectedMeta}
+            selectedCursor={selectedCursor ?? undefined}
+            selectedFindings={selectedFindings}
+            selectedLogs={selectedLogs}
+            allFindingsCount={allFindings.length}
+            filteredWarRoom={filteredWarRoom}
+            warRoomFilter={warRoomFilter}
+            status={status}
+            agentStatusLabel={getAgentStatusLabel(selectedMeta.id)}
+            agentMetric={getAgentMetric(selectedMeta.id)}
+            onSetWarRoomFilter={setWarRoomFilter}
+            onSelectAgent={setSelectedAgentId}
+            onCopySummary={copySwarmSummary}
+          />
         </div>
       </div>
 
       {/* Always-Visible 6-Agent Colored Swarm Grid (Click any card to spotlight) */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {SWARM_AGENTS.map((a) => {
-          const isSelected = selectedAgentId === a.id;
-          const st = getAgentStatusLabel(a.id);
-          const logs = agentLogs[a.id] ?? [];
-          const finds = agentFindings[a.id] ?? [];
-          const lastLine =
-            logs[logs.length - 1] ??
-            (a.id === 'forms' && status === 'completed'
-              ? '0 inline search inputs detected'
-              : a.role);
-          return (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => setSelectedAgentId(a.id)}
-              className={cn(
-                'cursor-pointer rounded-xl border bg-card p-4 text-left shadow-soft transition-all',
-                isSelected ? 'ring-2 ring-offset-2 ring-offset-background' : 'border-border hover:bg-secondary/40'
-              )}
-              style={{
-                borderTopWidth: 3,
-                borderTopColor: a.color,
-                ...(isSelected ? { borderColor: a.color, ['--tw-ring-color' as string]: a.color } : {}),
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md"
-                    style={{ backgroundColor: a.color, color: a.textOnColor }}
-                  >
-                    <a.icon className="size-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-foreground">{a.label}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">{a.title}</p>
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 px-2 py-0.5 font-mono text-[10px] capitalize">
-                  {st === 'active' ? (
-                    <Loader2 className="size-2.5 animate-spin" style={{ color: a.color }} />
-                  ) : st === 'done' ? (
-                    <Check className="size-2.5 text-success" />
-                  ) : st === 'issue' ? (
-                    <AlertCircle className="size-2.5 text-destructive" />
-                  ) : (
-                    <span className="size-1.5 rounded-full" style={{ backgroundColor: a.color }} />
-                  )}
-                  {st}
-                </span>
-              </div>
-
-              <p className="mt-2.5 truncate font-mono text-[11px] text-foreground/85">{lastLine}</p>
-
-              <div className="mt-3 flex items-center justify-between border-t border-border pt-2 font-mono text-[10.5px] text-muted-foreground">
-                <span>{getAgentMetric(a.id)}</span>
-                <span style={{ color: finds.length > 0 ? '#F43F5E' : a.color }}>
-                  {finds.length > 0 ? `${finds.length} issue${finds.length === 1 ? '' : 's'}` : `${logs.length} log${logs.length === 1 ? '' : 's'}`}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      <SwarmGrid
+        selectedAgentId={selectedAgentId}
+        agentLogs={agentLogs}
+        agentFindings={agentFindings}
+        status={status}
+        getAgentMetric={getAgentMetric}
+        getAgentStatusLabel={getAgentStatusLabel}
+        onSelectAgent={setSelectedAgentId}
+      />
 
       {/* Fullscreen Expanded Viewport */}
       <Dialog open={expandedOpen} onOpenChange={setExpandedOpen}>

@@ -134,6 +134,25 @@ export const ArtifactSchema = z.object({
 });
 export type Artifact = z.infer<typeof ArtifactSchema>;
 
+export const DeepSoakMetricsSchema = z.object({
+  assertionsExecuted: z.number().int().min(0),
+  heapStartMb: z.number().nullable(),
+  heapEndMb: z.number().nullable(),
+  heapDeltaMb: z.number().nullable(),
+  domNodesStart: z.number().int().nullable(),
+  domNodesEnd: z.number().int().nullable(),
+  domNodesDelta: z.number().int().nullable(),
+  consoleWarningsCount: z.number().int().min(0),
+  duplicateApiCalls: z.array(z.object({ key: z.string(), count: z.number().int() })),
+  brokenInternalLinks: z.array(z.object({ url: z.string(), status: z.number().int() })),
+  unlabeledInputs: z.number().int().min(0),
+  duplicateIds: z.number().int().min(0),
+  missingMainLandmark: z.boolean(),
+  stuckSpinners: z.number().int().min(0),
+  oversizedScripts: z.array(z.object({ url: z.string(), sizeKb: z.number() })),
+});
+export type DeepSoakMetricsSummary = z.infer<typeof DeepSoakMetricsSchema>;
+
 export const AuditReportSchema = z.object({
   schemaVersion: z.literal('1.0'),
   runId: z.string().min(1),
@@ -149,6 +168,7 @@ export const AuditReportSchema = z.object({
   issues: z.array(IssueSchema),
   artifacts: z.array(ArtifactSchema),
   summary: z.string().optional(),
+  deepSoakMetrics: DeepSoakMetricsSchema.optional(),
 });
 export type AuditReport = z.infer<typeof AuditReportSchema>;
 

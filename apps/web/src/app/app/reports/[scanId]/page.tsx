@@ -449,6 +449,72 @@ function ReportInner() {
         })}
       </div>
 
+      {/* Deep Soak & Runtime Telemetry Strip (only shown when measured) */}
+      {report.deepSoakMetrics && (
+        <section
+          aria-label="Deep soak runtime telemetry"
+          className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-border bg-card px-4 py-3 text-[11px] font-mono text-muted-foreground shadow-soft"
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-foreground">
+            Deep Telemetry
+          </span>
+          <span>
+            Assertions: <strong className="tabular text-foreground">{report.deepSoakMetrics.assertionsExecuted}</strong>
+          </span>
+          {report.deepSoakMetrics.heapDeltaMb !== null && (
+            <span>
+              JS Heap Δ:{' '}
+              <strong className={cn('tabular', report.deepSoakMetrics.heapDeltaMb >= 25 ? 'text-warning' : 'text-foreground')}>
+                {report.deepSoakMetrics.heapDeltaMb >= 0 ? '+' : ''}
+                {report.deepSoakMetrics.heapDeltaMb} MB
+              </strong>
+            </span>
+          )}
+          {report.deepSoakMetrics.domNodesDelta !== null && (
+            <span>
+              DOM Δ:{' '}
+              <strong className={cn('tabular', report.deepSoakMetrics.domNodesDelta >= 1200 ? 'text-warning' : 'text-foreground')}>
+                {report.deepSoakMetrics.domNodesDelta >= 0 ? '+' : ''}
+                {report.deepSoakMetrics.domNodesDelta}
+              </strong>
+            </span>
+          )}
+          <span>
+            Broken links:{' '}
+            <strong className={cn('tabular', report.deepSoakMetrics.brokenInternalLinks.length > 0 ? 'text-destructive' : 'text-success')}>
+              {report.deepSoakMetrics.brokenInternalLinks.length}
+            </strong>
+          </span>
+          <span>
+            Polling storms:{' '}
+            <strong className={cn('tabular', report.deepSoakMetrics.duplicateApiCalls.length > 0 ? 'text-warning' : 'text-foreground')}>
+              {report.deepSoakMetrics.duplicateApiCalls.length}
+            </strong>
+          </span>
+          <span>
+            Unlabeled inputs:{' '}
+            <strong className={cn('tabular', report.deepSoakMetrics.unlabeledInputs > 0 ? 'text-warning' : 'text-foreground')}>
+              {report.deepSoakMetrics.unlabeledInputs}
+            </strong>
+          </span>
+          <span>
+            Dup IDs:{' '}
+            <strong className={cn('tabular', report.deepSoakMetrics.duplicateIds > 0 ? 'text-warning' : 'text-foreground')}>
+              {report.deepSoakMetrics.duplicateIds}
+            </strong>
+          </span>
+          <span>
+            Stuck spinners:{' '}
+            <strong className={cn('tabular', report.deepSoakMetrics.stuckSpinners > 0 ? 'text-warning' : 'text-foreground')}>
+              {report.deepSoakMetrics.stuckSpinners}
+            </strong>
+          </span>
+          {report.deepSoakMetrics.missingMainLandmark && (
+            <span className="text-warning">Missing &lt;main&gt;</span>
+          )}
+        </section>
+      )}
+
       {/* Findings Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div role="tablist" aria-label="Report views" className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">

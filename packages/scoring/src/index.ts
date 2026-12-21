@@ -897,6 +897,7 @@ export function normalizeAndScore(
     issues,
     artifacts: [],
     summary: `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
+    ...(evidence.deepSoakMetrics ? { deepSoakMetrics: evidence.deepSoakMetrics } : {}),
   };
 }
 
