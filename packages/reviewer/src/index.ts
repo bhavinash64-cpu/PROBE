@@ -3,71 +3,51 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { SeveritySchema, type Severity } from '@probe/schemas';
+import { analyzeFileWithAst, type FileComplexityStats } from './ast-analyzer.js';
+import {
+  aggregateComplexity,
+  buildRoastSummary,
+  computeHotspots,
+  detectCircularDependencies,
+  detectDuplicateBlocks,
+} from './cross-file.js';
+import {
+  extractSourceFilesFromTarGz,
+  fetchGitHubTargetFiles,
+  parseGitHubUrl,
+  type ParsedGitHubTarget,
+} from './github.js';
+import {
+  CODE_EXT,
+  IGNORE_DIRS,
+  MAX_FILE_BYTES,
+  MAX_LOCAL_FILES,
+  isSensitiveFilename,
+  isTestOrGeneratedFile,
+  makeFixPrompt,
+  type CodeReviewCategory,
+  type CodeReviewCoverage,
+  type CodeReviewFinding,
+  type CodeReviewReport,
+  type CollectedSourceFile,
+  type ReviewOptions,
+} from './types.js';
 
-const IGNORE_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  'dist',
-  'build',
-  '.turbo',
-  'coverage',
-  'versions',
-  'out',
-]);
+export type {
+  CodeReviewCategory,
+  CodeReviewCoverage,
+  CodeReviewFinding,
+  CodeReviewHotspot,
+  CodeReviewReport,
+  CircularDependencyCycle,
+  CodeComplexityMetrics,
+  DuplicateCodeBlock,
+  ReviewOptions,
+  SourceReviewMode,
+} from './types.js';
 
-const CODE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.css', '.html']);
-const MAX_FILES = 350;
-const MAX_FILE_BYTES = 260_000;
-
-export type CodeReviewCategory = 'security' | 'reliability' | 'accessibility' | 'maintainability';
-
-export interface CodeReviewFinding {
-  id: string;
-  ruleId: string;
-  category: CodeReviewCategory;
-  severity: Severity;
-  title: string;
-  description: string;
-  filePath: string;
-  line: number;
-  snippet: string;
-  confidence: number;
-  source: 'static' | 'ai_review';
-  suggestedFix: string;
-  unifiedDiff?: string;
-  copyFixPrompt: string;
-}
-
-export interface CodeReviewReport {
-  id: string;
-  targetName: string;
-  reviewedAt: string;
-  durationMs: number;
-  filesScanned: number;
-  linesScanned: number;
-  overallScore: number;
-  scoreCapApplied?: string;
-  categoryScores: Array<{
-    category: CodeReviewCategory;
-    label: string;
-    score: number;
-    weight: number;
-  }>;
-  summary: string;
-  aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
-  aiTokens: number;
-  findings: CodeReviewFinding[];
-}
-
-export interface ReviewOptions {
-  aiReview?: boolean;
-  aiProvider?: 'auto' | 'openrouter' | 'nvidia';
-  nvidiaApiKey?: string;
-  openRouterApiKey?: string;
-  maxFiles?: number;
-  onlyFiles?: string[];
-}
+export type { ParsedGitHubTarget };
+export { extractSourceFilesFromTarGz, parseGitHubUrl };
 
 const AiFindingSchema = z.object({
   title: z.string().min(1),
@@ -100,382 +80,70 @@ const AiCodeReviewSchema = z.object({
   findings: z.array(AiFindingSchema),
 });
 
-function isSensitiveFilename(relPath: string): boolean {
-  const base = path.basename(relPath).toLowerCase();
-  if (base.startsWith('.env')) return true;
-  if (/\.(pem|key|crt|p12|pfx|secret)$/i.test(base)) return true;
-  return false;
-}
-
-function redactSecret(raw: string): string {
-  if (raw.length <= 10) return '[REDACTED]';
-  return `${raw.slice(0, 6)}...${raw.slice(-4)}`;
-}
-
-function makeFixPrompt(params: {
-  title: string;
-  severity: Severity;
-  filePath: string;
-  line: number;
-  snippet: string;
-  suggestedFix: string;
-}): string {
-  return [
-    `Fix this verified code review issue found by Probe:`,
-    `- Title: ${params.title}`,
-    `- Severity: ${params.severity.toUpperCase()}`,
-    `- File: ${params.filePath}:${params.line}`,
-    `- Code Snippet: ${params.snippet.trim().slice(0, 180)}`,
-    `- Recommended Fix: ${params.suggestedFix}`,
-    `- After applying the fix, preserve existing interfaces/tests and re-run Probe Code Review + typecheck.`,
-  ].join('\n');
-}
-
+/**
+ * Single-file entry point backed by the real TypeScript Compiler API AST engine.
+ * Preserves backwards compatibility with existing CLI/test callers.
+ */
 export function reviewSingleFileContent(relPath: string, content: string): CodeReviewFinding[] {
-  const out: CodeReviewFinding[] = [];
-  const lines = content.split(/\r?\n/);
-  const norm = relPath.replace(/\\/g, '/');
-  const isClientComponent = /^['"]use client['"]/.test(content.trimStart());
-  const isTestFile = /\.(test|spec)\.[jt]sx?$/i.test(norm);
-  if (isTestFile) return [];
-
-  const push = (
-    ruleId: string,
-    category: CodeReviewCategory,
-    severity: Severity,
-    line: number,
-    title: string,
-    description: string,
-    suggestedFix: string,
-    confidence = 0.95,
-    unifiedDiff?: string
-  ) => {
-    const snippet = (lines[line - 1] ?? '').trim().slice(0, 220);
-    const id = `cr_${crypto.createHash('sha1').update(`${norm}:${line}:${ruleId}`).digest('hex').slice(0, 10)}`;
-    out.push({
-      id,
-      ruleId,
-      category,
-      severity,
-      title,
-      description,
-      filePath: norm,
-      line,
-      snippet,
-      confidence,
-      source: 'static',
-      suggestedFix,
-      ...(unifiedDiff ? { unifiedDiff } : {}),
-      copyFixPrompt: makeFixPrompt({ title, severity, filePath: norm, line, snippet, suggestedFix }),
-    });
-  };
-
-  // Oversized module maintainability check
-  if (!isTestFile && lines.length > 550) {
-    push(
-      'maint-oversized-module',
-      'maintainability',
-      'polish',
-      1,
-      `Large source module (${lines.length} lines)`,
-      `${norm} spans ${lines.length} lines, increasing review complexity and state coupling.`,
-      'Split cohesive sub-components or domain utilities into separate single-purpose modules.',
-      0.9
-    );
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const lineNum = i + 1;
-    const raw = lines[i] ?? '';
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-
-    // 1. Hardcoded secret literals in non-test source files
-    if (!isTestFile) {
-      const secretMatch = raw.match(
-        /(sk_live_[A-Za-z0-9]{16,}|sk-or-v1-[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA|EC|PRIVATE) KEY-----)/
-      );
-      if (secretMatch?.[1] && !/test|dummy|example|placeholder/i.test(raw)) {
-        const redacted = redactSecret(secretMatch[1]);
-        push(
-          'sec-hardcoded-secret',
-          'security',
-          'critical',
-          lineNum,
-          `Hardcoded private credential literal (${redacted})`,
-          `Detected literal secret token ${redacted} inside source code.`,
-          'Revoke/rotate the exposed token immediately and read it strictly via server-side environment variables.',
-          0.99
-        );
-      }
-    }
-
-    // 2. Private server env leak in "use client" module
-    if (isClientComponent) {
-      const envMatch = raw.match(/\bprocess\.env\.([A-Z0-9_]+)\b/);
-      if (envMatch?.[1] && !envMatch[1].startsWith('NEXT_PUBLIC_') && envMatch[1] !== 'NODE_ENV') {
-        push(
-          'sec-client-env-leak',
-          'security',
-          'critical',
-          lineNum,
-          `Private env variable "${envMatch[1]}" referenced in Client Component`,
-          `Client modules cannot safely read process.env.${envMatch[1]} and risk exposing secrets or resolving undefined.`,
-          `Move access to a server Route Handler / Server Component or pass only sanitized non-secret flags.`,
-          0.95
-        );
-      }
-    }
-
-    // 3. Dangerous DOM injection or dynamic eval
-    if (
-      (/(?:<[^>]*\bdangerouslySetInnerHTML\s*=|\beval\s*\(|new\s+Function\s*\()/.test(raw)) &&
-      !/['"`]\s*(?:dangerouslySetInnerHTML|dynamic eval)/.test(raw)
-    ) {
-      push(
-        'sec-unsafe-html',
-        'security',
-        'warning',
-        lineNum,
-        'Unsafe HTML injection or dynamic code evaluation',
-        `Found ${raw.includes('dangerouslySetInnerHTML') ? 'dangerouslySetInnerHTML' : 'dynamic eval/Function'} call which can introduce XSS if input is unvalidated.`,
-        'Render structured JSX directly or sanitize untrusted HTML with DOMPurify before rendering.',
-        0.9
-      );
-    }
-
-    // 4. Raw SQL string interpolation
-    if (/(?:sql\.raw|\.query|\.execute)\s*\(\s*`[^`]*\$\{/.test(raw)) {
-      push(
-        'sec-sql-interpolation',
-        'security',
-        'critical',
-        lineNum,
-        'Unparameterized SQL template interpolation',
-        'SQL query interpolates dynamic expressions directly into a template string, creating SQL injection risk.',
-        'Use Drizzle ORM builders or parameterized placeholders instead of template interpolation.',
-        0.92
-      );
-    }
-
-    // 5. Swallowed empty catch block without intentional comment
-    if (/\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(raw)) {
-      push(
-        'rel-empty-catch',
-        'reliability',
-        'warning',
-        lineNum,
-        'Empty catch block silently swallows errors',
-        'An empty catch block hides runtime failures from logs and error boundaries.',
-        'Surface an actionable error state/log, or explicitly comment why ignoring this failure is safe.',
-        0.85
-      );
-    }
-
-    // 6. Unchecked (await fetch(...)).json() without response.ok check
-    if (/\(\s*await\s+fetch\s*\([^)]+\)\s*\)\.json\s*\(/.test(raw)) {
-      push(
-        'rel-unchecked-fetch-json',
-        'reliability',
-        'warning',
-        lineNum,
-        'Unchecked fetch().json() call bypasses HTTP status check',
-        'Calling .json() directly on await fetch(...) throws opaque parse errors on HTML 500/404 responses.',
-        'Assign `const res = await fetch(...)`, check `if (!res.ok) throw ...`, then parse JSON cleanly.',
-        0.9
-      );
-    }
-
-    // 7. Dead placeholder onClick={() => {}} handler (avoid matching doc/description strings)
-    if (/<[^>]*\bonClick=\{\s*\(\s*\)\s*=>\s*\{\s*\}\s*\}/.test(raw)) {
-      push(
-        'rel-noop-handler',
-        'reliability',
-        'warning',
-        lineNum,
-        'Dead no-op button handler: onClick={() => {}}',
-        'Control renders an interactive click handler whose body is empty.',
-        'Implement the real click action or disable/remove the placeholder control.',
-        0.95
-      );
-    }
-
-    // 8. Missing alt text on <img>
-    if (/<img\s+/i.test(raw) && !/\balt\s*=/.test(raw) && raw.includes('>')) {
-      const fixed = raw.replace(/<img\s+/i, '<img alt="" ');
-      const diff = `--- a/${norm}\n+++ b/${norm}\n@@ -${lineNum},1 +${lineNum},1 @@\n-${raw}\n+${fixed}`;
-      push(
-        'a11y-img-alt',
-        'accessibility',
-        'warning',
-        lineNum,
-        'Image element missing alt attribute',
-        '<img> lacks an alt attribute required for screen readers.',
-        'Add meaningful alt text (or alt="" for purely decorative images).',
-        0.96,
-        diff
-      );
-    }
-
-    // 9. Unprotected SSR localStorage/sessionStorage read outside effect/window guard
-    if (
-      /\.(tsx|jsx|ts|js)$/.test(norm) &&
-      !isTestFile &&
-      /\b(?:localStorage|sessionStorage)\./.test(raw) &&
-      !/typeof\s+window|useEffect/.test(content.slice(Math.max(0, content.indexOf(raw) - 240), content.indexOf(raw) + raw.length))
-    ) {
-      push(
-        'perf-ssr-storage',
-        'reliability',
-        'warning',
-        lineNum,
-        'Unchecked Web Storage access risks SSR ReferenceError',
-        'Accessing localStorage/sessionStorage without checking `typeof window !== "undefined"` or inside `useEffect` crashes SSR.',
-        'Move storage access inside `useEffect` or guard with `typeof window !== "undefined"`.',
-        0.82
-      );
-    }
-
-    // 10. Unvalidated open redirect from query/searchParams
-    if (
-      !isTestFile &&
-      /(?:NextResponse\.redirect|window\.location\.href\s*=)\s*.*(?:searchParams\.get|req\.nextUrl\.searchParams|query\.)/.test(raw)
-    ) {
-      push(
-        'sec-unvalidated-redirect',
-        'security',
-        'critical',
-        lineNum,
-        'Unvalidated redirect from URL query parameter',
-        'Redirecting directly using user-controlled query parameters enables open-redirect phishing attacks.',
-        'Validate redirect targets against an explicit relative path prefix (`/`) or allowlisted origin before redirecting.',
-        0.93
-      );
-    }
-
-    // 11. External target="_blank" without rel="noopener noreferrer"
-    if (
-      /<a\b[^>]*\btarget\s*=\s*["']_blank["'][^>]*>/i.test(raw) &&
-      !/\brel\s*=\s*["'][^"']*noopener/i.test(raw)
-    ) {
-      const fixed = raw.replace(/\btarget\s*=\s*(["'])_blank\1/i, 'target="_blank" rel="noopener noreferrer"');
-      const diff = `--- a/${norm}\n+++ b/${norm}\n@@ -${lineNum},1 +${lineNum},1 @@\n-${raw}\n+${fixed}`;
-      push(
-        'sec-unsafe-target-blank',
-        'security',
-        'polish',
-        lineNum,
-        'External target="_blank" link missing rel="noopener noreferrer"',
-        'Links opening a new tab without `rel="noopener noreferrer"` expose `window.opener` tabnabbing risks.',
-        'Add `rel="noopener noreferrer"` alongside `target="_blank"`.',
-        0.95,
-        diff
-      );
-    }
-
-    // 12. Synchronous res.json() / response.json() missing await
-    if (
-      !isTestFile &&
-      /(?:const|let)\s+[A-Za-z_$][\w$]*\s*=\s*(?:res|response|resp)\.json\s*\(\s*\)/.test(raw)
-    ) {
-      push(
-        'rel-unawaited-fetch-json',
-        'reliability',
-        'warning',
-        lineNum,
-        'Response.json() called without await',
-        '`res.json()` returns a Promise; assigning it without `await` treats a Promise object as parsed payload.',
-        'Await `res.json()` before reading payload fields and verify `res.ok` first.',
-        0.91
-      );
-    }
-
-    // 13. Non-semantic clickable <div> or <span> without ARIA role
-    if (
-      /<(?:div|span)\b[^>]*\bonClick\s*=/.test(raw) &&
-      !/\brole\s*=/.test(raw)
-    ) {
-      push(
-        'a11y-clickable-div',
-        'accessibility',
-        'warning',
-        lineNum,
-        'Non-semantic clickable <div>/<span> lacks ARIA role',
-        'Interactive handlers on `<div>` or `<span>` are unreachable via keyboard Tab/Enter and invisible to screen readers.',
-        'Use a semantic `<button type="button">` element instead of `<div onClick>`, or add `role="button"`, `tabIndex={0}`, and keyboard handler.',
-        0.92
-      );
-    }
-
-    // 14. React array index key in .map() JSX render
-    if (
-      /\.(tsx|jsx)$/.test(norm) &&
-      /\.map\s*\(\s*\([^,)]+,\s*(idx|index|i)\s*\)\s*=>/.test(raw) &&
-      /key=\{\s*(?:idx|index|i)\s*\}/.test(raw)
-    ) {
-      push(
-        'rel-react-index-key',
-        'reliability',
-        'polish',
-        lineNum,
-        'Array index used as React key in dynamic list',
-        'Using array indices as React `key` props causes state mismatches and rendering bugs when items reorder or delete.',
-        'Use a stable unique entity ID (`item.id`) as the `key` prop instead of the array index.',
-        0.88
-      );
-    }
-
-    // 15. Leftover console.log / console.debug in UI component code
-    if (
-      /\.(tsx|jsx)$/.test(norm) &&
-      !isTestFile &&
-      (isClientComponent || /(?:components|app)\//.test(norm)) &&
-      !/\bapi\//.test(norm) &&
-      /\bconsole\.(?:log|debug)\s*\(/.test(raw)
-    ) {
-      push(
-        'maint-console-leak',
-        'maintainability',
-        'polish',
-        lineNum,
-        'Debug console.log left in UI component',
-        'Debug `console.log`/`console.debug` statements add browser console noise and can expose internal state.',
-        'Remove leftover debug logging or gate behind structured telemetry.',
-        0.87
-      );
-    }
-  }
-
-  return out;
+  if (isTestOrGeneratedFile(relPath)) return [];
+  return analyzeFileWithAst(relPath, content).findings;
 }
 
 async function collectDirectoryFiles(
   rootDir: string,
-  limit = MAX_FILES,
+  limit = MAX_LOCAL_FILES,
   onlyFiles?: string[]
-): Promise<Array<{ relPath: string; content: string; lines: number }>> {
-  const collected: Array<{ relPath: string; content: string; lines: number }> = [];
+): Promise<{ files: CollectedSourceFile[]; coverage: CodeReviewCoverage }> {
+  const collected: CollectedSourceFile[] = [];
   const allowSet =
     onlyFiles && onlyFiles.length > 0
       ? new Set(onlyFiles.map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')))
       : null;
 
+  let totalFilesSeen = 0;
+  let skippedLargeFiles = 0;
+  let skippedSensitiveFiles = 0;
+  let skippedBinaryOrVendorFiles = 0;
+  let truncated = false;
+
   async function walk(dir: string): Promise<void> {
-    if (collected.length >= limit) return;
+    if (collected.length >= limit) {
+      truncated = true;
+      return;
+    }
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const ent of entries) {
-      if (collected.length >= limit) break;
+      if (collected.length >= limit) {
+        truncated = true;
+        break;
+      }
       const full = path.join(dir, ent.name);
       const rel = path.relative(rootDir, full);
+      const normRel = rel.replace(/\\/g, '/');
+
       if (ent.isDirectory()) {
         if (!IGNORE_DIRS.has(ent.name)) await walk(full);
       } else if (ent.isFile()) {
-        if (isSensitiveFilename(rel)) continue;
-        if (!CODE_EXT.has(path.extname(ent.name).toLowerCase())) continue;
-        const normRel = rel.replace(/\\/g, '/');
+        totalFilesSeen++;
+        if (isSensitiveFilename(normRel)) {
+          skippedSensitiveFiles++;
+          continue;
+        }
+        if (isTestOrGeneratedFile(normRel)) {
+          skippedBinaryOrVendorFiles++;
+          continue;
+        }
+        if (!CODE_EXT.has(path.extname(ent.name).toLowerCase())) {
+          skippedBinaryOrVendorFiles++;
+          continue;
+        }
         if (allowSet && !allowSet.has(normRel)) continue;
         const stat = await fs.stat(full).catch(() => null);
-        if (!stat || stat.size > MAX_FILE_BYTES) continue;
+        if (!stat) continue;
+        if (stat.size > MAX_FILE_BYTES) {
+          skippedLargeFiles++;
+          continue;
+        }
         const content = await fs.readFile(full, 'utf8').catch(() => '');
         if (content) {
           collected.push({
@@ -489,7 +157,18 @@ async function collectDirectoryFiles(
   }
 
   await walk(path.resolve(rootDir));
-  return collected;
+  return {
+    files: collected,
+    coverage: {
+      sourceMode: 'local',
+      totalFilesSeen,
+      filesScanned: collected.length,
+      skippedLargeFiles,
+      skippedSensitiveFiles,
+      skippedBinaryOrVendorFiles,
+      truncated,
+    },
+  };
 }
 
 async function runAiCodeReview(params: {
@@ -505,12 +184,12 @@ async function runAiCodeReview(params: {
   }
 
   const prompt = [
-    `You are Probe's Staff Security & Code Reviewer. Review ONLY the sanitized code excerpts below.`,
-    `Identify genuine concurrency races, security risks, null dereferences, or UX bugs.`,
-    `Ignore formatting preferences and avoid inventing files/lines that are not shown.`,
+    `You are Probe's Staff Security & Code Reviewer. Roast ONLY real engineering defects in the sanitized excerpts below.`,
+    `Hunt for genuine concurrency races, IDOR/auth bypasses, SQL/command injection, null dereferences, state corruption, or UX traps.`,
+    `Ignore formatting nitpicks and NEVER invent files or lines not shown below.`,
     `Return strict JSON: { "summary": string, "findings": [{ "title": string, "description": string, "category": "security"|"reliability"|"accessibility"|"maintainability", "severity": "critical"|"warning"|"polish", "filePath": string, "line": number, "confidence": number, "suggestedFix": string }] }.`,
     ``,
-    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, 3_600)}`),
+    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, 4_200)}`),
   ].join('\n\n');
 
   const tryCall = async (
@@ -610,6 +289,10 @@ function finalizeReport(params: {
   filesScanned: number;
   linesScanned: number;
   findings: CodeReviewFinding[];
+  coverage: CodeReviewCoverage;
+  statsList: FileComplexityStats[];
+  cycles: ReturnType<typeof detectCircularDependencies>;
+  duplicates: ReturnType<typeof detectDuplicateBlocks>;
   aiSummary?: string;
   aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
   aiTokens: number;
@@ -637,6 +320,18 @@ function finalizeReport(params: {
     scoreCapApplied = 'Capped at 59 due to critical security vulnerability or secret exposure.';
   }
 
+  const complexity = aggregateComplexity(params.statsList);
+  const hotspots = computeHotspots(params.findings, params.statsList);
+  const roastSummary = buildRoastSummary({
+    overallScore,
+    findings: params.findings,
+    coverage: params.coverage,
+    hotspots,
+    cycles: params.cycles,
+    duplicates: params.duplicates,
+    complexity,
+  });
+
   return {
     id: `rev_${crypto.randomBytes(6).toString('hex')}`,
     targetName: params.targetName,
@@ -649,7 +344,13 @@ function finalizeReport(params: {
     categoryScores,
     summary:
       params.aiSummary ??
-      `Reviewed ${params.filesScanned} file(s) (${params.linesScanned} lines); identified ${params.findings.length} finding(s).`,
+      `Reviewed ${params.filesScanned} file(s) (${params.linesScanned.toLocaleString()} lines); found ${params.findings.length} issue(s) across AST + cross-file checks.`,
+    roastSummary,
+    coverage: params.coverage,
+    complexity,
+    hotspots,
+    circularDependencies: params.cycles,
+    duplicateBlocks: params.duplicates,
     aiProviderUsed: params.aiProviderUsed ?? 'skipped',
     aiTokens: params.aiTokens,
     findings: params.findings,
@@ -659,15 +360,78 @@ function finalizeReport(params: {
 async function analyzeCollectedFiles(params: {
   targetName: string;
   startedAt: number;
-  files: Array<{ relPath: string; content: string; lines: number }>;
+  files: CollectedSourceFile[];
+  coverage: CodeReviewCoverage;
   options?: ReviewOptions;
 }): Promise<CodeReviewReport> {
   const allFindings: CodeReviewFinding[] = [];
+  const statsList: FileComplexityStats[] = [];
   let linesScanned = 0;
 
   for (const f of params.files) {
     linesScanned += f.lines;
-    allFindings.push(...reviewSingleFileContent(f.relPath, f.content));
+    if (isTestOrGeneratedFile(f.relPath)) continue;
+    const result = analyzeFileWithAst(f.relPath, f.content);
+    allFindings.push(...result.findings);
+    statsList.push(result.stats);
+  }
+
+  // Cross-file architecture checks (skip on single snippet)
+  const cycles = params.files.length >= 2 ? detectCircularDependencies(params.files) : [];
+  for (const cyc of cycles) {
+    const entry = cyc.chain[0]!;
+    const chainStr = cyc.chain.join(' → ');
+    const id = `cr_cyc_${crypto.createHash('sha1').update(chainStr).digest('hex').slice(0, 8)}`;
+    allFindings.push({
+      id,
+      ruleId: 'arch-circular-import',
+      category: 'maintainability',
+      severity: 'warning',
+      title: `Circular dependency cycle (${cyc.chain.length - 1} modules)`,
+      description: `Relative import cycle detected: ${chainStr}. Circular imports cause undefined module initialization traps and slow bundles.`,
+      filePath: entry,
+      line: 1,
+      snippet: chainStr.slice(0, 220),
+      confidence: 0.94,
+      source: 'cross_file',
+      suggestedFix: 'Extract shared types/constants into a neutral leaf module imported by both sides.',
+      copyFixPrompt: makeFixPrompt({
+        title: `Circular dependency cycle (${cyc.chain.length - 1} modules)`,
+        severity: 'warning',
+        filePath: entry,
+        line: 1,
+        snippet: chainStr,
+        suggestedFix: 'Break the import cycle by extracting shared interfaces/helpers into a leaf module.',
+      }),
+    });
+  }
+
+  const duplicates = params.files.length >= 2 ? detectDuplicateBlocks(params.files) : [];
+  for (const dup of duplicates.slice(0, 3)) {
+    const entry = dup.files[0]!;
+    const id = `cr_dup_${crypto.createHash('sha1').update(dup.files.join('|') + dup.preview).digest('hex').slice(0, 8)}`;
+    allFindings.push({
+      id,
+      ruleId: 'maint-duplicate-block',
+      category: 'maintainability',
+      severity: 'polish',
+      title: `Duplicate code block across ${dup.files.length} files`,
+      description: `Matched ~${dup.lineCount} normalized lines across: ${dup.files.join(', ')}.`,
+      filePath: entry,
+      line: 1,
+      snippet: dup.preview,
+      confidence: 0.85,
+      source: 'cross_file',
+      suggestedFix: 'Consolidate duplicated logic into a shared helper utility.',
+      copyFixPrompt: makeFixPrompt({
+        title: `Duplicate code block across ${dup.files.length} files`,
+        severity: 'polish',
+        filePath: entry,
+        line: 1,
+        snippet: dup.preview,
+        suggestedFix: `Extract shared logic duplicated in ${dup.files.join(', ')} into a single reusable module.`,
+      }),
+    });
   }
 
   let aiSummary: string | undefined;
@@ -675,11 +439,13 @@ async function analyzeCollectedFiles(params: {
   let aiTokens = 0;
 
   if (params.options?.aiReview && params.files.length > 0) {
-    const flaggedPaths = new Set(allFindings.map((f) => f.filePath));
-    const priorityFiles = [
-      ...params.files.filter((f) => flaggedPaths.has(f.relPath)),
-      ...params.files.filter((f) => !flaggedPaths.has(f.relPath)),
-    ].slice(0, 3);
+    const flaggedCounts = new Map<string, number>();
+    for (const fi of allFindings) {
+      flaggedCounts.set(fi.filePath, (flaggedCounts.get(fi.filePath) ?? 0) + (fi.severity === 'critical' ? 10 : 3));
+    }
+    const priorityFiles = [...params.files]
+      .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0))
+      .slice(0, 4);
 
     const ai = await runAiCodeReview({
       snippets: priorityFiles,
@@ -702,6 +468,10 @@ async function analyzeCollectedFiles(params: {
     filesScanned: params.files.length,
     linesScanned,
     findings: allFindings,
+    coverage: params.coverage,
+    statsList,
+    cycles,
+    duplicates,
     aiSummary,
     aiProviderUsed,
     aiTokens,
@@ -713,98 +483,18 @@ export async function reviewSourceDirectory(
   options?: ReviewOptions
 ): Promise<CodeReviewReport> {
   const startedAt = Date.now();
-  const files = await collectDirectoryFiles(rootDir, options?.maxFiles ?? MAX_FILES, options?.onlyFiles);
+  const { files, coverage } = await collectDirectoryFiles(
+    rootDir,
+    options?.maxFiles ?? MAX_LOCAL_FILES,
+    options?.onlyFiles
+  );
   return analyzeCollectedFiles({
     targetName: path.basename(path.resolve(rootDir)) || rootDir,
     startedAt,
     files,
+    coverage,
     options,
   });
-}
-
-export interface ParsedGitHubTarget {
-  owner: string;
-  repo: string;
-  kind: 'repo' | 'tree' | 'blob';
-  ref?: string;
-  subPath?: string;
-}
-
-export function parseGitHubUrl(rawUrl: string): ParsedGitHubTarget | null {
-  let u: URL;
-  try {
-    u = new URL(rawUrl.trim());
-  } catch {
-    return null;
-  }
-  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'github.com') {
-    return null;
-  }
-  const parts = u.pathname.split('/').filter(Boolean);
-  if (parts.length < 2) return null;
-  const owner = parts[0]!;
-  const repo = parts[1]!.replace(/\.git$/i, '');
-  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(owner) || !/^[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
-    return null;
-  }
-  if (parts.length >= 4 && (parts[2] === 'blob' || parts[2] === 'tree')) {
-    const ref = parts[3]!;
-    const subPath = parts.slice(4).join('/');
-    if (!/^[A-Za-z0-9_.-]{1,120}$/.test(ref)) return null;
-    return {
-      owner,
-      repo,
-      kind: parts[2],
-      ref,
-      ...(subPath ? { subPath } : {}),
-    };
-  }
-  return { owner, repo, kind: 'repo' };
-}
-
-async function fetchGitHubJson<T>(url: string, token?: string): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'ProbeQA-Reviewer/1.0',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (!res.ok) {
-      if (res.status === 404) throw new Error('GitHub repository or file not found (or private).');
-      if (res.status === 403) throw new Error('GitHub API rate limit reached; set GITHUB_TOKEN or retry later.');
-      throw new Error(`GitHub API error (${res.status}).`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function fetchGitHubRawText(url: string, token?: string): Promise<string | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'ProbeQA-Reviewer/1.0',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (!res.ok) return null;
-    const text = await res.text();
-    if (!text || text.length > MAX_FILE_BYTES) return null;
-    return text;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export async function reviewGitHubTarget(params: {
@@ -812,76 +502,17 @@ export async function reviewGitHubTarget(params: {
   options?: ReviewOptions;
   githubToken?: string;
 }): Promise<CodeReviewReport> {
-  const parsed = parseGitHubUrl(params.repoUrl);
-  if (!parsed) {
-    throw new Error('Provide a valid public https://github.com/owner/repo URL.');
-  }
   const startedAt = Date.now();
-  const token = params.githubToken ?? process.env.GITHUB_TOKEN;
-
-  if (parsed.kind === 'blob' && parsed.ref && parsed.subPath) {
-    const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${parsed.ref}/${parsed.subPath}`;
-    const content = await fetchGitHubRawText(rawUrl, token);
-    if (!content) {
-      throw new Error(`Unable to fetch GitHub file: ${parsed.subPath}`);
-    }
-    return analyzeCollectedFiles({
-      targetName: `${parsed.owner}/${parsed.repo}:${parsed.subPath}`,
-      startedAt,
-      files: [{ relPath: parsed.subPath, content, lines: content.split(/\r?\n/).length }],
-      options: params.options,
-    });
-  }
-
-  let ref = parsed.ref;
-  if (!ref) {
-    const repoMeta = await fetchGitHubJson<{ default_branch?: string }>(
-      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`,
-      token
-    );
-    ref = repoMeta.default_branch || 'main';
-  }
-
-  const treeData = await fetchGitHubJson<{
-    tree?: Array<{ path?: string; type?: string; size?: number }>;
-  }>(`https://api.github.com/repos/${parsed.owner}/${parsed.repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`, token);
-
-  const maxRemoteFiles = Math.min(params.options?.maxFiles ?? 16, 20);
-  const subPrefix = parsed.subPath ? `${parsed.subPath.replace(/\/$/, '')}/` : '';
-  const candidatePaths = (treeData.tree ?? [])
-    .filter((entry) => {
-      if (entry.type !== 'blob' || !entry.path) return false;
-      if (subPrefix && !entry.path.startsWith(subPrefix)) return false;
-      const segs = entry.path.split('/');
-      if (segs.some((s) => IGNORE_DIRS.has(s))) return false;
-      if (isSensitiveFilename(entry.path)) return false;
-      if (/\.(test|spec)\.[jt]sx?$/i.test(entry.path)) return false;
-      if (!CODE_EXT.has(path.extname(entry.path).toLowerCase())) return false;
-      if (typeof entry.size === 'number' && entry.size > MAX_FILE_BYTES) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const aSrc = /(?:^|\/)src\//.test(a.path!) ? 0 : 1;
-      const bSrc = /(?:^|\/)src\//.test(b.path!) ? 0 : 1;
-      return aSrc - bSrc;
-    })
-    .slice(0, maxRemoteFiles)
-    .map((e) => e.path!);
-
-  const fetched = await Promise.all(
-    candidatePaths.map(async (relPath) => {
-      const rawUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${ref}/${relPath}`;
-      const content = await fetchGitHubRawText(rawUrl, token);
-      if (!content) return null;
-      return { relPath, content, lines: content.split(/\r?\n/).length };
-    })
-  );
-
-  const files = fetched.filter((x): x is NonNullable<typeof x> => x !== null);
+  const fetched = await fetchGitHubTargetFiles({
+    repoUrl: params.repoUrl,
+    maxFiles: params.options?.maxFiles,
+    githubToken: params.githubToken,
+  });
   return analyzeCollectedFiles({
-    targetName: `${parsed.owner}/${parsed.repo}${parsed.subPath ? `/${parsed.subPath}` : ''} (${ref})`,
+    targetName: fetched.targetName,
     startedAt,
-    files,
+    files: fetched.files,
+    coverage: fetched.coverage,
     options: params.options,
   });
 }
@@ -892,10 +523,20 @@ export async function reviewCodeSnippet(params: {
   options?: ReviewOptions;
 }): Promise<CodeReviewReport> {
   const startedAt = Date.now();
+  const lines = params.code.split(/\r?\n/).length;
   return analyzeCollectedFiles({
     targetName: params.filename,
     startedAt,
-    files: [{ relPath: params.filename, content: params.code, lines: params.code.split(/\r?\n/).length }],
+    files: [{ relPath: params.filename, content: params.code, lines }],
+    coverage: {
+      sourceMode: 'snippet',
+      totalFilesSeen: 1,
+      filesScanned: 1,
+      skippedLargeFiles: 0,
+      skippedSensitiveFiles: 0,
+      skippedBinaryOrVendorFiles: 0,
+      truncated: false,
+    },
     options: params.options,
   });
 }

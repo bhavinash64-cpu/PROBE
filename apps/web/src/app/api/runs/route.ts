@@ -17,8 +17,8 @@ export async function GET() {
 const CreateRunBodySchema = z.object({
   url: z.string().min(1),
   executionMode: ExecutionModeSchema.optional().default('safe_cloud'),
-  maxActions: z.number().int().min(1).max(40).optional(),
-  maxPages: z.number().int().min(1).max(8).optional(),
+  maxActions: z.number().int().min(1).max(120).optional(),
+  maxPages: z.number().int().min(1).max(25).optional(),
   viewports: z.array(z.enum(['desktop', 'tablet', 'mobile'])).min(1).optional(),
   skipAi: z.boolean().optional(),
   skipSecurity: z.boolean().optional(),

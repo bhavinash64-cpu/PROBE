@@ -436,7 +436,36 @@ function NewScanInner() {
           </button>
 
           {advancedOpen && (
-            <div className="border-t border-border p-5 grid gap-5 sm:grid-cols-3">
+            <div className="border-t border-border p-5 space-y-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground mr-1">Depth Preset:</span>
+                {[
+                  { label: 'Quick (~45s)', pages: 2, actions: 10 },
+                  { label: 'Standard (~2m)', pages: 5, actions: 24 },
+                  { label: 'Deep Soak (5–10m)', pages: 20, actions: 100 },
+                ].map((preset) => {
+                  const active = maxPages === preset.pages && maxActions === preset.actions;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setMaxPages(preset.pages);
+                        setMaxActions(preset.actions);
+                      }}
+                      className={cn(
+                        'cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                        active
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-background text-foreground hover:bg-secondary'
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid gap-5 sm:grid-cols-3">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-medium">
                   <Label htmlFor="max-pages-range">Max Pages</Label>
@@ -446,12 +475,12 @@ function NewScanInner() {
                   id="max-pages-range"
                   type="range"
                   min={1}
-                  max={8}
+                  max={25}
                   value={maxPages}
                   onChange={(e) => setMaxPages(Number(e.target.value))}
                   className="w-full accent-primary cursor-pointer"
                 />
-                <p className="text-[11px] text-muted-foreground">Same-origin routes explored (1–8).</p>
+                <p className="text-[11px] text-muted-foreground">Same-origin routes explored (1–25).</p>
               </div>
 
               <div className="space-y-2">
@@ -463,13 +492,13 @@ function NewScanInner() {
                   id="max-actions-range"
                   type="range"
                   min={4}
-                  max={40}
+                  max={120}
                   step={2}
                   value={maxActions}
                   onChange={(e) => setMaxActions(Number(e.target.value))}
                   className="w-full accent-primary cursor-pointer"
                 />
-                <p className="text-[11px] text-muted-foreground">Interactive controls tested (4–40).</p>
+                <p className="text-[11px] text-muted-foreground">Interactive controls tested (4–120).</p>
               </div>
 
               <div className="space-y-2">
@@ -487,6 +516,7 @@ function NewScanInner() {
                   <option value="nvidia">NVIDIA NIM only</option>
                 </select>
                 <p className="text-[11px] text-muted-foreground">Used only when AI Visual Critic is enabled.</p>
+              </div>
               </div>
             </div>
           )}

@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: 'LOCAL_ONLY',
-        message: 'Directory code review runs locally in Probe Desktop or CLI (`npx @probe/cli review .`). Use Snippet mode on hosted web.',
+        message: 'Directory code review runs locally in Probe Desktop or CLI (`node packages/cli/dist/index.js review .`). Use GitHub Tarball or Snippet mode on hosted web.',
       },
       { status: 403 }
     );

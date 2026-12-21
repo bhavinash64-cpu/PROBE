@@ -156,10 +156,17 @@ async function executeRemoteWorkerJob(
       const line = buf.slice(0, nlIdx).trim();
       buf = buf.slice(nlIdx + 1);
       if (line) {
-        const msg = JSON.parse(line) as
+        let msg:
           | { type: 'progress'; event: ScanProgressEvent }
           | { type: 'result'; result: ProbeWorkerResult }
           | { type: 'error'; message: string };
+        try {
+          msg = JSON.parse(line) as typeof msg;
+        } catch {
+          // Ignore malformed/partial NDJSON frame from worker stream
+          nlIdx = buf.indexOf('\n');
+          continue;
+        }
         if (msg.type === 'progress') onProgress(msg.event);
         else if (msg.type === 'error') throw new Error(msg.message);
         else if (msg.type === 'result') finalResult = msg.result;

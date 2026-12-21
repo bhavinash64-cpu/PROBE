@@ -95,7 +95,8 @@ export default function CodeReviewPage() {
 
   const [mode, setMode] = useState<'directory' | 'github' | 'snippet'>('directory');
   const [dirPath, setDirPath] = useState('.');
-  const [repoUrl, setRepoUrl] = useState('https://github.com/bhavinash64-cpu/PROBE/blob/main/package.json');
+  const [repoUrl, setRepoUrl] = useState('https://github.com/bhavinash64-cpu/PROBE');
+  const [fileFilter, setFileFilter] = useState<string>('all');
   const [filename, setFilename] = useState('CheckoutCard.tsx');
   const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
   const [dragActive, setDragActive] = useState(false);
@@ -147,6 +148,7 @@ export default function CodeReviewPage() {
         result = data.report;
       }
       setReport(result);
+      setFileFilter('all');
       setSelectedId(result.findings[0]?.id ?? null);
       setRecentReports((prev) => {
         const next = [result, ...prev.filter((r) => r.id !== result.id)].slice(0, 6);
@@ -170,9 +172,10 @@ export default function CodeReviewPage() {
     return report.findings.filter((f) => {
       if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
       if (catFilter !== 'all' && f.category !== catFilter) return false;
+      if (fileFilter !== 'all' && f.filePath !== fileFilter) return false;
       return true;
     });
-  }, [report, sevFilter, catFilter]);
+  }, [report, sevFilter, catFilter, fileFilter]);
 
   const patchCount = useMemo(
     () => report?.findings.filter((f) => Boolean(f.unifiedDiff)).length ?? 0,
@@ -422,7 +425,7 @@ export default function CodeReviewPage() {
         ) : mode === 'github' ? (
           <div className="space-y-2">
             <Label htmlFor="cr-gh-input" className="text-xs font-medium">
-              Public GitHub Repo, Subfolder, or File URL (strictly github.com · max 20 files per pass)
+              Public GitHub Repo, Branch, PR, Subfolder, or File URL (single-request tarball · up to 250 source files)
             </Label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -430,7 +433,7 @@ export default function CodeReviewPage() {
                 type="url"
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo or .../blob/main/src/app.tsx"
+                placeholder="https://github.com/owner/repo, .../pull/42, or .../tree/branch/src"
                 className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm text-foreground outline-hidden focus:border-ring"
               />
               <Button
@@ -439,9 +442,12 @@ export default function CodeReviewPage() {
                 onClick={runReview}
                 className="h-10 bg-primary px-5 text-primary-foreground"
               >
-                <Play className="size-4" /> {running ? 'Reviewing...' : 'Review GitHub Repo'}
+                <Play className="size-4" /> {running ? 'Downloading tarball & analyzing...' : 'Review GitHub Repo'}
               </Button>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Zero manual download needed — streams <span className="font-mono">codeload.github.com</span> <span className="font-mono">.tar.gz</span> in memory with zip-bomb &amp; path-traversal protection. Supports <span className="font-mono">/tree/</span>, <span className="font-mono">/blob/</span>, <span className="font-mono">/commit/</span>, and <span className="font-mono">/pull/&lt;n&gt;</span>.
+            </p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -517,6 +523,136 @@ export default function CodeReviewPage() {
       {/* Review Report Output */}
       {report && (
         <div className="space-y-5">
+          {report.roastSummary && (
+            <div className="rounded-xl border border-border bg-card p-4 shadow-soft space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full bg-foreground px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-background">
+                      Probe Verdict
+                    </span>
+                    {report.coverage && (
+                      <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] text-foreground">
+                        {report.coverage.sourceMode === 'github_tarball'
+                          ? 'GitHub Tarball'
+                          : report.coverage.sourceMode === 'github_pr'
+                            ? 'GitHub PR Diff'
+                            : report.coverage.sourceMode === 'github_blob'
+                              ? 'GitHub Blob'
+                              : report.coverage.sourceMode === 'local'
+                                ? 'Local Disk'
+                                : 'Snippet'}{' '}
+                        · {report.coverage.filesScanned}/{report.coverage.totalFilesSeen} seen
+                        {report.coverage.skippedSensitiveFiles > 0
+                          ? ` · ${report.coverage.skippedSensitiveFiles} secret file(s) skipped`
+                          : ''}
+                        {report.coverage.truncated ? ' · truncated' : ''}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[13px] font-medium leading-relaxed text-foreground">
+                    {report.roastSummary}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const brief = [
+                      `# Probe Roast — ${report.targetName} (${report.overallScore}/100)`,
+                      `> ${report.roastSummary}`,
+                      report.scoreCapApplied ? `\n**Cap:** ${report.scoreCapApplied}` : '',
+                      report.coverage
+                        ? `\n**Coverage:** ${report.coverage.sourceMode} — ${report.coverage.filesScanned} source files scanned (${report.coverage.totalFilesSeen} seen)`
+                        : '',
+                      report.hotspots?.length
+                        ? `\n**Top Hotspots:** ${report.hotspots.map((h) => `\`${h.filePath}\` (${h.critical}C/${h.warning}W/${h.polish}P)`).join(', ')}`
+                        : '',
+                      `\n**Top Findings:**`,
+                      ...report.findings.slice(0, 10).map((f) => `- [${f.severity.toUpperCase()}] \`${f.filePath}:${f.line}\` — ${f.title}`),
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+                    void navigator.clipboard.writeText(brief);
+                    toast.success('Copied shareable Roast Brief');
+                  }}
+                  className="h-8 shrink-0 text-xs"
+                >
+                  <ClipboardCopy className="size-3.5" /> Copy Roast Brief
+                </Button>
+              </div>
+
+              {report.complexity && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/70 pt-2.5 font-mono text-[11px] text-muted-foreground">
+                  <span>{report.complexity.functionsAnalyzed} fns analyzed</span>
+                  <span>
+                    Max CC:{' '}
+                    <strong className={report.complexity.maxCyclomaticComplexity > 22 ? 'text-warning' : 'text-foreground'}>
+                      {report.complexity.maxCyclomaticComplexity}
+                    </strong>
+                  </span>
+                  <span>
+                    Longest fn:{' '}
+                    <strong className="text-foreground">{report.complexity.maxFunctionLines}L</strong>
+                  </span>
+                  <span>
+                    <code className="text-foreground">any</code>: {report.complexity.anyCount}
+                  </span>
+                  <span>
+                    Cycles:{' '}
+                    <strong className={(report.circularDependencies?.length ?? 0) > 0 ? 'text-warning' : 'text-foreground'}>
+                      {report.circularDependencies?.length ?? 0}
+                    </strong>
+                  </span>
+                  <span>
+                    Duplicates: <strong className="text-foreground">{report.duplicateBlocks?.length ?? 0}</strong>
+                  </span>
+                </div>
+              )}
+
+              {(report.hotspots?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+                    Hotspots:
+                  </span>
+                  {fileFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setFileFilter('all')}
+                      className="cursor-pointer rounded-full border border-primary bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary"
+                    >
+                      Clear filter ×
+                    </button>
+                  )}
+                  {report.hotspots.map((h) => {
+                    const active = fileFilter === h.filePath;
+                    const shortName = h.filePath.split('/').slice(-2).join('/');
+                    return (
+                      <button
+                        key={h.filePath}
+                        type="button"
+                        onClick={() => setFileFilter(active ? 'all' : h.filePath)}
+                        title={`Filter findings to ${h.filePath}`}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors',
+                          active
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border bg-secondary/70 text-foreground hover:bg-secondary'
+                        )}
+                      >
+                        <span>{shortName}</span>
+                        <span className="text-muted-foreground">
+                          {h.critical > 0 ? `${h.critical}C ` : ''}
+                          {h.warning > 0 ? `${h.warning}W` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {report.scoreCapApplied && (
             <div className="flex items-center gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive">
               <ShieldAlert className="size-4 shrink-0" />
@@ -645,8 +781,16 @@ export default function CodeReviewPage() {
                   return (
                     <React.Fragment key={lineNo}>
                       <div
+                        role={lineIssues.length > 0 ? 'button' : undefined}
+                        tabIndex={lineIssues.length > 0 ? 0 : undefined}
                         onClick={() => {
                           if (lineIssues[0]) setSelectedId(lineIssues[0].id);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && lineIssues[0]) {
+                            e.preventDefault();
+                            setSelectedId(lineIssues[0].id);
+                          }
                         }}
                         className={cn(
                           'flex items-start gap-3 rounded px-2 py-0.5 transition-colors',

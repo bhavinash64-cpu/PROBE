@@ -367,3 +367,26 @@
   - `tsc --noEmit --incremental false` (`@probe/web`), `tsc --noEmit` (`@probe/desktop`), `next build` (**all routes, 24/24 static**), and **38/38** Vitest tests passed.
   - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (**`88,988,649` bytes**, `2026-12-21 18:50:49`, `dist/main.cjs` `239.5kb`).
   - Verified live in headless Chromium across `/auth`, `/app` (Web URL & Code Review), sidebar collapse (`240px ↔ 56px`), Light & Dark themes, `Sign out → /auth → Sign up ("Bhavinash")`, `390×844` mobile drawer spacing & single-row Code Review tabs (zero horizontal overflow), deduplicated `Recents` scores, and **0** console errors.
+
+### Reviewer v2: Real TypeScript AST, Single-Request GitHub Tarball, Cross-File Graph & Brutal Verdict UI (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Whole-Repo GitHub Tarball Streamer (`packages/reviewer/src/github.ts`):**
+  - Replaced the old 16-file GitHub REST tree cap with an in-memory pure Node.js POSIX USTAR / PAX / GNU LongLink `.tar.gz` extractor fetching `codeload.github.com/{owner}/{repo}/tar.gz/{ref}` in **1 HTTP request** (zero manual downloads, zero new npm deps, up to **250 source files**).
+  - Supports `/tree/` (including slash-containing branch resolution), `/blob/`, `/commit/<sha>`, and `/pull/<n>` PR diff scoping, with strict `25 MB` compressed / `60 MB` decompressed zip-bomb limits, path-traversal (`..`) rejection, symlink/binary skipping, and `.env*` secret exclusion.
+  - Verified live against `https://github.com/bhavinash64-cpu/PROBE`: `sourceMode: github_tarball`, **`128 / 214` files scanned** (`truncated: false`, `1` secret template skipped, `59` findings, `53/100`).
+- **True TypeScript Compiler API AST Engine (`packages/reviewer/src/ast-analyzer.ts`, `types.ts`):**
+  - Promoted `typescript` to `@probe/reviewer` runtime `dependencies` so AST analysis runs identically in Web, CLI, and standalone Windows Desktop `.exe` (`dist/main.cjs 9.8mb`).
+  - Added 30+ AST-accurate checks (exact line/column, zero comment/string false positives, multi-line JSX/catch/fetch support): hardcoded secrets (Stripe/OpenRouter/NVIDIA/GitHub/AWS/Slack/Google/Postgres/PEM), client `process.env`, XSS/eval, SQL interpolation, command injection, open redirect, ReDoS regexes, prototype pollution, TLS disabled, weak hash, multi-line empty `catch {}`, React Rules of Hooks violations, `useEffect` listener/timer leaks, unguarded `JSON.parse`, `parseInt` radix, `if (x = y)`, duplicate `switch` cases, loose equality, SSR storage ancestor check (fixing the old `indexOf` bug), multi-line `<img alt>`, icon-only `<button>` labels, clickable `<div>`, giant functions, high cyclomatic complexity, deep nesting, and `@ts-ignore`/`any` tracking.
+- **Cross-File Graph & Verdict Engine (`packages/reviewer/src/cross-file.ts`):**
+  - Added DFS circular import cycle detector (ignoring runtime-erased `import type`), normalized 8-line duplicate block fingerprinting, Top 5 Hotspot ranking, complexity metrics, and honest evidence-backed `roastSummary`.
+- **Self-Roast Real Bugs Fixed on Probe Monorepo (`134` files, `1,397` functions, `~1s`):**
+  - Fixed real unguarded `JSON.parse(line)` in `apps/web/src/lib/server/live-runner.ts:159`.
+  - Fixed real non-semantic clickable `<div>` in `apps/web/src/app/app/code-review/page.tsx:647` (added `role="button"`, `tabIndex`, `Enter`/`Space` keyboard handler).
+  - Fixed stale `npx @probe/cli review .` error copy in `apps/web/src/app/api/code-review/route.ts:98`.
+  - Fixed `@ts-ignore` self-match false positive in `ast-analyzer.ts` and `import type` false cycle in `cross-file.ts` (`cycles: 1 → 0`, `tsIgnore: 3 → 1`, `rel-unguarded-json-parse: 1 → 0`, `a11y-clickable-div: 1 → 0`).
+- **UI Upgrades (`apps/web/src/app/app/code-review/page.tsx`, `apps/web/src/app/app/new-scan/page.tsx`, `apps/web/src/app/api/runs/route.ts`):**
+  - Added **Probe Verdict** Roast Card, honest **Coverage Badge** (`GitHub Tarball` / `GitHub PR Diff` / `Local Disk` / `Snippet`), **Complexity Strip**, clickable **Hotspot Filter Pills**, **`Copy Roast Brief`**, and whole-repo default URL (`https://github.com/bhavinash64-cpu/PROBE`).
+  - Raised `POST /api/runs` limits (`maxPages` `25`, `maxActions` `120`) and added **`Quick (~45s)` | `Standard (~2m)` | `Deep Soak (5–10m)`** depth presets in `/app/new-scan`.
+- **Verified Green & Visually Checked:**
+  - **40/40** Vitest tests passed (`@probe/reviewer` 7/7 including real `.tar.gz` extraction, traversal blocking, AST traps, and cycle detection), `@probe/web` `tsc --noEmit --incremental false`, `next build` (`24/24` static + dynamic routes).
+  - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (**`92,934,372` bytes**, `2026-12-21 19:12:31`, bundling full TS AST engine).
+  - Live Chromium QA (`http://localhost:3000`, **0** console errors): verified `/app/code-review` (`109/123 seen`, `65/100`, `1,037 fns`, `Max CC: 75`, clickable Hotspot filtering `43 → 5`) and `/app/new-scan` `Deep Soak (5–10m)` (`20` pages / `100` clicks).
