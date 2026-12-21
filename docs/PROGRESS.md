@@ -423,3 +423,11 @@
   - Added a 15-second in-memory response cache to `GET /api/health` (eliminating the `1,628ms` Neon round-trip flagged by Probe's own self-audit).
   - Added `X-Probe-RateLimit: 20/min` & `X-Probe-Plan` headers plus optional opt-in `PROBE_ENFORCE_QUOTA=1` + `PROBE_MONTHLY_RUN_LIMIT` enforcement in `POST /api/runs`.
 - **Verification note:** Skipped Vitest/browser test runs per user request; verified strictly via `@probe/web` `tsc --noEmit --incremental false` and `next build`.
+
+### Runner DOM Probes Extraction & r2 Settings Completion (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Engine Modularization (`packages/runner/src/dom-probes.ts`, `packages/runner/src/scanner.ts`):** Extracted `waitForDomStability`, `syncSwarmCursorsDom`, `removeBotCursor`, `captureFrame`, `inspectViewportDom`, and `runDeepDomAudit` out of `scanner.ts` (`-245` lines, zero behavior change, cleaner engine architecture).
+- **Remaining r2 Settings Tabs (`apps/web/src/lib/probe/preferences.ts`, `apps/web/src/app/app/settings/page.tsx`):**
+  - Added **`Devices & CLI`** tab (detects live `Desktop v0.1.0` vs `Web` runtime, links to CLI pairing, references `Probe-Setup-0.1.0.exe`).
+  - Added **`Features`** tab (`Live bug toast notifications`, `Probe Verdict roast summary`, `Generate unified .patch diffs`, `Keyboard shortcut hints` persisted in `localStorage`).
+  - Added **`Check again`** refresh action inside **`AI engines`** wired to cached `GET /api/health`.
+- **Verification note:** Skipped Vitest/browser tests per user instruction.

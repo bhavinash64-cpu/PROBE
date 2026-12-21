@@ -1,0 +1,269 @@
+import type { Page } from 'playwright';
+import type { OverlapRecord, SwarmCursorPoint, ViewportMetrics } from './types.js';
+
+export async function waitForDomStability(
+  page: Page,
+  quietMs = 450,
+  maxWaitMs = 3_000
+): Promise<void> {
+  await page
+    .evaluate(
+      ({ quiet, max }) =>
+        new Promise<void>((resolve) => {
+          let timer: ReturnType<typeof setTimeout>;
+          const hard = setTimeout(() => {
+            observer.disconnect();
+            resolve();
+          }, max);
+          const reset = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+              clearTimeout(hard);
+              observer.disconnect();
+              resolve();
+            }, quiet);
+          };
+          const observer = new MutationObserver(reset);
+          if (document.documentElement) {
+            observer.observe(document.documentElement, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+            });
+          }
+          reset();
+        }),
+      { quiet: quietMs, max: maxWaitMs }
+    )
+    .catch(() => {});
+}
+
+export async function syncSwarmCursorsDom(
+  page: Page,
+  cursors: SwarmCursorPoint[]
+): Promise<void> {
+  await page
+    .evaluate((points) => {
+      let layer = document.getElementById('__probe_swarm_cursors__');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = '__probe_swarm_cursors__';
+        layer.setAttribute('aria-hidden', 'true');
+        layer.style.cssText =
+          'position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden;';
+        document.documentElement.appendChild(layer);
+      }
+      for (const p of points) {
+        const id = `__probe_cursor_${p.agentId}__`;
+        let node = document.getElementById(id);
+        if (!node) {
+          node = document.createElement('div');
+          node.id = id;
+          node.style.cssText =
+            'position:fixed;left:0;top:0;pointer-events:none;transition:transform 220ms cubic-bezier(0.22,1,0.36,1);will-change:transform;';
+          node.innerHTML = `
+            <div data-role="ring" style="position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:999px;opacity:0;transform:scale(0.5);transition:all 180ms ease;"></div>
+            <svg width="20" height="20" viewBox="0 0 24 24" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));display:block;">
+              <path d="M3 2l7.2 19.2 2.9-7.9 7.9-2.9L3 2z" fill="${p.color}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <div data-role="tag" style="position:absolute;left:16px;top:14px;background:${p.color};color:#0B0F17;font:700 10px/1 ui-monospace,monospace;padding:3px 6px;border-radius:6px;white-space:nowrap;border:1.5px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.28);"></div>
+          `;
+          layer.appendChild(node);
+        }
+        node.style.transform = `translate3d(${Math.round(p.x)}px, ${Math.round(p.y)}px, 0)`;
+        const ring = node.querySelector('[data-role="ring"]') as HTMLDivElement | null;
+        if (ring) {
+          if (p.alert) {
+            ring.style.border = '2.5px solid #F43F5E';
+            ring.style.background = 'rgba(244,63,94,0.26)';
+            ring.style.opacity = '1';
+            ring.style.transform = 'scale(1.45)';
+          } else if (p.clicking) {
+            ring.style.border = `2px solid ${p.color}`;
+            ring.style.background = `${p.color}40`;
+            ring.style.opacity = '1';
+            ring.style.transform = 'scale(1.35)';
+          } else {
+            ring.style.opacity = '0';
+            ring.style.transform = 'scale(0.6)';
+          }
+        }
+        const tag = node.querySelector('[data-role="tag"]') as HTMLDivElement | null;
+        if (tag) {
+          const textColor =
+            p.agentId === 'clicker' || p.agentId === 'forms' || p.agentId === 'layout'
+              ? '#0B0F17'
+              : '#FFFFFF';
+          tag.style.color = textColor;
+          tag.textContent = `${p.label}${p.action ? ` · ${p.action.slice(0, 22)}` : ''}`;
+        }
+      }
+    }, cursors)
+    .catch(() => {});
+}
+
+export async function removeBotCursor(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      document.getElementById('__probe_swarm_cursors__')?.remove();
+    })
+    .catch(() => {});
+}
+
+export async function captureFrame(page: Page, quality = 56): Promise<string | undefined> {
+  try {
+    const buf = await page.screenshot({ fullPage: false, type: 'jpeg', quality });
+    return buf.toString('base64');
+  } catch {
+    return undefined;
+  }
+}
+
+export async function inspectViewportDom(
+  page: Page,
+  vpName: ViewportMetrics['viewport'],
+  currentUrl: string
+): Promise<{
+  metrics: Omit<ViewportMetrics, 'viewport' | 'width' | 'height' | 'screenshotBase64'>;
+  overlaps: OverlapRecord[];
+}> {
+  return page.evaluate(
+    ({ viewport, pageUrl }) => {
+      const scrollWidth = document.documentElement.scrollWidth;
+      const overflowX = Math.max(0, scrollWidth - window.innerWidth);
+      const brokenImages = Array.from(document.querySelectorAll('img'))
+        .filter((img) => img.complete && img.naturalWidth === 0)
+        .map((img) => img.getAttribute('src') ?? '(empty src)');
+      const smallTapTargets =
+        window.innerWidth <= 768
+          ? Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
+            }).length
+          : 0;
+      const clippedElements = Array.from(
+        document.querySelectorAll('p, span, a, button, h1, h2, h3, h4, td, th, li, label')
+      )
+        .slice(0, 180)
+        .filter((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+          if (style.textOverflow === 'ellipsis') return false;
+          if (style.overflowX !== 'hidden' && style.overflow !== 'hidden') return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 12) return false;
+          return el.scrollWidth > el.clientWidth + 8;
+        }).length;
+
+      // Detect overlapping interactive controls using per-line client rects so multi-line wrapped inline links are not falsely flagged
+      const interactive = Array.from(
+        document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')
+      )
+        .filter((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)
+            return false;
+          const r = el.getBoundingClientRect();
+          return r.width >= 10 && r.height >= 10 && r.bottom > 0 && r.top < window.innerHeight;
+        })
+        .slice(0, 60)
+        .map((el) => {
+          const rects = Array.from(el.getClientRects()).filter(
+            (r) => r.width >= 4 && r.height >= 4 && r.bottom > 0 && r.top < window.innerHeight
+          );
+          return {
+            el,
+            rects: rects.length > 0 ? rects : [el.getBoundingClientRect()],
+            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
+          };
+        });
+
+      const overlaps: OverlapRecord[] = [];
+      for (let i = 0; i < interactive.length && overlaps.length < 5; i++) {
+        const a = interactive[i]!;
+        for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
+          const b = interactive[j]!;
+          if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+          let foundOverlap = false;
+          for (const ra of a.rects) {
+            if (foundOverlap) break;
+            for (const rb of b.rects) {
+              const ix = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
+              const iy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
+              const interArea = ix * iy;
+              if (interArea <= 0) continue;
+              const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
+              if (minArea > 0 && interArea / minArea > 0.35) {
+                foundOverlap = true;
+                break;
+              }
+            }
+          }
+          if (foundOverlap) {
+            overlaps.push({
+              firstLabel: a.label,
+              secondLabel: b.label,
+              url: pageUrl,
+              viewport,
+            });
+          }
+        }
+      }
+
+      return {
+        metrics: { scrollWidth, overflowX, clippedElements, brokenImages, smallTapTargets },
+        overlaps,
+      };
+    },
+    { viewport: vpName, pageUrl: currentUrl }
+  );
+}
+
+export async function runDeepDomAudit(page: Page): Promise<{
+  unlabeled: number;
+  dupIds: number;
+  missingMain: boolean;
+  spinners: number;
+}> {
+  return page
+    .evaluate(() => {
+      const fields = Array.from(document.querySelectorAll('input, select, textarea'));
+      let unlabeled = 0;
+      for (const el of fields) {
+        const tag = el.tagName.toLowerCase();
+        const type = (el.getAttribute('type') ?? '').toLowerCase();
+        if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const id = el.getAttribute('id');
+        const hasForLabel = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+        const wrapped = Boolean(el.closest('label'));
+        const aria = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby');
+        if (!hasForLabel && !wrapped && !aria && (tag === 'input' || tag === 'select' || tag === 'textarea')) {
+          unlabeled++;
+        }
+      }
+
+      const idCounts = new Map<string, number>();
+      for (const node of Array.from(document.querySelectorAll('[id]'))) {
+        const val = node.getAttribute('id')?.trim();
+        if (!val || val.startsWith('__probe_')) continue;
+        idCounts.set(val, (idCounts.get(val) ?? 0) + 1);
+      }
+      let dupIds = 0;
+      for (const c of idCounts.values()) {
+        if (c > 1) dupIds++;
+      }
+
+      const hasMain = Boolean(document.querySelector('main, [role="main"]'));
+      const spinners = Array.from(
+        document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')
+      ).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }).length;
+
+      return { unlabeled, dupIds, missingMain: !hasMain, spinners };
+    })
+    .catch(() => ({ unlabeled: 0, dupIds: 0, missingMain: false, spinners: 0 }));
+}

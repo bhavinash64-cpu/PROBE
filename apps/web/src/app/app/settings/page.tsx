@@ -14,9 +14,11 @@ import {
   LogOut,
   Monitor,
   Moon,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import { toast } from 'sonner';
 import { useTheme, type Theme } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import '@/lib/probe/desktop-bridge';
 import {
   computeWorkspaceUsage,
   getPlanSpec,
@@ -39,14 +42,26 @@ import {
 import { clearOperatorSession, useOperatorSession } from '@/lib/probe/session';
 import { cn } from '@/lib/utils';
 
-type TabId = 'workspace' | 'ai' | 'spending' | 'billing' | 'appearance' | 'privacy' | 'account' | 'export';
+type TabId =
+  | 'workspace'
+  | 'devices'
+  | 'ai'
+  | 'features'
+  | 'spending'
+  | 'billing'
+  | 'appearance'
+  | 'privacy'
+  | 'account'
+  | 'export';
 
 const TABS: Array<{ id: TabId; label: string; desc: string; icon: typeof Laptop }> = [
   { id: 'workspace', label: 'General', desc: 'Workspace status, database connection, and defaults.', icon: Laptop },
+  { id: 'devices', label: 'Devices & CLI', desc: 'Desktop app runtime, local CLI pairing, and connected hosts.', icon: Monitor },
   { id: 'ai', label: 'AI engines', desc: 'NVIDIA NIM & OpenRouter vision routing.', icon: Sparkles },
+  { id: 'features', label: 'Features', desc: 'Optional live alerts, roast cards, diffs, and keyboard hints.', icon: SlidersHorizontal },
   { id: 'spending', label: 'Spending & usage', desc: 'Real compute, tokens, and monthly quota meters.', icon: Gauge },
   { id: 'billing', label: 'Plan & billing', desc: 'Active tier, upgrade preview, and rate limits.', icon: CreditCard },
-  { id: 'appearance', label: 'Appearance', desc: 'Light, dark, and system themes.', icon: Monitor },
+  { id: 'appearance', label: 'Appearance', desc: 'Light, dark, and system themes.', icon: Sun },
   { id: 'privacy', label: 'Privacy & safety', desc: 'Safe Mode guards, secret redaction, and retention.', icon: ShieldCheck },
   { id: 'account', label: 'Account', desc: 'Active operator profile, usage, and session control.', icon: KeyRound },
   { id: 'export', label: 'Data & export', desc: 'Download portable JSON & CSV workspace bundles.', icon: Download },
@@ -67,7 +82,8 @@ function SettingsInner() {
   const [query, setQuery] = useState('');
   const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
   const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
-  const { data: health = null } = useWorkspaceHealth();
+  const { data: health = null, refetch: refetchHealth, isFetching: healthChecking } = useWorkspaceHealth();
+  const isDesktop = typeof window !== 'undefined' && Boolean(window.probeDesktop?.isDesktop);
   const activePlan = getPlanSpec(selectedTier);
   const usage = useMemo(
     () => computeWorkspaceUsage(runs, health, activePlan),
@@ -234,8 +250,102 @@ function SettingsInner() {
             </div>
           )}
 
+          {activeTab === 'devices' && (
+            <div className="divide-y divide-border/70 text-sm">
+              <div className="flex items-center justify-between gap-4 pb-4">
+                <div>
+                  <p className="font-medium text-foreground">This runtime</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isDesktop
+                      ? 'Probe Windows Desktop app (native IPC & offline AST engine ready)'
+                      : 'Web workspace running on your browser'}
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                  <span className="size-1.5 rounded-full bg-success" />
+                  {isDesktop ? 'Desktop v0.1.0' : 'Web'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div>
+                  <p className="font-medium text-foreground">Local CLI &amp; device pairing</p>
+                  <p className="text-xs text-muted-foreground">
+                    Audit <code className="font-mono text-[11px]">localhost:3000</code> behind firewalls with zero tunnels and optional repo mapping.
+                  </p>
+                </div>
+                <Link
+                  href="/app/cli"
+                  className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+                >
+                  Open CLI setup
+                </Link>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div>
+                  <p className="font-medium text-foreground">Standalone Desktop app</p>
+                  <p className="text-xs text-muted-foreground">
+                    Installer built at <code className="font-mono text-[11px]">apps/desktop/dist-win/Probe-Setup-0.1.0.exe</code>.
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-muted-foreground">x64 NSIS</span>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'features' && (
+            <div className="divide-y divide-border/70 text-sm">
+              {[
+                {
+                  key: 'liveBugToasts' as const,
+                  title: 'Live bug toast notifications',
+                  desc: 'Pop compact alerts when one of the 6 swarm bots hits a crash or dead button.',
+                },
+                {
+                  key: 'autoExpandRoast' as const,
+                  title: 'Probe Verdict roast summary',
+                  desc: 'Display the blunt evidence-backed roast headline and top hotspot pills in Code Review.',
+                },
+                {
+                  key: 'includeUnifiedDiffs' as const,
+                  title: 'Generate unified .patch diffs',
+                  desc: 'Attach downloadable unified diff fixes whenever deterministic AST patches are safe.',
+                },
+                {
+                  key: 'showShortcutHints' as const,
+                  title: 'Keyboard shortcut hints',
+                  desc: 'Show inline key hints (Ctrl+K, [, J/K/X/C, Space, N) across the workspace.',
+                },
+              ].map((item) => (
+                <div key={item.key} className="flex items-center justify-between gap-4 py-3.5 first:pt-0">
+                  <div>
+                    <p className="font-medium text-foreground">{item.title}</p>
+                    <p className="text-xs text-muted-foreground">{item.desc}</p>
+                  </div>
+                  <Switch
+                    checked={prefs[item.key]}
+                    onCheckedChange={(v) => updatePref(item.key, v, `Updated ${item.title.toLowerCase()}`)}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
           {activeTab === 'ai' && (
             <div className="divide-y divide-border/70 text-sm">
+              <div className="flex items-center justify-between gap-4 pb-3">
+                <span className="text-xs font-medium text-muted-foreground">Configured providers</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void refetchHealth();
+                    toast.success('Refreshed provider readiness');
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-[11px] font-medium text-foreground hover:bg-secondary transition-colors"
+                >
+                  <RefreshCw className={cn('size-3', healthChecking && 'animate-spin')} />
+                  Check again
+                </button>
+              </div>
               <div className="flex items-center justify-between gap-4 py-3.5 first:pt-0">
                 <div>
                   <p className="font-medium text-foreground">NVIDIA NIM Vision</p>
