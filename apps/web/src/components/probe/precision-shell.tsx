@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Command as CommandIcon,
+  CreditCard,
   FileCode2,
   FolderKanban,
   Globe,
@@ -66,6 +67,11 @@ import {
   useWorkspaceProjects,
   useWorkspaceRuns,
 } from '@/lib/probe/queries';
+import {
+  computeWorkspaceUsage,
+  getPlanSpec,
+  useSelectedPlan,
+} from '@/lib/probe/plans';
 import {
   clearOperatorSession,
   useOperatorSession,
@@ -141,6 +147,13 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     match: (p) => p.startsWith('/app/projects'),
   },
   {
+    href: '/app/billing',
+    label: 'Plan & billing',
+    icon: CreditCard,
+    shortcut: 'G B',
+    match: (p) => p.startsWith('/app/billing'),
+  },
+  {
     href: '/app/settings',
     label: 'Settings',
     icon: Settings,
@@ -210,6 +223,7 @@ function getRouteLabel(pathname: string): string {
   }
   if (pathname.startsWith('/app/code-review')) return 'Code Review';
   if (pathname.startsWith('/app/cli')) return 'CLI & Local';
+  if (pathname.startsWith('/app/billing')) return 'Plan & billing';
   if (pathname.startsWith('/app/settings')) return 'Settings';
   return 'Probe';
 }
@@ -220,6 +234,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { theme, resolved, setTheme } = useTheme();
   const [session, sessionReady] = useOperatorSession();
+  const [selectedTier] = useSelectedPlan();
   const { pinned, togglePin, isPinned } = usePinnedSites();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -232,6 +247,11 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
   const { data: health = null } = useWorkspaceHealth();
+  const activePlan = getPlanSpec(selectedTier);
+  const usageStats = useMemo(
+    () => computeWorkspaceUsage(runs, health, activePlan),
+    [runs, health, activePlan]
+  );
 
   const isHomeCanvas = pathname === '/app';
   const currentHomeMode =
@@ -640,6 +660,38 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
+              <DropdownMenuItem
+                onSelect={() => router.push('/app/billing')}
+                className="flex-col items-stretch gap-1.5 py-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <CreditCard className="size-3.5" />
+                    <span>Plan &amp; billing</span>
+                  </span>
+                  <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground">
+                    {activePlan.name}
+                  </span>
+                </div>
+                <div className="space-y-1 pl-5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all',
+                        usageStats.highestPct >= 90
+                          ? 'bg-destructive'
+                          : usageStats.highestPct >= 70
+                            ? 'bg-warning'
+                            : 'bg-foreground'
+                      )}
+                      style={{ width: `${usageStats.highestPct}%` }}
+                    />
+                  </div>
+                  <p className="tabular font-mono text-[10px] text-muted-foreground">
+                    {usageStats.cloudRuns30d}/{activePlan.limits.cloudRunsPerMonth} cloud · {usageStats.highestPct}% used
+                  </p>
+                </div>
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => router.push('/app/settings')}>
                 <Settings className="size-3.5" /> Settings
               </DropdownMenuItem>

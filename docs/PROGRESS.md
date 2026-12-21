@@ -413,3 +413,13 @@
   - Rebuilt `@probe/schemas`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, `@probe/web` (`next build`, `24/24` static + dynamic routes), and `Probe-Setup-0.1.0.exe` (**`92,937,844` bytes**, `2026-12-21 19:28:44`).
   - **42/42** Vitest tests passed.
   - Real CLI scan uploaded to Neon PG (`/app/reports/cli_3299a0001711`, **`95/100`**); verified visually in headless Chromium (`0` console errors): **Deep Telemetry** (`Assertions: 29`, `JS Heap Δ: +0 MB`, `DOM Δ: +49`, `Broken links: 0`, `Polling storms: 0`, `Unlabeled inputs: 0`, `Dup IDs: 0`, `Stuck spinners: 0`) + refactored `/app/live` 6-agent grid.
+
+### r1/r2 Reference Audit, Pricing, Quotas, Spending & `/api/health` Cache (PR `feat/windows-desktop-and-code-review` — 2026-12-21)
+- **Visual Audit of `temp(reference) delete at last/r1` & `r2`:** Directly inspected `10424`–`10431` (`r1`) and `10440`, `10458`–`10468` (`r2`) — extracted the clean `Plan & billing` grouped card (`10459`), `Spending` hero metric + `Spend | Tokens | Runs` + `Export CSV` (`10465`), bottom profile `Plan & billing` entry (`10428`), and compact `% used` meter (`10440`).
+- **Central Plans & Real Metering (`apps/web/src/lib/probe/plans.ts`):** Defined `Free ($0)`, `Pro ($19/mo · $15 annual)`, and `Team ($49/mo · $39 annual)` matching `docs/PRD.md`, exact `SYSTEM_RATE_LIMITS` table, `useSelectedPlan()` preview toggle (honestly labeled preview — zero fake charges), and `computeWorkspaceUsage()` reading real Neon PG runs, compute seconds, and AI tokens.
+- **Dedicated `/app/billing` Page (`apps/web/src/app/app/billing/page.tsx`):** Added `Monthly | Annual (-21%)` toggle, live `Spend | Tokens | Runs` hero meter + `Export CSV`, 3 real quota progress bars (`Cloud browser runs`, `Local CLI runs`, `AI tokens`), provider/mode breakdown rows, 3-tier comparison cards, hard rate-limit/safety table, and concise FAQ.
+- **Settings & Shell Integration (`apps/web/src/app/app/settings/page.tsx`, `precision-shell.tsx`):** Added `Spending & usage` and `Plan & billing` tabs inside Settings, plus a `Plan & billing` row with live mini `% used` quota bar inside the bottom Operator Profile menu and `⌘K` Command Palette.
+- **Engine & Quota Performance (`apps/web/src/app/api/health/route.ts`, `apps/web/src/app/api/runs/route.ts`):**
+  - Added a 15-second in-memory response cache to `GET /api/health` (eliminating the `1,628ms` Neon round-trip flagged by Probe's own self-audit).
+  - Added `X-Probe-RateLimit: 20/min` & `X-Probe-Plan` headers plus optional opt-in `PROBE_ENFORCE_QUOTA=1` + `PROBE_MONTHLY_RUN_LIMIT` enforcement in `POST /api/runs`.
+- **Verification note:** Skipped Vitest/browser test runs per user request; verified strictly via `@probe/web` `tsc --noEmit --incremental false` and `next build`.

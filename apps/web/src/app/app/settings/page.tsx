@@ -1,11 +1,14 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   CheckCircle2,
+  ChevronRight,
+  CreditCard,
   Download,
+  Gauge,
   KeyRound,
   Laptop,
   LogOut,
@@ -22,6 +25,11 @@ import { toast } from 'sonner';
 import { useTheme, type Theme } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import {
+  computeWorkspaceUsage,
+  getPlanSpec,
+  useSelectedPlan,
+} from '@/lib/probe/plans';
 import { DEFAULT_PREFERENCES, usePreferences } from '@/lib/probe/preferences';
 import {
   useWorkspaceHealth,
@@ -31,11 +39,13 @@ import {
 import { clearOperatorSession, useOperatorSession } from '@/lib/probe/session';
 import { cn } from '@/lib/utils';
 
-type TabId = 'workspace' | 'ai' | 'appearance' | 'privacy' | 'account' | 'export';
+type TabId = 'workspace' | 'ai' | 'spending' | 'billing' | 'appearance' | 'privacy' | 'account' | 'export';
 
 const TABS: Array<{ id: TabId; label: string; desc: string; icon: typeof Laptop }> = [
   { id: 'workspace', label: 'General', desc: 'Workspace status, database connection, and defaults.', icon: Laptop },
   { id: 'ai', label: 'AI engines', desc: 'NVIDIA NIM & OpenRouter vision routing.', icon: Sparkles },
+  { id: 'spending', label: 'Spending & usage', desc: 'Real compute, tokens, and monthly quota meters.', icon: Gauge },
+  { id: 'billing', label: 'Plan & billing', desc: 'Active tier, upgrade preview, and rate limits.', icon: CreditCard },
   { id: 'appearance', label: 'Appearance', desc: 'Light, dark, and system themes.', icon: Monitor },
   { id: 'privacy', label: 'Privacy & safety', desc: 'Safe Mode guards, secret redaction, and retention.', icon: ShieldCheck },
   { id: 'account', label: 'Account', desc: 'Active operator profile, usage, and session control.', icon: KeyRound },
@@ -48,6 +58,7 @@ function SettingsInner() {
   const { theme, setTheme } = useTheme();
   const [prefs, setPrefs] = usePreferences();
   const [session] = useOperatorSession();
+  const [selectedTier] = useSelectedPlan();
 
   const rawTab = (searchParams?.get('tab') ?? 'workspace') as TabId;
   const activeTab: TabId = TABS.some((t) => t.id === rawTab) ? rawTab : 'workspace';
@@ -57,6 +68,11 @@ function SettingsInner() {
   const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
   const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
   const { data: health = null } = useWorkspaceHealth();
+  const activePlan = getPlanSpec(selectedTier);
+  const usage = useMemo(
+    () => computeWorkspaceUsage(runs, health, activePlan),
+    [runs, health, activePlan]
+  );
   const loading = pLoading || rLoading;
   const [exporting, setExporting] = useState(false);
 
@@ -288,6 +304,93 @@ function SettingsInner() {
                   checked={prefs.aiSuggestions}
                   onCheckedChange={(v) => updatePref('aiSuggestions', v, 'Updated default AI critic toggle')}
                 />
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'spending' && (
+            <div className="space-y-5 text-sm">
+              <div>
+                <p className="text-xs text-muted-foreground">Total estimated spend (last 30 days)</p>
+                <p className="tabular mt-1 text-[34px] font-semibold tracking-tight text-foreground">
+                  ${usage.estimatedCostUsd.toFixed(2)}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {usage.totalRuns30d} runs · {usage.totalTokens.toLocaleString()} tokens · {usage.totalComputeSec}s compute
+                </p>
+              </div>
+              <div className="space-y-3 border-t border-border/70 pt-4">
+                {[
+                  { label: 'Cloud browser runs', value: `${usage.cloudRuns30d} / ${activePlan.limits.cloudRunsPerMonth}`, pct: usage.cloudPct },
+                  { label: 'Local CLI runs', value: `${usage.cliRuns30d} / ${activePlan.limits.cliRunsPerMonth === 'unlimited' ? '∞' : activePlan.limits.cliRunsPerMonth}`, pct: usage.cliPct },
+                  { label: 'AI vision & code tokens', value: `${usage.totalTokens.toLocaleString()} / ${(activePlan.limits.aiTokensPerMonth / 1000).toLocaleString()}k`, pct: usage.tokenPct },
+                ].map((m) => (
+                  <div key={m.label} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">{m.label}</span>
+                      <span className="tabular font-mono text-[11px] text-muted-foreground">{m.value}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all',
+                          m.pct >= 90 ? 'bg-destructive' : m.pct >= 70 ? 'bg-warning' : 'bg-foreground'
+                        )}
+                        style={{ width: `${m.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between border-t border-border/70 pt-4">
+                <span className="text-xs text-muted-foreground">Cycle resets {usage.resetDateLabel}</span>
+                <Link href="/app/billing" className="text-xs font-medium text-primary hover:underline">
+                  Full usage &amp; CSV export →
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'billing' && (
+            <div className="divide-y divide-border/70 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-4 pb-4">
+                <div>
+                  <p className="font-medium text-foreground">
+                    {activePlan.name} plan{' '}
+                    <span className="ml-1 rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                      Preview
+                    </span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {activePlan.tagline}
+                  </p>
+                </div>
+                <Link
+                  href="/app/billing"
+                  className="inline-flex h-8 items-center rounded-full bg-foreground px-4 text-xs font-medium text-background hover:opacity-90 transition-opacity"
+                >
+                  {activePlan.id === 'free' ? 'Upgrade plan' : 'Manage plan'}
+                </Link>
+              </div>
+              <Link
+                href="/app/billing"
+                className="flex items-center justify-between py-3.5 hover:text-primary transition-colors"
+              >
+                <span className="font-medium text-foreground">Compare plans (Free · Pro $19 · Team $49)</span>
+                <ChevronRight className="size-4 text-muted-foreground" />
+              </Link>
+              <Link
+                href="/auth"
+                className="flex items-center justify-between py-3.5 hover:text-primary transition-colors"
+              >
+                <span className="font-medium text-foreground">Already have a plan? Switch account</span>
+                <ChevronRight className="size-4 text-muted-foreground" />
+              </Link>
+              <div className="flex items-center justify-between py-3.5">
+                <span className="font-medium text-foreground">This workspace spent</span>
+                <span className="tabular font-mono text-xs text-muted-foreground">
+                  Estimated ${usage.estimatedCostUsd.toFixed(2)} (30d)
+                </span>
               </div>
             </div>
           )}

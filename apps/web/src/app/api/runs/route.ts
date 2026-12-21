@@ -62,6 +62,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: urlCheck.code, message: urlCheck.message }, { status: 400 });
   }
 
+  // Optional soft quota gate for hosted multi-tenant deployments (off by default locally)
+  const monthlyLimit = Number(process.env.PROBE_MONTHLY_RUN_LIMIT ?? '0');
+  if (process.env.PROBE_ENFORCE_QUOTA === '1' && monthlyLimit > 0) {
+    const existing = await listAllRuns();
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recentCloud = existing.filter(
+      (r) => r.executionMode === 'safe_cloud' && Date.parse(r.startedAt) >= cutoff
+    ).length;
+    if (recentCloud >= monthlyLimit) {
+      return NextResponse.json(
+        {
+          error: 'QUOTA_EXCEEDED',
+          message: `Monthly cloud limit reached (${recentCloud}/${monthlyLimit}). Upgrade your plan at /app/billing or run Probe CLI locally.`,
+        },
+        { status: 429 }
+      );
+    }
+  }
+
   void purgeExpiredArtifacts().catch(() => {});
 
   const run = await createRun(urlCheck.url, parsed.data.executionMode);
@@ -77,6 +96,12 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json(
     { run, storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev' },
-    { status: 201 }
+    {
+      status: 201,
+      headers: {
+        'X-Probe-RateLimit': '20/min',
+        'X-Probe-Plan': process.env.PROBE_PLAN_TIER ?? 'free-beta',
+      },
+    }
   );
 }
