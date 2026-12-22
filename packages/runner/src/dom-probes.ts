@@ -233,6 +233,8 @@ export async function runDeepDomAudit(page: Page): Promise<{
   giantInlineSvgs: number;
   nonLazyBelowFoldImages: number;
   oversizedStickyHeaderPx: number;
+  outlineNoneControls: number;
+  blockingOverlayDetected: boolean;
 }> {
   return page
     .evaluate(() => {
@@ -336,6 +338,33 @@ export async function runDeepDomAudit(page: Page): Promise<{
         }
       }
 
+      // Detect oversized fixed/modal consent or promo overlay obscuring >40% of viewport
+      const blockingOverlayDetected = Array.from(
+        document.querySelectorAll('[role="dialog"], [aria-modal="true"], [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i]')
+      ).some((el) => {
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.5) return false;
+        if (st.position !== 'fixed' && st.position !== 'sticky') return false;
+        const r = el.getBoundingClientRect();
+        const areaRatio = (r.width * r.height) / Math.max(1, window.innerWidth * window.innerHeight);
+        return areaRatio > 0.28;
+      });
+
+      // Detect inline focus suppression (`outline: none` / `0px` with no visible ring on interactive buttons/links)
+      const outlineNoneControls = Array.from(
+        document.querySelectorAll('button, a[href], input')
+      )
+        .slice(0, 80)
+        .filter((el) => {
+          const st = window.getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden') return false;
+          const styleAttr = (el.getAttribute('style') ?? '').toLowerCase();
+          return (
+            /outline\s*:\s*(?:none|0(?:px)?)/i.test(styleAttr) &&
+            (!st.boxShadow || st.boxShadow === 'none')
+          );
+        }).length;
+
       return {
         unlabeled,
         dupIds,
@@ -350,6 +379,8 @@ export async function runDeepDomAudit(page: Page): Promise<{
         giantInlineSvgs,
         nonLazyBelowFoldImages,
         oversizedStickyHeaderPx,
+        outlineNoneControls,
+        blockingOverlayDetected,
       };
     })
     .catch(() => ({
@@ -366,5 +397,7 @@ export async function runDeepDomAudit(page: Page): Promise<{
       giantInlineSvgs: 0,
       nonLazyBelowFoldImages: 0,
       oversizedStickyHeaderPx: 0,
+      outlineNoneControls: 0,
+      blockingOverlayDetected: false,
     }));
 }

@@ -204,6 +204,9 @@ export interface DeepSoakMetrics {
   giantInlineSvgs?: number;
   nonLazyBelowFoldImages?: number;
   oversizedStickyHeaderPx?: number;
+  redirectHops?: number;
+  outlineNoneControls?: number;
+  blockingOverlayDetected?: boolean;
 }
 
 export interface RawScanEvidence {

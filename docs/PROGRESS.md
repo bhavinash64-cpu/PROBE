@@ -491,3 +491,24 @@
   - All 5 workspace packages (`@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`), `@probe/web` `tsc --noEmit --incremental false`, and `next build` (`25/25` routes, `/app/reports/[scanId]` `15.3 kB`) passed with zero errors.
   - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,960,337` bytes, `22-12-2026 18:43:58`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Core Engine Precision, Memory Hygiene & Grounded AI Critic Upgrade (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Scanner Accuracy & Memory Hygiene (`packages/runner/src/scanner.ts`, `packages/runner/src/dom-probes.ts`, `packages/runner/src/site-brain.ts`):**
+  - Switched `requestStart` from `Map<string, number>` to `WeakMap<object, number>` keyed by the exact Playwright `Request` instance (eliminating concurrent timestamp collisions and memory retention during Deep Soak runs).
+  - Filtered `net::ERR_BLOCKED_BY_CLIENT` so Probe's own SSRF/mutation firewall aborts no longer inflate false-positive network failure counts.
+  - Added exact HTTP `redirectHops` chain tracking on entry navigations (`>=3` hops flagged as Performance warning).
+  - Added `outlineNoneControls` (inline `outline: none` without shadow fallback — WCAG 2.4.7) and `blockingOverlayDetected` (fixed/modal cookie or promo overlay covering `>28%` viewport area).
+  - Added consent-wall recognition (`consent.youtube.com` / `consent.google.com`) and developer-platform classification (`github.com`, `gitlab.com`, `bitbucket.org`, `npmjs.com`) in `site-brain.ts`.
+- **Scoring Integrity & Schema (`packages/schemas/src/index.ts`, `packages/scoring/src/index.ts`):**
+  - Deduplicated `brokenImages` across all viewports (so 1 broken image across 3 viewports deducts `-10` once instead of `-30`).
+  - Capped `heavyAssets` polish deductions at `-15` total to prevent oversized media lists from distorting Performance scores.
+  - Added deterministic issues + `Copy Fix Prompt` for excessive `redirectHops`, `outlineNoneControls`, `blockingOverlayDetected`, and relative `og:image` URLs.
+- **Worker, Live-Runner & Grounded AI Critic (`packages/ai/src/index.ts`, `apps/worker/src/index.ts`, `apps/web/src/lib/server/live-runner.ts`):**
+  - Fixed `skipSecurity` default to `false` across `live-runner.ts` and `apps/worker/src/index.ts` (matching `api/runs/route.ts`).
+  - Freed `state.lastFrameBase64 = null` in `live-runner.ts` `finally` right after persisting artifacts, and capped `state.recentActions` at 60 entries.
+  - Passed `siteArchetype` and measured `visualSummary` (logo box/issues, H1/body px, low contrast, iOS zoom traps) from `apps/worker` into `analyzeScreenshotWithVision`, clamped worker `maxPages`/`maxActions` bounds, and added an HTTP `400` retry fallback stripping `response_format` for OpenRouter vision models.
+- **Report UI (`apps/web/src/app/app/reports/[scanId]/page.tsx`):** Surfaced `Redirects`, `No focus ring`, and `Blocking overlay` pills inside the Deep Telemetry strip.
+- **Rebuilt & Verified:**
+  - All 6 workspace packages (`@probe/schemas`, `@probe/runner`, `@probe/ai`, `@probe/scoring`, `@probe/worker`, `@probe/cli`), `@probe/web` `tsc --noEmit --incremental false`, and `next build` (`25/25` routes, `/app/reports/[scanId]` `15.4 kB`) passed with zero errors.
+  - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,488` bytes, `22-12-2026 18:49:58`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

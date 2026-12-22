@@ -159,6 +159,9 @@ export const DeepSoakMetricsSchema = z.object({
   giantInlineSvgs: z.number().int().min(0).optional(),
   nonLazyBelowFoldImages: z.number().int().min(0).optional(),
   oversizedStickyHeaderPx: z.number().int().min(0).optional(),
+  redirectHops: z.number().int().min(0).optional(),
+  outlineNoneControls: z.number().int().min(0).optional(),
+  blockingOverlayDetected: z.boolean().optional(),
 });
 export type DeepSoakMetricsSummary = z.infer<typeof DeepSoakMetricsSchema>;
 

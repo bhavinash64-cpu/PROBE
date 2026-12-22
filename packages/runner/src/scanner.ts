@@ -147,8 +147,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const overlaps: OverlapRecord[] = [];
   const heavyAssets: HeavyAssetRecord[] = [];
   const heavySeen = new Set<string>();
-  const requestStart = new Map<string, number>();
+  const requestStart = new WeakMap<object, number>();
   let totalRequestsObserved = 0;
+  let redirectHops = 0;
   const mixedContentUrls = new Set<string>();
   const sourceMapUrls = new Set<string>();
   const blockedEgressUrls = new Set<string>();
@@ -337,7 +338,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('request', (req) => {
       totalRequestsObserved++;
-      requestStart.set(req.url(), Date.now());
+      requestStart.set(req, Date.now());
       const reqUrl = req.url();
       const rType = req.resourceType();
       if ((rType === 'fetch' || rType === 'xhr') && !isBackgroundPrefetch(reqUrl, req.headers())) {
@@ -357,8 +358,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('requestfailed', (req) => {
       const failure = req.failure()?.errorText ?? 'unknown_failure';
-      if (failure === 'net::ERR_ABORTED') return;
-      const start = requestStart.get(req.url()) ?? Date.now();
+      // Skip our own intentional firewall/media aborts and normal SPA route cancellations
+      if (
+        failure === 'net::ERR_ABORTED' ||
+        failure === 'net::ERR_BLOCKED_BY_CLIENT'
+      ) {
+        return;
+      }
+      const start = requestStart.get(req) ?? Date.now();
       networkRecords.push({
         url: req.url(),
         method: req.method(),
@@ -374,7 +381,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('response', async (res) => {
       const req = res.request();
-      const start = requestStart.get(req.url()) ?? Date.now();
+      const start = requestStart.get(req) ?? Date.now();
       const durationMs = Date.now() - start;
       const status = res.status();
       const type = req.resourceType();
@@ -420,6 +427,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       waitUntil: 'domcontentloaded',
       timeout: Math.min(30_000, timeoutMs),
     });
+    // Count exact HTTP redirect hops on the entry navigation chain
+    let cursorReq = navResponse?.request().redirectedFrom() ?? null;
+    while (cursorReq && redirectHops < 15) {
+      redirectHops++;
+      cursorReq = cursorReq.redirectedFrom();
+    }
     await waitForDomStability(page);
     pagesVisited.push(page.url());
 
@@ -643,7 +656,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     duplicateIds = deepDomAudit.dupIds;
     missingMainLandmark = deepDomAudit.missingMain;
     stuckSpinners = deepDomAudit.spinners;
-    assertionsExecuted += 13;
+    assertionsExecuted += 16;
 
     emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
       currentUrl: page.url(),
@@ -1353,6 +1366,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         giantInlineSvgs: deepDomAudit.giantInlineSvgs,
         nonLazyBelowFoldImages: deepDomAudit.nonLazyBelowFoldImages,
         oversizedStickyHeaderPx: deepDomAudit.oversizedStickyHeaderPx,
+        redirectHops,
+        outlineNoneControls: deepDomAudit.outlineNoneControls,
+        blockingOverlayDetected: deepDomAudit.blockingOverlayDetected,
       },
       ...(siteIntelligence ? { siteIntelligence } : {}),
       ...(visualDepth ? { visualDepth } : {}),

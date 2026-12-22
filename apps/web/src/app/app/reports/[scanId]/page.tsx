@@ -631,6 +631,21 @@ function ReportInner() {
               <strong className="tabular text-warning">{report.deepSoakMetrics.oversizedStickyHeaderPx}px</strong>
             </span>
           )}
+          {(report.deepSoakMetrics.redirectHops ?? 0) >= 3 && (
+            <span>
+              Redirects:{' '}
+              <strong className="tabular text-warning">{report.deepSoakMetrics.redirectHops} hops</strong>
+            </span>
+          )}
+          {(report.deepSoakMetrics.outlineNoneControls ?? 0) > 0 && (
+            <span>
+              No focus ring:{' '}
+              <strong className="tabular text-warning">{report.deepSoakMetrics.outlineNoneControls}</strong>
+            </span>
+          )}
+          {report.deepSoakMetrics.blockingOverlayDetected && (
+            <span className="text-warning">Blocking overlay</span>
+          )}
         </section>
       )}
 

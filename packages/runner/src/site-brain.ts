@@ -217,7 +217,13 @@ export async function classifySiteIntent(page: Page): Promise<SiteIntelligencePr
   let confidence = 0.6;
   let emptyInitialReason: string | undefined;
 
-  if (/(?:youtube\.com|vimeo\.com|twitch\.tv|dailymotion\.com|tiktok\.com)/i.test(s.hostname)) {
+  if (/(?:consent\.youtube\.com|consent\.google\.com)/i.test(s.hostname)) {
+    archetype = 'auth_gate';
+    confidence = 0.96;
+    signals.push(`Consent interstitial host (${s.hostname})`);
+    emptyInitialReason =
+      'Redirected to a regional cookie/consent gate — Probe respects consent walls and does not auto-accept or bypass them.';
+  } else if (/(?:youtube\.com|vimeo\.com|twitch\.tv|dailymotion\.com|tiktok\.com)/i.test(s.hostname)) {
     archetype = 'video_search_platform';
     confidence = 0.96;
     signals.push(`Matched video platform host (${s.hostname})`);
@@ -249,10 +255,10 @@ export async function classifySiteIntent(page: Page): Promise<SiteIntelligencePr
     signals.push('Search-first minimal landing screen');
     emptyInitialReason =
       'Minimal initial screen — content is intentionally revealed only after submitting a search query.';
-  } else if (/(?:news\.ycombinator\.com|reddit\.com|stackoverflow\.com|x\.com)/i.test(s.hostname) || s.socialSignals >= 5) {
+  } else if (/(?:github\.com|gitlab\.com|bitbucket\.org|npmjs\.com|news\.ycombinator\.com|reddit\.com|stackoverflow\.com|x\.com)/i.test(s.hostname) || s.socialSignals >= 5) {
     archetype = 'social_community';
-    confidence = 0.84;
-    signals.push(`Community/feed cues (${s.socialSignals} signals)`);
+    confidence = 0.88;
+    signals.push(`Developer/community platform host or feed cues (${s.socialSignals} signals)`);
   } else if (s.dashboardSignals >= 4) {
     archetype = 'web_app_dashboard';
     confidence = 0.85;

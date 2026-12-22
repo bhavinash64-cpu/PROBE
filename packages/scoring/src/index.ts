@@ -305,6 +305,47 @@ export function normalizeAndScore(
   }
 
   // 6. Viewport UI / Overflow / Overlaps / Broken Images / Tap Targets
+  // Deduplicate broken images across all viewports so 1 broken asset never triggers 3x score penalty
+  const brokenImgMap = new Map<string, { src: string; viewports: string[] }>();
+  for (const vp of evidence.viewportMetrics) {
+    for (const src of vp.brokenImages) {
+      const existing = brokenImgMap.get(src);
+      if (existing) {
+        if (!existing.viewports.includes(vp.viewport)) existing.viewports.push(vp.viewport);
+      } else {
+        brokenImgMap.set(src, { src, viewports: [vp.viewport] });
+      }
+    }
+  }
+  for (const entry of Array.from(brokenImgMap.values()).slice(0, 8)) {
+    const key = `broken_img:${entry.src}`;
+    const vpLabel = entry.viewports.join(', ');
+    const title = `Broken image (${vpLabel}): ${safePathname(entry.src)}`;
+    const fix = 'Ensure the image URL resolves with HTTP 200 and a valid image MIME type across all viewports.';
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'ui_ux',
+      severity: 'warning',
+      title,
+      description: `Image failed to load (${entry.src}) on viewport(s): ${vpLabel}.`,
+      url: evidence.targetUrl,
+      viewport: entry.viewports[0] as 'desktop' | 'tablet' | 'mobile',
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [{ type: 'dom_metric', summary: `brokenImage on ${vpLabel}: ${entry.src}`, requestUrl: entry.src }],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({
+        title,
+        severity: 'warning',
+        url: evidence.targetUrl,
+        viewport: vpLabel,
+        evidenceSummary: entry.src,
+        suggestedFix: fix,
+      }),
+    });
+  }
+
   for (const vp of evidence.viewportMetrics) {
     if (vp.overflowX > 2) {
       const key = `overflow:${vp.viewport}`;
@@ -329,33 +370,6 @@ export function normalizeAndScore(
           url: evidence.targetUrl,
           viewport: `${vp.width}×${vp.height}`,
           evidenceSummary: `overflowX=+${vp.overflowX}px`,
-          suggestedFix: fix,
-        }),
-      });
-    }
-    if (vp.brokenImages.length > 0) {
-      const key = `broken_img:${vp.viewport}:${vp.brokenImages[0]}`;
-      const title = `${vp.brokenImages.length} broken image(s) on ${vp.viewport}`;
-      const fix = 'Ensure all image URLs resolve with HTTP 200 and valid MIME types.';
-      pushUnique(issuesMap, key, {
-        id: issueId(key),
-        category: 'ui_ux',
-        severity: 'warning',
-        title,
-        description: `Failed images: ${vp.brokenImages.slice(0, 5).join(', ')}`,
-        url: evidence.targetUrl,
-        viewport: vp.viewport,
-        timestamp: now,
-        confidence: 1,
-        source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `brokenImages: ${vp.brokenImages.slice(0, 5).join(', ')}` }],
-        suggestedFix: fix,
-        copyFixPrompt: buildCopyFixPrompt({
-          title,
-          severity: 'warning',
-          url: evidence.targetUrl,
-          viewport: `${vp.width}×${vp.height}`,
-          evidenceSummary: vp.brokenImages.slice(0, 3).join(', '),
           suggestedFix: fix,
         }),
       });
@@ -889,6 +903,62 @@ export function normalizeAndScore(
         copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${px}px tall sticky header`, suggestedFix: fix }),
       });
     }
+    if ((soak.redirectHops ?? 0) >= 3) {
+      const hops = soak.redirectHops!;
+      const title = `Excessive redirect chain (${hops} hops) on initial load`;
+      const fix = 'Point canonical/incoming links directly to the final HTTPS destination URL to eliminate extra network round-trips.';
+      pushUnique(issuesMap, 'soak:redirects', {
+        id: issueId('soak:redirects'),
+        category: 'performance',
+        severity: 'warning',
+        title,
+        description: `Entry navigation followed ${hops} HTTP redirects before reaching ${evidence.finalUrl}.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `${hops} redirect hops → ${evidence.finalUrl}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${hops} HTTP redirects`, suggestedFix: fix }),
+      });
+    }
+    if ((soak.outlineNoneControls ?? 0) > 0) {
+      const n = soak.outlineNoneControls!;
+      const title = `${n} interactive control(s) suppress keyboard focus outline`;
+      const fix = 'Replace inline `outline: none` with visible `:focus-visible` ring styles so keyboard users can see where focus lands (WCAG 2.4.7).';
+      pushUnique(issuesMap, 'soak:focus_outline', {
+        id: issueId('soak:focus_outline'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Detected ${n} visible control(s) disabling focus outlines inline without a shadow fallback.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} control(s) with inline outline: none` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.blockingOverlayDetected) {
+      const title = 'Large fixed/modal overlay obscuring viewport (>28% screen)';
+      const fix = 'Keep cookie banners and promotional overlays compact (bottom bar) so primary content remains readable immediately on load.';
+      pushUnique(issuesMap, 'soak:blocking_overlay', {
+        id: issueId('soak:blocking_overlay'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: 'A fixed/sticky consent banner or modal covers over 28% of the initial viewport area.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'Fixed/modal overlay > 28% viewport area' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
   }
 
   if ((evidence.blockedEgressUrls?.length ?? 0) > 0) {
@@ -962,6 +1032,24 @@ export function normalizeAndScore(
         evidence: [{ type: 'dom_metric', summary: 'h1Count=0' }],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({ title: 'Missing primary <h1> heading', severity: 'polish', url: evidence.targetUrl, evidenceSummary: 'h1Count=0', suggestedFix: fix }),
+      });
+    }
+    if (evidence.seo.ogImage && !/^https?:\/\//i.test(evidence.seo.ogImage.trim())) {
+      const title = 'Social preview og:image uses a relative URL';
+      const fix = 'Use a full absolute `https://` URL for `meta[property="og:image"]` so X, LinkedIn, Slack, and Discord unfurl previews reliably.';
+      pushUnique(issuesMap, 'seo:og_relative', {
+        id: issueId('seo:og_relative'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: `Detected relative og:image path "${evidence.seo.ogImage.slice(0, 80)}".`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `og:image="${evidence.seo.ogImage.slice(0, 80)}"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: evidence.seo.ogImage, suggestedFix: fix }),
       });
     }
     if (evidence.seo.imagesMissingAlt > 0) {
@@ -1230,7 +1318,12 @@ export function normalizeAndScore(
 
     const catIssues = issues.filter((i) => i.category === cat);
     let score = 100;
+    let heavyPolishPenalty = 0;
     for (const i of catIssues) {
+      if (cat === 'performance' && i.severity === 'polish' && /^Heavy /.test(i.title)) {
+        if (heavyPolishPenalty >= 15) continue;
+        heavyPolishPenalty += 3;
+      }
       score -= i.severity === 'critical' ? 25 : i.severity === 'warning' ? 10 : 3;
     }
     return {

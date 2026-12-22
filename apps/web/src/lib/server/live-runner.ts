@@ -233,7 +233,7 @@ export function dispatchCloudRun(
         maxPages: options?.maxPages ?? 3,
         viewports: options?.viewports,
         skipAi: options?.skipAi,
-        skipSecurity: options?.skipSecurity ?? true,
+        skipSecurity: options?.skipSecurity ?? false,
         aiProvider: options?.aiProvider,
         agentRole: options?.agentRole,
         captureLiveFrames: true,
@@ -248,6 +248,9 @@ export function dispatchCloudRun(
         }
         if (ev.action) {
           state.recentActions.push(ev.action);
+          if (state.recentActions.length > 60) {
+            state.recentActions = state.recentActions.slice(-60);
+          }
         }
         if (ev.agentId) {
           const list = state.agentLogs[ev.agentId] ?? [];
@@ -350,6 +353,8 @@ export function dispatchCloudRun(
         });
       }
     } finally {
+      // Release large JPEG frame buffer promptly after run finishes & artifacts are persisted
+      state.lastFrameBase64 = null;
       setTimeout(() => {
         hub.delete(run.id);
       }, 10 * 60_000).unref?.();

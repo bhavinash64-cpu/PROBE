@@ -117,6 +117,10 @@ async function callOpenAiCompatibleVision(params: {
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
+    // Some OpenRouter vision models reject response_format: json_object — retry once without it
+    if (res.status === 400 && params.useResponseFormat) {
+      return callOpenAiCompatibleVision({ ...params, useResponseFormat: false });
+    }
     return {
       critique: null,
       provider: params.provider,
@@ -152,6 +156,8 @@ export async function analyzeScreenshotWithVision(params: {
   viewport: string;
   domFacts: { overflowX: number; brokenImages: number; smallTapTargets: number };
   screenshotBase64: string;
+  siteArchetype?: string;
+  visualSummary?: string;
   nvidiaApiKey?: string;
   openRouterApiKey?: string;
   provider?: AiProviderChoice;
@@ -173,7 +179,9 @@ export async function analyzeScreenshotWithVision(params: {
   const prompt = [
     `You are Probe's grounded Visual & Mobile UI Critic.`,
     `Target: ${params.url} (${params.viewport})`,
+    ...(params.siteArchetype ? [`Detected site archetype: ${params.siteArchetype}`] : []),
     `Measured DOM facts (ground truth): ${JSON.stringify(params.domFacts)}`,
+    ...(params.visualSummary ? [`Measured logo/typography summary: ${params.visualSummary}`] : []),
     ``,
     `Rules:`,
     `1. Do NOT report horizontal overflow or broken images contradicted by the DOM facts.`,
@@ -247,7 +255,7 @@ export async function analyzeScreenshotWithVision(params: {
 
   return {
     critique: null,
-    provider: nvidiaKey ? 'nvidia' : 'openrouter',
+    provider: preferred === 'openrouter' ? 'openrouter' : nvidiaKey ? 'nvidia' : 'openrouter',
     inputTokens: 0,
     outputTokens: 0,
     skippedReason: errors.join('; ') || 'AI visual critique skipped.',
