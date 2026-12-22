@@ -533,3 +533,14 @@
 - **Upgraded `/app/billing` (`5.63 kB`):** Added 4-metric live usage meter (`Cloud browser runs`, `Local CLI & desktop`, `AI tokens`, `Browser compute`), complete 3-tier pricing cards (`Free $0`, `Pro $19`, `Team $49`, Monthly/Annual `-21%`) with all features & key limits, an 11-row quota comparison matrix, and all 6 enforced API/safety rate-limit rows.
 - **Rebuilt & Verified:** `@probe/web` `tsc --noEmit --incremental false`, `next build` (`28/28` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,410` bytes, `22-12-2026 19:46:10`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Code Review Triage, Deep AST Security Rules & Resilient AI Fallback (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **AST Reviewer Rules (`packages/reviewer/src/ast-analyzer.ts`):**
+  - Added `sec-jwt-decode-no-verify` (critical: `jwt.decode()` without signature verification).
+  - Added `sec-cors-wildcard` (warning: hardcoded `'Access-Control-Allow-Origin': '*'`).
+  - Added `rel-await-in-loop` (polish, capped at 2/file: sequential `await` N+1 waterfall inside loops).
+  - Added `Anthropic API Key` (`sk-ant-...`) and `SendGrid API Key` (`SG....`) secret patterns.
+- **AI Code Review Resilience (`packages/reviewer/src/index.ts`):** Added HTTP `400` retry stripping `response_format` and secondary OpenRouter free model fallback (`meta-llama/llama-3.3-70b-instruct:free`).
+- **Code Review UI (`apps/web/src/app/app/code-review/page.tsx`):** Added live findings search input, persistent `Mark Fixed` toggle (`localStorage` + `X` shortcut), and live `X fixed → Projected score Y/100` indicator.
+- **Rebuilt & Verified:** `@probe/reviewer`, `@probe/cli`, `@probe/web` (`28/28` routes, `/app/code-review` `14 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,972,339` bytes, `22-12-2026 20:08:27`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

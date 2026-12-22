@@ -13,6 +13,7 @@ import {
   Globe,
   Laptop,
   Play,
+  Search,
   ShieldAlert,
   Sparkles,
   Upload,
@@ -110,7 +111,40 @@ export default function CodeReviewPage() {
   const [report, setReport] = useState<CodeReviewReport | null>(null);
   const [sevFilter, setSevFilter] = useState<'all' | 'critical' | 'warning' | 'polish'>('all');
   const [catFilter, setCatFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [resolvedIds, setResolvedIds] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!report) {
+      setResolvedIds([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`probe-cr-triage-${report.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as string[];
+        if (Array.isArray(parsed)) {
+          setResolvedIds(parsed);
+          return;
+        }
+      }
+      setResolvedIds([]);
+    } catch {
+      setResolvedIds([]);
+    }
+  }, [report]);
+
+  function toggleResolved(findingId: string) {
+    if (!report) return;
+    setResolvedIds((prev) => {
+      const next = prev.includes(findingId) ? prev.filter((x) => x !== findingId) : [...prev, findingId];
+      try {
+        window.localStorage.setItem(`probe-cr-triage-${report.id}`, JSON.stringify(next));
+      } catch { /* ignore */ }
+      return next;
+    });
+  }
 
   async function handleBrowseDesktopFolder() {
     if (!window.probeDesktop) return;
@@ -171,13 +205,41 @@ export default function CodeReviewPage() {
 
   const visibleFindings = useMemo(() => {
     if (!report) return [];
+    const q = searchQuery.trim().toLowerCase();
     return report.findings.filter((f) => {
       if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
       if (catFilter !== 'all' && f.category !== catFilter) return false;
       if (fileFilter !== 'all' && f.filePath !== fileFilter) return false;
+      if (
+        q &&
+        !`${f.title} ${f.description} ${f.filePath} ${f.ruleId} ${f.snippet}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [report, sevFilter, catFilter, fileFilter]);
+  }, [report, sevFilter, catFilter, fileFilter, searchQuery]);
+
+  const projectedScore = useMemo(() => {
+    if (!report || resolvedIds.length === 0) return report?.overallScore ?? null;
+    const remaining = report.findings.filter((f) => !resolvedIds.includes(f.id));
+    let total = 0;
+    for (const c of report.categoryScores) {
+      let score = 100;
+      for (const f of remaining) {
+        if (f.category !== c.category) continue;
+        score -= f.severity === 'critical' ? 24 : f.severity === 'warning' ? 9 : 3;
+      }
+      total += Math.max(0, Math.min(100, score)) * c.weight;
+    }
+    let next = Math.round(total);
+    if (remaining.some((f) => f.category === 'security' && f.severity === 'critical') && next > 59) {
+      next = 59;
+    }
+    return next;
+  }, [report, resolvedIds]);
 
   const patchCount = useMemo(
     () => report?.findings.filter((f) => Boolean(f.unifiedDiff)).length ?? 0,
@@ -223,11 +285,14 @@ export default function CodeReviewPage() {
       } else if (key === 'c' && selectedFinding) {
         void navigator.clipboard.writeText(selectedFinding.copyFixPrompt);
         toast.success('Copied Code Review Fix Prompt');
+      } else if (key === 'x' && selectedFinding) {
+        toggleResolved(selectedFinding.id);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visibleFindings, selectedFinding]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleFindings, selectedFinding, report]);
 
   async function handleDroppedFile(file: File | undefined) {
     if (!file) return;
@@ -739,26 +804,42 @@ export default function CodeReviewPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-xs text-muted-foreground">{report.summary}</p>
+              {resolvedIds.length > 0 && projectedScore !== null && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-success">
+                  {resolvedIds.length} fixed → Projected {report.overallScore} → {projectedScore}/100
+                </span>
+              )}
               {prefs.showShortcutHints && visibleFindings.length > 0 && (
                 <span className="hidden md:inline font-mono text-[10px] text-muted-foreground">
-                  J/K navigate · C copy fix
+                  J/K navigate · X fixed · C copy
                 </span>
               )}
             </div>
-            <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
-              {(['all', 'critical', 'warning', 'polish'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setSevFilter(s)}
-                  className={cn(
-                    'cursor-pointer rounded-md px-3 py-1 capitalize transition-colors',
-                    sevFilter === s ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  {s}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex h-8 w-48 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search findings..."
+                  className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
+                />
+              </div>
+              <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+                {(['all', 'critical', 'warning', 'polish'] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setSevFilter(s)}
+                    className={cn(
+                      'cursor-pointer rounded-md px-3 py-1 capitalize transition-colors',
+                      sevFilter === s ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -865,6 +946,7 @@ export default function CodeReviewPage() {
               <div className="min-w-0 space-y-2">
                 {visibleFindings.map((f) => {
                   const active = selectedFinding?.id === f.id;
+                  const fixed = resolvedIds.includes(f.id);
                   return (
                     <button
                       key={f.id}
@@ -872,7 +954,8 @@ export default function CodeReviewPage() {
                       onClick={() => setSelectedId(f.id)}
                       className={cn(
                         'w-full cursor-pointer rounded-xl border p-3.5 text-left transition-colors',
-                        active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50'
+                        active ? 'border-primary bg-primary/5' : 'border-border bg-card hover:bg-secondary/50',
+                        fixed && 'opacity-55'
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -883,10 +966,17 @@ export default function CodeReviewPage() {
                           <span className="font-mono text-[11px] text-muted-foreground">
                             {f.filePath}:{f.line}
                           </span>
+                          {fixed && (
+                            <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-success">
+                              Fixed
+                            </span>
+                          )}
                         </div>
                         <span className="font-mono text-[11px] text-muted-foreground">{f.ruleId}</span>
                       </div>
-                      <p className="mt-1.5 text-sm font-semibold text-foreground">{f.title}</p>
+                      <p className={cn('mt-1.5 text-sm font-semibold text-foreground', fixed && 'line-through')}>
+                        {f.title}
+                      </p>
                       <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{f.description}</p>
                     </button>
                   );
@@ -899,9 +989,24 @@ export default function CodeReviewPage() {
                     <span className={cn('rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase', SEV_BADGE[selectedFinding.severity])}>
                       {selectedFinding.severity}
                     </span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {Math.round(selectedFinding.confidence * 100)}% confidence
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleResolved(selectedFinding.id)}
+                        className={cn(
+                          'inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[10.5px] font-medium transition-colors',
+                          resolvedIds.includes(selectedFinding.id)
+                            ? 'border-success/30 bg-success/10 text-success'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        <Check className="size-3" />
+                        {resolvedIds.includes(selectedFinding.id) ? 'Fixed' : 'Mark Fixed'}
+                      </button>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {Math.round(selectedFinding.confidence * 100)}%
+                      </span>
+                    </div>
                   </div>
 
                   <div>

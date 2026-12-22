@@ -26,6 +26,8 @@ export interface FileAnalysisResult {
 
 const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'Stripe Live Secret Key', regex: /\b(sk_live_[A-Za-z0-9]{16,})\b/ },
+  { label: 'Anthropic API Key', regex: /\b(sk-ant-[A-Za-z0-9_-]{24,})\b/ },
+  { label: 'SendGrid API Key', regex: /\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b/ },
   { label: 'OpenRouter API Key', regex: /\b(sk-or-v1-[A-Za-z0-9]{16,})\b/ },
   { label: 'NVIDIA API Key', regex: /\b(nvapi-[A-Za-z0-9_-]{20,})\b/ },
   { label: 'GitHub Classic Token', regex: /\b(ghp_[A-Za-z0-9]{20,})\b/ },
@@ -503,6 +505,81 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
         0.98,
         { column }
       );
+    }
+
+    // 6b. Hardcoded wildcard CORS header ('Access-Control-Allow-Origin': '*')
+    if (
+      ts.isPropertyAssignment(node) &&
+      /['"]?access-control-allow-origin['"]?/i.test(node.name.getText(sf)) &&
+      ts.isStringLiteralLike(node.initializer) &&
+      node.initializer.text.trim() === '*'
+    ) {
+      const { line, column } = lineCol(node.getStart(sf));
+      push(
+        'sec-cors-wildcard',
+        'security',
+        'warning',
+        line,
+        'Wildcard CORS origin ("*") configured',
+        'Returning `Access-Control-Allow-Origin: *` allows any third-party site to read API responses cross-origin.',
+        'Restrict CORS to an explicit origin allowlist from environment configuration.',
+        0.92,
+        { column }
+      );
+    }
+
+    // 6c. Unverified JWT decoding (`jwt.decode(...)` instead of `jwt.verify(...)`)
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'decode' &&
+      /(?:^|\.)jwt$/i.test(node.expression.expression.getText(sf))
+    ) {
+      const { line, column } = lineCol(node.getStart(sf));
+      push(
+        'sec-jwt-decode-no-verify',
+        'security',
+        'critical',
+        line,
+        'JWT decoded without signature verification (jwt.decode)',
+        '`jwt.decode()` reads attacker-forgeable payload claims without checking the cryptographic signature.',
+        'Use `jwt.verify(token, secretOrPublicKey, { algorithms: [...] })` before trusting any JWT claim.',
+        0.95,
+        { column }
+      );
+    }
+
+    // 6d. Sequential `await` directly inside a loop (N+1 waterfall)
+    if (ts.isAwaitExpression(node)) {
+      let cur: ts.Node | undefined = node.parent;
+      let inLoop = false;
+      while (cur) {
+        if (ts.isFunctionLike(cur) || ts.isSourceFile(cur)) break;
+        if (
+          ts.isForStatement(cur) ||
+          ts.isForOfStatement(cur) ||
+          ts.isForInStatement(cur) ||
+          ts.isWhileStatement(cur)
+        ) {
+          inLoop = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (inLoop) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'rel-await-in-loop',
+          'reliability',
+          'polish',
+          line,
+          'Sequential await inside loop (potential N+1 waterfall)',
+          'Awaiting async I/O inside a loop runs each iteration serially instead of concurrently.',
+          'Batch independent calls with `Promise.all(...)` (or bounded concurrency) if order is not required.',
+          0.84,
+          { column, capPerFile: 2 }
+        );
+      }
     }
 
     // 7. Loose equality `==` / `!=` (excluding null checks)

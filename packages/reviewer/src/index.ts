@@ -196,8 +196,9 @@ async function runAiCodeReview(params: {
     prov: 'nvidia' | 'openrouter',
     endpoint: string,
     apiKey: string,
-    model: string
-  ) => {
+    model: string,
+    useResponseFormat = prov === 'openrouter'
+  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number } | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45_000);
     try {
@@ -213,9 +214,12 @@ async function runAiCodeReview(params: {
           temperature: 0.1,
           max_tokens: 4096,
           messages: [{ role: 'user', content: prompt }],
-          ...(prov === 'openrouter' ? { response_format: { type: 'json_object' } } : {}),
+          ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
         }),
       });
+      if (res.status === 400 && useResponseFormat) {
+        return tryCall(prov, endpoint, apiKey, model, false);
+      }
       if (!res.ok) return null;
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -272,13 +276,18 @@ async function runAiCodeReview(params: {
     if (res) return res;
   }
   if (params.provider !== 'nvidia' && openRouterKey) {
-    const res = await tryCall(
-      'openrouter',
-      'https://openrouter.ai/api/v1/chat/completions',
-      openRouterKey,
-      process.env.OPENROUTER_CODE_MODEL ?? 'nvidia/nemotron-3.5-super-vl:free'
-    );
-    if (res) return res;
+    const models = process.env.OPENROUTER_CODE_MODEL
+      ? [process.env.OPENROUTER_CODE_MODEL]
+      : ['nvidia/nemotron-3.5-super-vl:free', 'meta-llama/llama-3.3-70b-instruct:free'];
+    for (const model of models) {
+      const res = await tryCall(
+        'openrouter',
+        'https://openrouter.ai/api/v1/chat/completions',
+        openRouterKey,
+        model
+      );
+      if (res) return res;
+    }
   }
   return { findings: [], tokens: 0 };
 }
