@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Activity,
+  Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -17,6 +19,7 @@ import {
   GitCompareArrows,
   Globe,
   History,
+  Inbox,
   Laptop,
   LogOut,
   Menu,
@@ -89,6 +92,7 @@ interface NavItem {
   label: string;
   icon: typeof Crosshair;
   shortcut: string;
+  section: 'diagnose' | 'engine' | 'utility';
   match: (pathname: string) => boolean;
 }
 
@@ -98,28 +102,56 @@ const CORE_NAV: NavItem[] = [
     label: 'Target Bay',
     icon: Crosshair,
     shortcut: 'G H',
+    section: 'diagnose',
     match: (p) => p === '/app',
+  },
+  {
+    href: '/app/fixes',
+    label: 'Fixes',
+    icon: Inbox,
+    shortcut: 'G F',
+    section: 'diagnose',
+    match: (p) => p.startsWith('/app/fixes'),
   },
   {
     href: '/app/history?tab=compare',
     label: 'Compare',
     icon: GitCompareArrows,
     shortcut: 'G D',
+    section: 'diagnose',
     match: () => false,
   },
   {
     href: '/app/history',
-    label: 'Library',
+    label: 'Reports',
     icon: History,
     shortcut: 'G R',
+    section: 'diagnose',
     match: (p) =>
       p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
+  },
+  {
+    href: '/app/agents',
+    label: 'Agents',
+    icon: Bot,
+    shortcut: 'G A',
+    section: 'engine',
+    match: (p) => p.startsWith('/app/agents'),
+  },
+  {
+    href: '/app/automations',
+    label: 'Automations',
+    icon: CalendarClock,
+    shortcut: 'G O',
+    section: 'engine',
+    match: (p) => p.startsWith('/app/automations'),
   },
   {
     href: '/app/billing',
     label: 'Plan & quotas',
     icon: CreditCard,
     shortcut: 'G B',
+    section: 'utility',
     match: (p) => p.startsWith('/app/billing'),
   },
 ];
@@ -131,6 +163,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Live Swarm',
     icon: Radio,
     shortcut: 'G L',
+    section: 'engine',
     match: (p) => p.startsWith('/app/live'),
   },
   {
@@ -138,6 +171,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Code Review',
     icon: FileCode2,
     shortcut: 'G C',
+    section: 'diagnose',
     match: (p) => p.startsWith('/app/code-review'),
   },
   {
@@ -145,6 +179,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'CLI & local',
     icon: Terminal,
     shortcut: 'G X',
+    section: 'engine',
     match: (p) => p.startsWith('/app/cli'),
   },
   {
@@ -152,6 +187,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Full Scan Config',
     icon: PlusCircle,
     shortcut: 'G N',
+    section: 'diagnose',
     match: (p) => p.startsWith('/app/new-scan'),
   },
   {
@@ -159,6 +195,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Projects',
     icon: FolderKanban,
     shortcut: 'G P',
+    section: 'diagnose',
     match: (p) => p.startsWith('/app/projects'),
   },
   {
@@ -166,6 +203,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Settings',
     icon: Settings,
     shortcut: 'G S',
+    section: 'utility',
     match: (p) => p.startsWith('/app/settings'),
   },
 ];
@@ -223,8 +261,11 @@ function getRouteLabel(pathname: string): string {
   if (pathname === '/app') return '';
   if (pathname.startsWith('/app/new-scan')) return 'New Scan';
   if (pathname.startsWith('/app/live')) return 'Live Swarm';
+  if (pathname.startsWith('/app/fixes')) return 'Fixes';
+  if (pathname.startsWith('/app/agents')) return 'Agents';
+  if (pathname.startsWith('/app/automations')) return 'Automations';
   if (pathname.startsWith('/app/projects')) return 'Projects';
-  if (pathname.startsWith('/app/history')) return 'Library';
+  if (pathname.startsWith('/app/history')) return 'Reports';
   if (pathname.startsWith('/app/reports/')) {
     const id = decodeURIComponent(pathname.replace('/app/reports/', '').split('?')[0] ?? '');
     return id ? `Report · ${id.slice(0, 12)}` : 'Report';
@@ -263,10 +304,17 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
   const isHomeCanvas = pathname === '/app';
   const currentSearchTab = searchParams?.get('tab') ?? '';
-  const currentHomeMode =
+  const showModeRail =
+    pathname === '/app' ||
+    pathname.startsWith('/app/code-review') ||
+    (pathname.startsWith('/app/history') && currentSearchTab === 'compare');
+  const activeRailLane: 'runtime' | 'static' | 'verify' =
     pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
-      ? 'code'
-      : 'qa';
+      ? 'static'
+      : pathname.startsWith('/app/history') && currentSearchTab === 'compare'
+        ? 'verify'
+        : 'runtime';
+  const currentHomeMode = activeRailLane === 'static' ? 'code' : 'qa';
 
   useEffect(() => {
     try {
@@ -306,6 +354,15 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleCollapsed();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '1') {
+        e.preventDefault();
+        router.push('/app');
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '2') {
+        e.preventDefault();
+        router.push('/app/code-review');
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '3') {
+        e.preventDefault();
+        router.push('/app/history?tab=compare');
       } else if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const t = e.target as HTMLElement | null;
         if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA' && !t.isContentEditable)) {
@@ -454,54 +511,77 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
         {/* Scrollable Primary Nav + Pinned + Projects + Recents */}
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-5">
-          <nav className="space-y-0.5 pt-1" aria-label="Main Navigation">
-            {CORE_NAV.map((item) => {
-              const active =
-                item.href === '/app/history?tab=compare'
-                  ? pathname.startsWith('/app/history') && currentSearchTab === 'compare'
-                  : item.href === '/app/history'
-                    ? (pathname.startsWith('/app/history') && currentSearchTab !== 'compare') ||
-                      pathname.startsWith('/app/projects') ||
-                      pathname.startsWith('/app/reports')
-                    : item.match(pathname);
-              const linkEl = (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? 'page' : undefined}
+          <nav className="space-y-4 pt-1" aria-label="Main Navigation">
+            {([
+              { key: 'diagnose', label: 'Diagnose' },
+              { key: 'engine', label: 'Engine' },
+              { key: 'utility', label: '' },
+            ] as const).map((group) => {
+              const items = CORE_NAV.filter((i) => i.section === group.key);
+              if (items.length === 0) return null;
+              return (
+                <div
+                  key={group.key}
                   className={cn(
-                    'relative flex h-8.5 items-center rounded-md text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                    isCompact ? 'justify-center px-0' : 'gap-2.5 px-2.5',
-                    active
-                      ? 'bg-sidebar-accent font-semibold text-foreground'
-                      : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
+                    'space-y-0.5',
+                    group.key === 'utility' && 'border-t border-border/50 pt-3'
                   )}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-primary"
-                    />
+                  {!isCompact && group.label && (
+                    <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                      {group.label}
+                    </p>
                   )}
-                  <item.icon
-                    className={cn(
-                      'size-4 shrink-0 transition-colors',
-                      active ? 'text-primary' : 'text-muted-foreground'
-                    )}
-                  />
-                  {!isCompact && <span className="truncate">{item.label}</span>}
-                </Link>
-              );
+                  {items.map((item) => {
+                    const active =
+                      item.href === '/app/history?tab=compare'
+                        ? pathname.startsWith('/app/history') && currentSearchTab === 'compare'
+                        : item.href === '/app/history'
+                          ? (pathname.startsWith('/app/history') && currentSearchTab !== 'compare') ||
+                            pathname.startsWith('/app/projects') ||
+                            pathname.startsWith('/app/reports')
+                          : item.match(pathname);
+                    const linkEl = (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={active ? 'page' : undefined}
+                        className={cn(
+                          'relative flex h-8.5 items-center rounded-md text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          isCompact ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+                          active
+                            ? 'bg-sidebar-accent font-semibold text-foreground'
+                            : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
+                        )}
+                      >
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-primary"
+                          />
+                        )}
+                        <item.icon
+                          className={cn(
+                            'size-4 shrink-0 transition-colors',
+                            active ? 'text-primary' : 'text-muted-foreground'
+                          )}
+                        />
+                        {!isCompact && <span className="truncate">{item.label}</span>}
+                      </Link>
+                    );
 
-              if (isCompact) {
-                return (
-                  <Tooltip key={item.href}>
-                    <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-                    <TooltipContent side="right">{item.label}</TooltipContent>
-                  </Tooltip>
-                );
-              }
-              return linkEl;
+                    if (isCompact) {
+                      return (
+                        <Tooltip key={item.href}>
+                          <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
+                          <TooltipContent side="right">{item.label}</TooltipContent>
+                        </Tooltip>
+                      );
+                    }
+                    return linkEl;
+                  })}
+                </div>
+              );
             })}
           </nav>
 
@@ -814,53 +894,55 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Center: Probe's Own Hairline Underline Mode Switcher (zero ChatGPT pill clone) */}
-          {isHomeCanvas && (
+          {/* Center: Probe's Signature 3-Lane Engineering Rail (RUNTIME · STATIC · VERIFY) */}
+          {showModeRail && (
             <div
               role="tablist"
-              aria-label="Probe instrument mode"
-              className="absolute left-1/2 -translate-x-1/2 inline-flex h-10 items-stretch gap-5 font-mono text-[11px] uppercase tracking-wider"
+              aria-label="Probe engineering mode"
+              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 h-10 items-stretch gap-4 font-mono text-[10.5px] uppercase tracking-wider"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={currentHomeMode === 'qa'}
-                onClick={() => router.push('/app')}
-                className={cn(
-                  'relative cursor-pointer px-1 font-semibold transition-colors duration-100',
-                  currentHomeMode === 'qa'
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                Target
-                {currentHomeMode === 'qa' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={currentHomeMode === 'code'}
-                onClick={() => router.push('/app?mode=code')}
-                className={cn(
-                  'relative cursor-pointer px-1 font-semibold transition-colors duration-100',
-                  currentHomeMode === 'code'
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                Code Studio
-                {currentHomeMode === 'code' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
-                  />
-                )}
-              </button>
+              {([
+                { id: 'runtime', label: 'Runtime', keycap: '⌘1', href: '/app', liveDot: activeRuns.length > 0 },
+                { id: 'static', label: 'Static', keycap: '⌘2', href: '/app/code-review', liveDot: false },
+                { id: 'verify', label: 'Verify', keycap: '⌘3', href: '/app/history?tab=compare', liveDot: false },
+              ] as const).map((lane) => {
+                const active = activeRailLane === lane.id;
+                return (
+                  <button
+                    key={lane.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => router.push(lane.href)}
+                    className={cn(
+                      'relative inline-flex cursor-pointer items-center gap-1.5 px-1 font-semibold transition-colors duration-100',
+                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 rounded-full transition-colors',
+                        lane.liveDot
+                          ? 'bg-success animate-pulse'
+                          : active
+                            ? 'bg-primary'
+                            : 'bg-transparent'
+                      )}
+                    />
+                    <span>{lane.label}</span>
+                    <span className="hidden lg:inline text-[9px] font-normal text-muted-foreground/65">
+                      {lane.keycap}
+                    </span>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 

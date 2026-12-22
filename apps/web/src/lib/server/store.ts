@@ -578,7 +578,11 @@ export async function listRecentFindings(limit = 12): Promise<RecentFindingRecor
   }
 
   const cache = getReadCache();
-  if (cache.recentFindings && Date.now() - cache.recentFindings.ts < CACHE_TTL_MS) {
+  if (
+    cache.recentFindings &&
+    Date.now() - cache.recentFindings.ts < CACHE_TTL_MS &&
+    cache.recentFindings.data.length >= limit
+  ) {
     return cache.recentFindings.data.slice(0, limit);
   }
 
@@ -598,7 +602,7 @@ export async function listRecentFindings(limit = 12): Promise<RecentFindingRecor
     .innerJoin(runs, eq(issues.runId, runs.id))
     .where(eq(runs.status, 'completed'))
     .orderBy(desc(issues.createdAt))
-    .limit(Math.max(limit, 24));
+    .limit(Math.max(limit, 100));
 
   const order = { critical: 0, warning: 1, polish: 2 } as const;
   const data: RecentFindingRecord[] = rows

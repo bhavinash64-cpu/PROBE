@@ -512,3 +512,15 @@
   - All 6 workspace packages (`@probe/schemas`, `@probe/runner`, `@probe/ai`, `@probe/scoring`, `@probe/worker`, `@probe/cli`), `@probe/web` `tsc --noEmit --incremental false`, and `next build` (`25/25` routes, `/app/reports/[scanId]` `15.4 kB`) passed with zero errors.
   - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,488` bytes, `22-12-2026 18:49:58`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### 3-Lane Engineering Rail, 6-Tab Grouped Sidebar & Live Fixes / Agents / Automations Tabs (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Probe-Native Navigation Identity (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Replaced `TARGET | CODE STUDIO` with the **3-Lane Engineering Rail (`RUNTIME · STATIC · VERIFY`)** featuring dot reticles (`◉`), `2px` Electric Indigo underline bar, live pulsing status indicator when scans are active, and global **`⌘1` / `⌘2` / `⌘3`** (`Ctrl+1/2/3`) shortcuts.
+  - Organized sidebar cleanly into **`DIAGNOSE`** (`Target Bay`, `Fixes`, `Compare`, `Reports`), **`ENGINE`** (`Agents`, `Automations`), and bottom utility (`Plan & quotas`).
+- **Shared Persisted Config Store (`apps/web/src/lib/probe/engine-config.ts`):** Added `SWARM_BOT_CATALOG`, `DEPTH_LIMITS`, `CADENCE_SPEC`, `useAgentsConfig()`, and `useAutomations()` persisted in `localStorage`.
+- **3 New Fully Functional Pages:**
+  - **`/app/fixes` (`5.14 kB`):** Unified bug inbox pulling up to 100 real persisted findings (`GET /api/findings/recent?limit=100` + cache fix in `store.ts`), severity/category/search filters, persistent `Mark Fixed` checkboxes, single & batch `Copy Fix Prompt`, and direct `Report →` links.
+  - **`/app/agents` (`6.08 kB`):** 6-bot control room (enable/disable toggles, check lists), Site Brain safe search playbook query defaults, depth/security/AI provider policy (`NVIDIA NIM` / `OpenRouter`), and direct **`Launch Swarm`** runner passing selected flags into `/app/live`.
+  - **`/app/automations` (`6.96 kB`):** Local regression watchers with CRUD, enable/pause switches, exact cron specs, score gates, real **`Run Now`** dispatch (`POST /api/runs` → opens Live Swarm), and copyable GitHub Actions **`CI YAML`**. Honest runtime note clarifies local persistence vs hosted cron.
+- **Rebuilt & Verified:** `@probe/web` `tsc --noEmit --incremental false`, `next build` (`28/28` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,487` bytes, `22-12-2026 19:31:12`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
