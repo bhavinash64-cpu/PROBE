@@ -70,7 +70,7 @@ const KIND_META: Record<
   web: {
     badge: 'WEB TARGET',
     actionLabel: 'Launch 6-Agent Swarm',
-    hint: 'Safe Mode · 3 viewports · Deep Telemetry',
+    hint: 'Site Brain · Security Audit · Visual Depth · 3 viewports',
     icon: Globe,
     accentClass: 'text-primary',
   },
@@ -218,7 +218,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
         ? ['Zero Tunnel', 'Local Repo Map', 'Secret Redaction', 'Stress Ready']
         : kind === 'snippet'
           ? ['Zero Upload', 'Multi-Line AST', 'React Hook Audit', 'Unified .patch']
-          : ['Safe Mode', '6 Colored Bots', 'Deep Telemetry', 'SSRF Guard'];
+          : ['Site Brain', 'Security Audit', 'Visual Depth', 'SSRF Guard'];
 
   const isLocked = focused || kind !== 'empty';
 

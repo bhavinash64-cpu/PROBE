@@ -46,6 +46,13 @@ export async function POST(req: NextRequest) {
   }
 
   if (parsed.data.mode === 'snippet') {
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+    if (!checkRateLimit(`cr-snip:${clientIp}`, 30, 60_000)) {
+      return NextResponse.json(
+        { error: 'RATE_LIMITED', message: 'Too many snippet review requests. Retry shortly.' },
+        { status: 429 }
+      );
+    }
     const report = await reviewCodeSnippet({
       filename: parsed.data.filename,
       code: parsed.data.code,
@@ -90,8 +97,11 @@ export async function POST(req: NextRequest) {
 
   // Directory mode is restricted strictly to local developer hosts (never remote multi-tenant server)
   const hostHeader = (req.headers.get('host') ?? '').toLowerCase();
+  const fwdFor = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim().toLowerCase() ?? '';
   const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(hostHeader);
-  if (!isLocalHost) {
+  const isProxiedRemote =
+    Boolean(fwdFor) && !/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1|localhost)$/.test(fwdFor);
+  if (!isLocalHost || isProxiedRemote) {
     return NextResponse.json(
       {
         error: 'LOCAL_ONLY',
@@ -102,6 +112,15 @@ export async function POST(req: NextRequest) {
   }
 
   const resolved = path.resolve(parsed.data.dirPath);
+  const parsedRoot = path.parse(resolved).root;
+  const blockedSystemDir =
+    resolved === parsedRoot || /^\/(?:etc|proc|sys|dev|boot|root)(?:\/|$)/i.test(resolved);
+  if (blockedSystemDir) {
+    return NextResponse.json(
+      { error: 'FORBIDDEN_DIRECTORY', message: 'System root directories cannot be scanned.' },
+      { status: 403 }
+    );
+  }
   const stat = await fs.stat(resolved).catch(() => null);
   if (!stat?.isDirectory()) {
     return NextResponse.json(

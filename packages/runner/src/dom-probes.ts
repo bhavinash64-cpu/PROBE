@@ -224,6 +224,15 @@ export async function runDeepDomAudit(page: Page): Promise<{
   dupIds: number;
   missingMain: boolean;
   spinners: number;
+  reverseTabnabbingLinks: number;
+  insecureForms: number;
+  missingHtmlLang: boolean;
+  missingViewportMeta: boolean;
+  zoomDisabledMeta: boolean;
+  buttonsMissingType: number;
+  giantInlineSvgs: number;
+  nonLazyBelowFoldImages: number;
+  oversizedStickyHeaderPx: number;
 }> {
   return page
     .evaluate(() => {
@@ -263,7 +272,99 @@ export async function runDeepDomAudit(page: Page): Promise<{
         return r.width > 0 && r.height > 0;
       }).length;
 
-      return { unlabeled, dupIds, missingMain: !hasMain, spinners };
+      // Reverse tabnabbing: target="_blank" without rel="noopener"
+      const reverseTabnabbingLinks = Array.from(
+        document.querySelectorAll('a[target="_blank"]')
+      ).filter((a) => {
+        const href = (a.getAttribute('href') ?? '').trim();
+        if (!/^https?:\/\//i.test(href)) return false;
+        try {
+          if (new URL(href).origin === window.location.origin) return false;
+        } catch {
+          return false;
+        }
+        const rel = (a.getAttribute('rel') ?? '').toLowerCase();
+        return !rel.includes('noopener');
+      }).length;
+
+      // Plaintext HTTP form actions on HTTPS origins
+      const insecureForms =
+        window.location.protocol === 'https:'
+          ? Array.from(document.querySelectorAll('form[action]')).filter((f) =>
+              /^http:\/\//i.test((f.getAttribute('action') ?? '').trim())
+            ).length
+          : 0;
+
+      // HTML lang & responsive viewport meta hygiene
+      const missingHtmlLang = !(document.documentElement.getAttribute('lang') ?? '').trim();
+      const vpMeta = document.querySelector('meta[name="viewport"]');
+      const vpContent = (vpMeta?.getAttribute('content') ?? '').toLowerCase();
+      const missingViewportMeta = !vpMeta;
+      const zoomDisabledMeta =
+        Boolean(vpMeta) &&
+        (/user-scalable\s*=\s*(?:no|0)/i.test(vpContent) ||
+          /maximum-scale\s*=\s*1(?:\.0+)?(?:\D|$)/i.test(vpContent));
+
+      // Buttons inside <form> missing explicit type (can cause unintended submits)
+      const buttonsMissingType = Array.from(document.querySelectorAll('form button')).filter(
+        (b) => !b.getAttribute('type')
+      ).length;
+
+      // Giant inline SVGs bloating DOM/INP (>250 primitive nodes)
+      const giantInlineSvgs = Array.from(document.querySelectorAll('svg')).filter(
+        (svg) => svg.querySelectorAll('path, circle, rect, line, polygon, polyline, ellipse').length > 250
+      ).length;
+
+      // Below-the-fold images missing loading="lazy"
+      const nonLazyBelowFoldImages = Array.from(document.querySelectorAll('img')).filter((img) => {
+        const r = img.getBoundingClientRect();
+        if (r.width < 48 || r.height < 48) return false;
+        if (r.top < window.innerHeight * 1.5) return false;
+        const loading = (img.getAttribute('loading') ?? '').toLowerCase();
+        return loading !== 'lazy';
+      }).length;
+
+      // Oversized sticky/fixed top headers crowding >22% of viewport height
+      let oversizedStickyHeaderPx = 0;
+      for (const el of Array.from(document.querySelectorAll('header, nav, [role="banner"]'))) {
+        const st = window.getComputedStyle(el);
+        if (st.position !== 'fixed' && st.position !== 'sticky') continue;
+        const r = el.getBoundingClientRect();
+        if (r.top > 12 || r.width < window.innerWidth * 0.6) continue;
+        if (r.height > window.innerHeight * 0.22 && r.height > oversizedStickyHeaderPx) {
+          oversizedStickyHeaderPx = Math.round(r.height);
+        }
+      }
+
+      return {
+        unlabeled,
+        dupIds,
+        missingMain: !hasMain,
+        spinners,
+        reverseTabnabbingLinks,
+        insecureForms,
+        missingHtmlLang,
+        missingViewportMeta,
+        zoomDisabledMeta,
+        buttonsMissingType,
+        giantInlineSvgs,
+        nonLazyBelowFoldImages,
+        oversizedStickyHeaderPx,
+      };
     })
-    .catch(() => ({ unlabeled: 0, dupIds: 0, missingMain: false, spinners: 0 }));
+    .catch(() => ({
+      unlabeled: 0,
+      dupIds: 0,
+      missingMain: false,
+      spinners: 0,
+      reverseTabnabbingLinks: 0,
+      insecureForms: 0,
+      missingHtmlLang: false,
+      missingViewportMeta: false,
+      zoomDisabledMeta: false,
+      buttonsMissingType: 0,
+      giantInlineSvgs: 0,
+      nonLazyBelowFoldImages: 0,
+      oversizedStickyHeaderPx: 0,
+    }));
 }

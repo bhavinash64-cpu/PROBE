@@ -643,7 +643,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     duplicateIds = deepDomAudit.dupIds;
     missingMainLandmark = deepDomAudit.missingMain;
     stuckSpinners = deepDomAudit.spinners;
-    assertionsExecuted += 4;
+    assertionsExecuted += 13;
 
     emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
       currentUrl: page.url(),
@@ -1344,6 +1344,15 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         missingMainLandmark,
         stuckSpinners,
         oversizedScripts,
+        reverseTabnabbingLinks: deepDomAudit.reverseTabnabbingLinks,
+        insecureForms: deepDomAudit.insecureForms,
+        missingHtmlLang: deepDomAudit.missingHtmlLang,
+        missingViewportMeta: deepDomAudit.missingViewportMeta,
+        zoomDisabledMeta: deepDomAudit.zoomDisabledMeta,
+        buttonsMissingType: deepDomAudit.buttonsMissingType,
+        giantInlineSvgs: deepDomAudit.giantInlineSvgs,
+        nonLazyBelowFoldImages: deepDomAudit.nonLazyBelowFoldImages,
+        oversizedStickyHeaderPx: deepDomAudit.oversizedStickyHeaderPx,
       },
       ...(siteIntelligence ? { siteIntelligence } : {}),
       ...(visualDepth ? { visualDepth } : {}),

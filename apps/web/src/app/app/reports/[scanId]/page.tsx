@@ -199,6 +199,27 @@ function ReportInner() {
     () => report?.issues.filter((i) => i.source === 'ai_grounded').length ?? 0,
     [report]
   );
+  const severityCounts = useMemo(() => {
+    const counts = { critical: 0, warning: 0, polish: 0 };
+    for (const iss of report?.issues ?? []) {
+      counts[iss.severity]++;
+    }
+    return counts;
+  }, [report]);
+  const securityPosture = useMemo(() => {
+    if (!report) return null;
+    const secCat = report.categoryScores.find((c) => c.category === 'security');
+    if (!secCat || secCat.score === null || secCat.status === 'not_tested') {
+      return { label: 'Security: Paused', className: 'border-border bg-secondary text-muted-foreground' };
+    }
+    if (report.issues.some((i) => i.category === 'security' && i.severity === 'critical')) {
+      return { label: `Security: At Risk (${secCat.score})`, className: 'border-destructive/30 bg-destructive/10 text-destructive' };
+    }
+    if (secCat.score < 85) {
+      return { label: `Security: Needs Hardening (${secCat.score})`, className: 'border-warning/30 bg-warning/10 text-warning' };
+    }
+    return { label: `Security: Hardened (${secCat.score})`, className: 'border-success/30 bg-success/10 text-success' };
+  }, [report]);
 
   const tabIssues = useMemo(() => {
     if (!report || tab === 'coverage') return [];
@@ -354,6 +375,11 @@ function ReportInner() {
               <span className="font-mono text-[11px] text-muted-foreground">
                 {formatDateTime(report.startedAt)}
               </span>
+              {securityPosture && (
+                <span className={cn('rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold', securityPosture.className)}>
+                  {securityPosture.label}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -363,7 +389,7 @@ function ReportInner() {
               <a
                 href={report.targetUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 aria-label="Open inspected URL"
                 className="text-muted-foreground hover:text-foreground"
               >
@@ -373,6 +399,39 @@ function ReportInner() {
             <p className="text-sm text-muted-foreground">
               {report.summary ?? `${confirmedCount} confirmed deterministic finding(s) · ${aiCount} AI visual critique item(s)`}
             </p>
+            {report.issues.length > 0 && (
+              <div className="space-y-1.5 pt-1 max-w-md">
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                  {severityCounts.critical > 0 && (
+                    <div
+                      className="bg-destructive transition-all"
+                      style={{ width: `${(severityCounts.critical / report.issues.length) * 100}%` }}
+                    />
+                  )}
+                  {severityCounts.warning > 0 && (
+                    <div
+                      className="bg-warning transition-all"
+                      style={{ width: `${(severityCounts.warning / report.issues.length) * 100}%` }}
+                    />
+                  )}
+                  {severityCounts.polish > 0 && (
+                    <div
+                      className="bg-muted-foreground/50 transition-all"
+                      style={{ width: `${(severityCounts.polish / report.issues.length) * 100}%` }}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground tabular">
+                  <span className={severityCounts.critical > 0 ? 'text-destructive font-semibold' : ''}>
+                    {severityCounts.critical} critical
+                  </span>
+                  <span className={severityCounts.warning > 0 ? 'text-warning font-semibold' : ''}>
+                    {severityCounts.warning} warning
+                  </span>
+                  <span>{severityCounts.polish} polish</span>
+                </div>
+              </div>
+            )}
             {resolvedIds.length > 0 && projectedScore !== null && report.overallScore !== null && (
               <div className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-success">
                 <span>{resolvedIds.length} marked fixed</span>
@@ -526,6 +585,51 @@ function ReportInner() {
           </span>
           {report.deepSoakMetrics.missingMainLandmark && (
             <span className="text-warning">Missing &lt;main&gt;</span>
+          )}
+          {(report.deepSoakMetrics.reverseTabnabbingLinks ?? 0) > 0 && (
+            <span>
+              Tabnabbing:{' '}
+              <strong className="tabular text-warning">{report.deepSoakMetrics.reverseTabnabbingLinks}</strong>
+            </span>
+          )}
+          {(report.deepSoakMetrics.insecureForms ?? 0) > 0 && (
+            <span>
+              HTTP forms:{' '}
+              <strong className="tabular text-destructive">{report.deepSoakMetrics.insecureForms}</strong>
+            </span>
+          )}
+          {report.deepSoakMetrics.missingHtmlLang && (
+            <span className="text-warning">No &lt;html lang&gt;</span>
+          )}
+          {report.deepSoakMetrics.missingViewportMeta && (
+            <span className="text-warning">No viewport meta</span>
+          )}
+          {report.deepSoakMetrics.zoomDisabledMeta && (
+            <span className="text-warning">Zoom disabled</span>
+          )}
+          {(report.deepSoakMetrics.buttonsMissingType ?? 0) > 0 && (
+            <span>
+              Form btn type:{' '}
+              <strong className="tabular text-foreground">{report.deepSoakMetrics.buttonsMissingType}</strong>
+            </span>
+          )}
+          {(report.deepSoakMetrics.giantInlineSvgs ?? 0) > 0 && (
+            <span>
+              Giant SVGs:{' '}
+              <strong className="tabular text-warning">{report.deepSoakMetrics.giantInlineSvgs}</strong>
+            </span>
+          )}
+          {(report.deepSoakMetrics.nonLazyBelowFoldImages ?? 0) >= 3 && (
+            <span>
+              Non-lazy imgs:{' '}
+              <strong className="tabular text-foreground">{report.deepSoakMetrics.nonLazyBelowFoldImages}</strong>
+            </span>
+          )}
+          {(report.deepSoakMetrics.oversizedStickyHeaderPx ?? 0) > 0 && (
+            <span>
+              Sticky hdr:{' '}
+              <strong className="tabular text-warning">{report.deepSoakMetrics.oversizedStickyHeaderPx}px</strong>
+            </span>
           )}
         </section>
       )}

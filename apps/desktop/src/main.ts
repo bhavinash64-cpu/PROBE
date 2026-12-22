@@ -30,8 +30,31 @@ function getConfiguredAppUrl(): string {
   return DEFAULT_APP_URL;
 }
 
+function isSameOriginUrl(candidateUrl: string, origin: string): boolean {
+  try {
+    return new URL(candidateUrl).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent): void {
+  const senderUrl = event.senderFrame?.url ?? event.sender.getURL();
+  if (!senderUrl) {
+    throw new Error('IPC_DENIED: Missing sender frame URL.');
+  }
+  const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
+  if (isSameOriginUrl(senderUrl, configuredOrigin)) return;
+  if (senderUrl.startsWith('file://') && senderUrl.endsWith('/offline-studio.html')) return;
+  throw new Error('IPC_DENIED: Untrusted frame attempted to access privileged Probe desktop API.');
+}
+
 function saveConfiguredAppUrl(nextUrl: string): string {
-  const normalized = new URL(nextUrl);
+  const check = validateTargetUrl(nextUrl, 'local_dev');
+  if (!check.ok) {
+    throw new Error(`${check.code}: ${check.message}`);
+  }
+  const normalized = new URL(check.url);
   if (normalized.protocol !== 'http:' && normalized.protocol !== 'https:') {
     throw new Error('Only http:// or https:// URLs are supported.');
   }
@@ -139,6 +162,7 @@ function createWindow(): void {
         : path.join(_dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      webSecurity: true,
     },
   });
   mainWindow = win;
@@ -180,12 +204,14 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('probe:get-server-url', () => getConfiguredAppUrl());
 
-  ipcMain.handle('probe:set-server-url', (_event, nextUrl: string) => {
+  ipcMain.handle('probe:set-server-url', (event, nextUrl: string) => {
+    assertTrustedIpcSender(event);
     const saved = saveConfiguredAppUrl(nextUrl);
     return saved;
   });
 
-  ipcMain.handle('probe:pick-folder', async () => {
+  ipcMain.handle('probe:pick-folder', async (event) => {
+    assertTrustedIpcSender(event);
     const res = await dialog.showOpenDialog({
       title: 'Select Project Repository for Probe Code Review',
       properties: ['openDirectory'],
@@ -197,9 +223,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'probe:code-review',
     async (
-      _event,
+      event,
       payload: { folderPath: string; options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' } }
     ) => {
+      assertTrustedIpcSender(event);
       if (!payload?.folderPath) {
         throw new Error('Folder path is required.');
       }
@@ -213,18 +240,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'probe:local-scan',
     async (
-      _event,
+      event,
       payload: { url: string; stress?: boolean; maxPages?: number; maxActions?: number }
     ) => {
+      assertTrustedIpcSender(event);
       const check = validateTargetUrl(payload.url, 'local_dev');
       if (!check.ok) throw new Error(`${check.code}: ${check.message}`);
+      const safeMaxPages = Math.max(1, Math.min(25, Math.round(Number(payload.maxPages ?? 3))));
+      const safeMaxActions = Math.max(1, Math.min(120, Math.round(Number(payload.maxActions ?? 18))));
       const ev = await runProbeScan({
         targetUrl: check.url,
         executionMode: 'local_dev',
         captureScreenshots: true,
         stressMode: Boolean(payload.stress),
-        maxPages: payload.maxPages ?? 3,
-        maxActions: payload.maxActions ?? 18,
+        maxPages: safeMaxPages,
+        maxActions: safeMaxActions,
       });
       const runId = `desktop_${crypto.randomBytes(6).toString('hex')}`;
       return normalizeAndScore(runId, ev);
@@ -299,13 +329,29 @@ function setupTray(): void {
 app.setAsDefaultProtocolClient('probe');
 
 app.on('web-contents-created', (_event, contents) => {
+  contents.session.setPermissionRequestHandler((_wc, _permission, callback) => {
+    callback(false);
+  });
+
+  contents.on('will-navigate', (event, targetUrl) => {
+    const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
+    const isOfflineStudio = targetUrl.startsWith('file://') && targetUrl.endsWith('/offline-studio.html');
+    if (isSameOriginUrl(targetUrl, configuredOrigin) || isOfflineStudio || targetUrl.startsWith('data:text/html')) {
+      return;
+    }
+    event.preventDefault();
+    if (/^https?:\/\//i.test(targetUrl)) {
+      void shell.openExternal(targetUrl);
+    }
+  });
+
   contents.setWindowOpenHandler(({ url }) => {
     const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
-    if (/^https?:\/\//i.test(url) && !url.startsWith(configuredOrigin)) {
+    if (/^https?:\/\//i.test(url) && !isSameOriginUrl(url, configuredOrigin)) {
       void shell.openExternal(url);
       return { action: 'deny' };
     }
-    return { action: 'allow' };
+    return isSameOriginUrl(url, configuredOrigin) ? { action: 'allow' } : { action: 'deny' };
   });
 });
 

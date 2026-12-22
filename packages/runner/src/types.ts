@@ -195,6 +195,15 @@ export interface DeepSoakMetrics {
   missingMainLandmark: boolean;
   stuckSpinners: number;
   oversizedScripts: Array<{ url: string; sizeKb: number }>;
+  reverseTabnabbingLinks?: number;
+  insecureForms?: number;
+  missingHtmlLang?: boolean;
+  missingViewportMeta?: boolean;
+  zoomDisabledMeta?: boolean;
+  buttonsMissingType?: number;
+  giantInlineSvgs?: number;
+  nonLazyBelowFoldImages?: number;
+  oversizedStickyHeaderPx?: number;
 }
 
 export interface RawScanEvidence {

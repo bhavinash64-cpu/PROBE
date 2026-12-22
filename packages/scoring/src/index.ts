@@ -722,6 +722,173 @@ export function normalizeAndScore(
         copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
       });
     }
+    if ((soak.reverseTabnabbingLinks ?? 0) > 0) {
+      const n = soak.reverseTabnabbingLinks!;
+      const title = `${n} external target="_blank" link(s) missing rel="noopener"`;
+      const fix = 'Add `rel="noopener noreferrer"` to every external `<a target="_blank">` link to prevent reverse tabnabbing and opener process sharing.';
+      pushUnique(issuesMap, 'soak:tabnabbing', {
+        id: issueId('soak:tabnabbing'),
+        category: 'security',
+        severity: 'warning',
+        title,
+        description: `Found ${n} cross-origin anchor(s) opening in a new tab without \`noopener\`.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} cross-origin target="_blank" links missing rel="noopener"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.insecureForms ?? 0) > 0) {
+      const n = soak.insecureForms!;
+      const title = `${n} form(s) submit to plaintext HTTP from an HTTPS page`;
+      const fix = 'Upgrade all `<form action="...">` URLs to HTTPS immediately so submitted data is encrypted in transit.';
+      pushUnique(issuesMap, 'soak:insecure_form', {
+        id: issueId('soak:insecure_form'),
+        category: 'security',
+        severity: 'critical',
+        title,
+        description: `Detected ${n} form(s) posting over unencrypted \`http://\` from a secure HTTPS page.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} form(s) with http:// action on HTTPS origin` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'critical', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingHtmlLang) {
+      const title = 'Missing lang attribute on <html> element';
+      const fix = 'Add an explicit language attribute such as `<html lang="en">` so screen readers pronounce content accurately.';
+      pushUnique(issuesMap, 'soak:html_lang', {
+        id: issueId('soak:html_lang'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: 'Document root `<html>` is missing a non-empty `lang` attribute.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'document.documentElement.lang is empty' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingViewportMeta) {
+      const title = 'Missing responsive <meta name="viewport"> tag';
+      const fix = 'Add `<meta name="viewport" content="width=device-width, initial-scale=1">` inside `<head>`.';
+      pushUnique(issuesMap, 'soak:vp_meta', {
+        id: issueId('soak:vp_meta'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: 'No `<meta name="viewport">` element was found, causing mobile browsers to zoom out desktop layouts.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'meta[name="viewport"] missing' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    } else if (soak.zoomDisabledMeta) {
+      const title = 'Pinch-to-zoom disabled in viewport meta (WCAG 1.4.4)';
+      const fix = 'Remove `user-scalable=no` and `maximum-scale=1` from `<meta name="viewport">` so users can zoom freely.';
+      pushUnique(issuesMap, 'soak:vp_zoom', {
+        id: issueId('soak:vp_zoom'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: 'Viewport meta restricts user scaling/zoom, blocking low-vision accessibility.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'user-scalable=no or maximum-scale=1 detected' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.buttonsMissingType ?? 0) > 0) {
+      const n = soak.buttonsMissingType!;
+      const title = `${n} <button> element(s) inside <form> missing explicit type`;
+      const fix = 'Add `type="button"` for non-submit actions or `type="submit"` explicitly so pressing Enter or clicking does not accidentally submit forms.';
+      pushUnique(issuesMap, 'soak:btn_type', {
+        id: issueId('soak:btn_type'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Found ${n} button(s) nested inside \`<form>\` without an explicit \`type\` attribute (defaults to \`submit\`).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} form <button> without type attribute` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.giantInlineSvgs ?? 0) > 0) {
+      const n = soak.giantInlineSvgs!;
+      const title = `${n} oversized inline <svg> element(s) (>250 shapes)`;
+      const fix = 'Move complex illustrations to external compressed `.svg`/`.webp` assets or `<img loading="lazy">` to shrink DOM size and improve hydration/INP.';
+      pushUnique(issuesMap, 'soak:giant_svg', {
+        id: issueId('soak:giant_svg'),
+        category: 'performance',
+        severity: 'polish',
+        title,
+        description: `Detected ${n} inline SVG(s) containing more than 250 vector primitives, inflating DOM weight.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} inline SVG(s) > 250 primitives` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.nonLazyBelowFoldImages ?? 0) >= 3) {
+      const n = soak.nonLazyBelowFoldImages!;
+      const title = `${n} below-the-fold image(s) missing loading="lazy"`;
+      const fix = 'Add `loading="lazy"` (and `decoding="async"`) to images positioned well below the initial viewport to speed up first load.';
+      pushUnique(issuesMap, 'soak:non_lazy', {
+        id: issueId('soak:non_lazy'),
+        category: 'performance',
+        severity: 'polish',
+        title,
+        description: `${n} images located >1.5× viewport height below the top lack \`loading="lazy"\`.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} below-fold images missing loading="lazy"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.oversizedStickyHeaderPx ?? 0) > 0) {
+      const px = soak.oversizedStickyHeaderPx!;
+      const title = `Oversized fixed/sticky header (${px}px tall)`;
+      const fix = 'Compact sticky top navigation bars (typically 52–72px tall) so users keep ample vertical reading area.';
+      pushUnique(issuesMap, 'soak:sticky_header', {
+        id: issueId('soak:sticky_header'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `A fixed/sticky header consumes ${px}px (>22% of the viewport height).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `sticky/fixed header height=${px}px` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${px}px tall sticky header`, suggestedFix: fix }),
+      });
+    }
   }
 
   if ((evidence.blockedEgressUrls?.length ?? 0) > 0) {

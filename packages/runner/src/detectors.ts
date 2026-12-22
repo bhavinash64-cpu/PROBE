@@ -124,6 +124,36 @@ export function auditSecurityHeaders(
       message: 'Missing Referrer-Policy header.',
     });
   }
+  if (!lower['permissions-policy']) {
+    findings.push({
+      header: 'Permissions-Policy',
+      present: false,
+      severity: 'polish',
+      message: 'Missing Permissions-Policy header restricting camera, mic, geolocation, and payment APIs.',
+    });
+  }
+  if (!lower['cross-origin-opener-policy']) {
+    findings.push({
+      header: 'Cross-Origin-Opener-Policy',
+      present: false,
+      severity: 'polish',
+      message: 'Missing Cross-Origin-Opener-Policy (COOP) header for cross-origin window isolation.',
+    });
+  }
+  if (csp) {
+    const scriptDirective = csp
+      .split(';')
+      .map((d) => d.trim().toLowerCase())
+      .find((d) => d.startsWith('script-src'));
+    if (scriptDirective && (scriptDirective.includes("'unsafe-eval'") || /\s\*(?:\s|$)/.test(scriptDirective))) {
+      findings.push({
+        header: 'Content-Security-Policy (Weak)',
+        present: true,
+        severity: 'warning',
+        message: "CSP script-src permits 'unsafe-eval' or wildcard '*', weakening XSS defense.",
+      });
+    }
+  }
 
   return findings;
 }
@@ -133,11 +163,17 @@ const SECRET_RULES: Array<{
   regex: RegExp;
   classification: SecretFinding['classification'];
 }> = [
+  { rule: 'OpenRouter Secret Key', regex: /\bsk-or-v1-[A-Za-z0-9]{24,}\b/g, classification: 'private_secret' },
+  { rule: 'NVIDIA NIM Secret Key', regex: /\bnvapi-[A-Za-z0-9_-]{24,}\b/g, classification: 'private_secret' },
+  { rule: 'PEM Private Key Block', regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, classification: 'private_secret' },
+  { rule: 'SendGrid API Key', regex: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g, classification: 'private_secret' },
+  { rule: 'GitHub Fine-Grained Token', regex: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/g, classification: 'private_secret' },
   { rule: 'Stripe Live Secret Key', regex: /\bsk_live_[A-Za-z0-9]{16,}\b/g, classification: 'private_secret' },
   { rule: 'AWS Access Key ID', regex: /\bAKIA[0-9A-Z]{16}\b/g, classification: 'private_secret' },
   { rule: 'GitHub Personal Token', regex: /\bghp_[A-Za-z0-9]{20,}\b/g, classification: 'private_secret' },
   { rule: 'Slack Bot Token', regex: /\bxoxb-[0-9A-Za-z-]{20,}\b/g, classification: 'private_secret' },
   { rule: 'OpenAI/Anthropic-style Secret Key', regex: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/g, classification: 'private_secret' },
+  { rule: 'Google Client API Key (Verify Restrictions)', regex: /\bAIza[0-9A-Za-z_-]{35}\b/g, classification: 'public_client_key' },
   { rule: 'Stripe Publishable Key (Expected Public)', regex: /\bpk_(?:live|test)_[A-Za-z0-9]{16,}\b/g, classification: 'public_client_key' },
 ];
 

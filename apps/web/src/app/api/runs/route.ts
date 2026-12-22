@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     maxPages: parsed.data.maxPages,
     viewports: parsed.data.viewports,
     skipAi: parsed.data.skipAi,
-    skipSecurity: parsed.data.skipSecurity ?? true,
+    skipSecurity: parsed.data.skipSecurity ?? false,
     aiProvider: parsed.data.aiProvider,
     agentRole: parsed.data.agentRole,
   });

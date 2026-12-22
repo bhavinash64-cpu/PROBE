@@ -150,6 +150,15 @@ export const DeepSoakMetricsSchema = z.object({
   missingMainLandmark: z.boolean(),
   stuckSpinners: z.number().int().min(0),
   oversizedScripts: z.array(z.object({ url: z.string(), sizeKb: z.number() })),
+  reverseTabnabbingLinks: z.number().int().min(0).optional(),
+  insecureForms: z.number().int().min(0).optional(),
+  missingHtmlLang: z.boolean().optional(),
+  missingViewportMeta: z.boolean().optional(),
+  zoomDisabledMeta: z.boolean().optional(),
+  buttonsMissingType: z.number().int().min(0).optional(),
+  giantInlineSvgs: z.number().int().min(0).optional(),
+  nonLazyBelowFoldImages: z.number().int().min(0).optional(),
+  oversizedStickyHeaderPx: z.number().int().min(0).optional(),
 });
 export type DeepSoakMetricsSummary = z.infer<typeof DeepSoakMetricsSchema>;
 

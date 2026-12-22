@@ -5,16 +5,18 @@ import { checkRateLimit, isDbConfigured, saveArtifacts, saveCompletedReport } fr
 
 export const runtime = 'nodejs';
 
+const ALLOWED_IMAGE_MIME = z.enum(['image/jpeg', 'image/png', 'image/webp']);
+
 const TelemetryScreenshotSchema = z.object({
-  id: z.string().min(1),
-  viewport: z.string().optional(),
-  mimeType: z.string().default('image/jpeg'),
-  base64: z.string().min(1),
+  id: z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/),
+  viewport: z.enum(['desktop', 'tablet', 'mobile']).optional(),
+  mimeType: ALLOWED_IMAGE_MIME.default('image/jpeg'),
+  base64: z.string().min(1).max(3_500_000),
 });
 
 const WrappedTelemetrySchema = z.object({
   report: AuditReportSchema,
-  screenshots: z.array(TelemetryScreenshotSchema).optional(),
+  screenshots: z.array(TelemetryScreenshotSchema).max(6).optional(),
 });
 
 /**
