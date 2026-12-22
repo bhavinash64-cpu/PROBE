@@ -39,7 +39,7 @@ type DepthPreset = 'quick' | 'standard' | 'soak';
 const DEPTH_PRESETS: Record<DepthPreset, { label: string; pages: number; actions: number; hint: string }> = {
   quick: { label: 'Quick', pages: 2, actions: 10, hint: '~45s' },
   standard: { label: 'Standard', pages: 5, actions: 24, hint: '~2m' },
-  soak: { label: 'Deep Soak', pages: 20, actions: 100, hint: '5–10m' },
+  soak: { label: 'Deep Soak', pages: 50, actions: 400, hint: '10–30m' },
 };
 
 const DRAFT_KEY = 'probe_codereview_draft_v1';

@@ -127,7 +127,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const maxActions = options.maxActions ?? 18;
   const maxPages = options.maxPages ?? 3;
   const isDeepSoak = Boolean(options.deepSoak || maxPages >= 15 || maxActions >= 80);
-  const timeoutMs = options.timeoutMs ?? (isDeepSoak ? 600_000 : 90_000);
+  // Up to 30 minutes max for Deep Soak autonomous runs (so even complex SPAs sustain 10–30m cleanly)
+  const timeoutMs = options.timeoutMs ?? (isDeepSoak ? 1_800_000 : 90_000);
   const apiHitCounts = new Map<string, number>();
   const brokenInternalLinks: Array<{ url: string; status: number }> = [];
   let heapStartMb: number | null = null;
@@ -852,6 +853,32 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         }
         const routeCheck = await inspectViewportDom(page, 'desktop', page.url()).catch(() => null);
         if (routeCheck) overlaps.push(...routeCheck.overlaps);
+
+        // Recursive BFS discovery: gather new internal links on every visited page up to maxPages
+        if (routesQueue.length < maxPages) {
+          const freshLinks = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 60)
+            )
+            .catch(() => []);
+          for (const raw of freshLinks) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) {
+              routesQueue.push(safeUrl);
+            }
+          }
+        }
+        // In Deep Soak mode, scroll mid/bottom to trigger lazy loads, infinite feeds & heap leaks
+        if (isDeepSoak) {
+          await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.45))).catch(() => {});
+          await waitForDomStability(page, 250, 900);
+          await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.85))).catch(() => {});
+          await waitForDomStability(page, 250, 900);
+          await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+        }
       }
 
       if (options.captureLiveFrames) {
@@ -1305,8 +1332,13 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     const consoleWarningsCount = consoleRecords.filter((c) => c.type === 'warning').length;
 
+    swarmCursors.clear();
+    if (options.captureLiveFrames) {
+      await removeBotCursor(page);
+    }
     emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
       currentUrl: page.url(),
+      cursors: [],
     });
     const completedAt = new Date();
     return {

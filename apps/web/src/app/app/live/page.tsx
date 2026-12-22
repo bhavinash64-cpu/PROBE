@@ -319,7 +319,8 @@ function LiveScanInner() {
       setStatus('completed');
       setPercent(100);
       setActiveAgentId(null);
-      setStatusMessage('All 6 specialist agents finished. Report saved (security checks paused).');
+      setCursors([]);
+      setStatusMessage('All 6 specialist agents finished and parked cleanly. Report saved.');
       toast.success('6-Agent Swarm complete — scrub Replay to review every cursor sweep.');
       closeStream();
     });
@@ -332,6 +333,8 @@ function LiveScanInner() {
         // ignore
       }
       setStatus('blocked');
+      setActiveAgentId(null);
+      setCursors([]);
       setErrorText(reason);
       setStatusMessage(reason);
       closeStream();
@@ -345,6 +348,8 @@ function LiveScanInner() {
         // ignore
       }
       setStatus('failed');
+      setActiveAgentId(null);
+      setCursors([]);
       setErrorText(reason);
       setStatusMessage(reason);
       closeStream();
@@ -352,6 +357,8 @@ function LiveScanInner() {
 
     es.addEventListener('cancelled', () => {
       setStatus('cancelled');
+      setActiveAgentId(null);
+      setCursors([]);
       setStatusMessage('6-agent swarm aborted by operator.');
       closeStream();
     });
@@ -365,10 +372,13 @@ function LiveScanInner() {
         setStatus('completed');
         setPercent(100);
         setActiveAgentId(null);
-        setStatusMessage('All 6 specialist agents finished. Report saved.');
+        setCursors([]);
+        setStatusMessage('All 6 specialist agents finished and parked cleanly. Report saved.');
         closeStream();
       } else if (st === 'failed' || st === 'cancelled' || st === 'blocked_bot_protection') {
         setStatus(st === 'blocked_bot_protection' ? 'blocked' : (st as RunStatus));
+        setActiveAgentId(null);
+        setCursors([]);
         closeStream();
       }
     }, 3_000);
@@ -747,6 +757,8 @@ function LiveScanInner() {
                     onClick={() => {
                       void fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
                       setStatus('cancelled');
+                      setActiveAgentId(null);
+                      setCursors([]);
                       setStatusMessage('Aborted by operator.');
                       closeStream();
                     }}
@@ -997,8 +1009,9 @@ function LiveScanInner() {
                       );
                     })}
 
-                  {/* ALL 6 Color-Coded Live SVG Cursors */}
-                  {displayCursors.map((c) => {
+                  {/* ALL 6 Color-Coded Live SVG Cursors (strictly hidden once run ends unless scrubbing Replay) */}
+                  {(isRunning || replayIndex !== null || isPlayingReplay) &&
+                    displayCursors.map((c) => {
                     const meta = SWARM_AGENTS.find((a) => a.id === c.agentId);
                     if (!meta) return null;
                     const xPct = Math.min(94, Math.max(3, (c.x / dims.w) * 100));

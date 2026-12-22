@@ -3,6 +3,7 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { parseGitHubUrl, reviewCodeSnippet, reviewGitHubTarget, reviewSourceDirectory } from '@probe/reviewer';
+import { consumeDemoAiQuota } from '@/lib/server/demo-quota';
 import { checkRateLimit } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,22 @@ export async function POST(req: NextRequest) {
       { error: 'VALIDATION_ERROR', message: 'Invalid code review request.', issues: parsed.error.issues },
       { status: 400 }
     );
+  }
+
+  // Strictly cap non-BYOK AI code reviews at 5..10 (default 8) to protect demo keys
+  const clientIpForQuota = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const hasByokKey = Boolean(req.headers.get('x-probe-byok-key')?.trim());
+  if (parsed.data.aiReview && !hasByokKey) {
+    const quota = consumeDemoAiQuota(clientIpForQuota);
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error: 'DEMO_AI_LIMIT_REACHED',
+          message: `Hosted demo AI cap reached (${quota.used}/${quota.limit}). Add your own API key in Settings → AI engines (20+ providers supported) for unlimited AI reviews.`,
+        },
+        { status: 429 }
+      );
+    }
   }
 
   if (parsed.data.mode === 'snippet') {

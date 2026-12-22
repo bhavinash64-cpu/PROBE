@@ -25,6 +25,7 @@ import {
 import { toast } from 'sonner';
 
 import { useTheme, type Theme } from '@/components/theme-provider';
+import { ByokProviderPanel } from '@/components/probe/byok-panel';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import '@/lib/probe/desktop-bridge';
@@ -331,21 +332,24 @@ function SettingsInner() {
           )}
 
           {activeTab === 'ai' && (
-            <div className="divide-y divide-border/70 text-sm">
-              <div className="flex items-center justify-between gap-4 pb-3">
-                <span className="text-xs font-medium text-muted-foreground">Configured providers</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void refetchHealth();
-                    toast.success('Refreshed provider readiness');
-                  }}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-[11px] font-medium text-foreground hover:bg-secondary transition-colors"
-                >
-                  <RefreshCw className={cn('size-3', healthChecking && 'animate-spin')} />
-                  Check again
-                </button>
-              </div>
+            <div className="space-y-6 text-sm">
+              <ByokProviderPanel />
+
+              <div className="divide-y divide-border/70 border-t border-border/70 pt-2">
+                <div className="flex items-center justify-between gap-4 pb-3 pt-2">
+                  <span className="text-xs font-medium text-muted-foreground">Hosted demo providers (capped)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void refetchHealth();
+                      toast.success('Refreshed provider readiness');
+                    }}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-[11px] font-medium text-foreground hover:bg-secondary transition-colors"
+                  >
+                    <RefreshCw className={cn('size-3', healthChecking && 'animate-spin')} />
+                    Check again
+                  </button>
+                </div>
               <div className="flex items-center justify-between gap-4 py-3.5 first:pt-0">
                 <div>
                   <p className="font-medium text-foreground">NVIDIA NIM Vision</p>
@@ -378,6 +382,7 @@ function SettingsInner() {
                 >
                   {health?.ai.openRouterConfigured ? 'Ready' : 'Not set'}
                 </span>
+              </div>
               </div>
 
               <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">

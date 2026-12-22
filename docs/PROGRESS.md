@@ -544,3 +544,16 @@
 - **Code Review UI (`apps/web/src/app/app/code-review/page.tsx`):** Added live findings search input, persistent `Mark Fixed` toggle (`localStorage` + `X` shortcut), and live `X fixed → Projected score Y/100` indicator.
 - **Rebuilt & Verified:** `@probe/reviewer`, `@probe/cli`, `@probe/web` (`28/28` routes, `/app/code-review` `14 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,972,339` bytes, `22-12-2026 20:08:27`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Top 20 BYOK Providers + Auto-Fetch Models, Hard Demo Cap (5–10), Cursor Stop Fix & 30-Min Deep Soak (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Top 20 BYOK AI Providers + Custom Endpoint (`byok-providers.ts`, `byok-panel.tsx`, `api/ai/models/route.ts`, `settings/page.tsx`):**
+  - Registry of 20 OpenAI-compatible/Anthropic providers (`OpenRouter`, `NVIDIA NIM`, `OpenAI`, `Anthropic Claude`, `DeepSeek`, `Groq`, `Mistral AI`, `Together AI`, `Fireworks AI`, `xAI Grok`, `Cerebras`, `SambaNova`, `Perplexity`, `Cohere`, `SiliconFlow`, `DeepInfra`, `Hyperbolic`, `Nebius`, `Hugging Face`, `Ollama Local`) + `Custom Provider` with `baseUrl`, direct `Get API key ↗` link, default model, and vision capability tags.
+  - Added SSRF-safe **`POST /api/ai/models`** auto-fetching live model lists from any provider (keys never saved on Probe's database; kept strictly in browser `localStorage`).
+  - Added **`ByokProviderPanel`** inside Settings → **`AI engines`** with live demo allowance meter.
+- **Hard Demo Key Protection (`demo-quota.ts`, `api/runs/route.ts`, `api/code-review/route.ts`):** Strictly caps non-BYOK founder demo AI calls at **`5–10` max (default `8`, env `PROBE_DEMO_AI_LIMIT`)**. After exhaustion, `api/runs` skips AI cleanly (deterministic scan still runs 100%) and `api/code-review` returns `429 DEMO_AI_LIMIT_REACHED` prompting users to add their own BYOK key.
+- **Live Cursors Stop Cleanly (`scanner.ts`, `live/page.tsx`):** Removed in-page bot cursor overlays, emitted `cursors: []` on completion, cleared `cursors` & `activeAgentId` on `complete` / `blocked` / `failed` / `cancelled` / abort, hid live cursors unless actively running or scrubbing Replay, and fixed stale completion message.
+- **30-Min Deep Soak Engine (`scanner.ts`, `api/runs/route.ts`, `apps/worker/src/index.ts`, `apps/desktop/src/main.ts`, `engine-config.ts`, `target-bay.tsx`):**
+  - Raised Deep Soak timeout ceiling from 10m to **30 minutes (`1,800,000ms`)**, `maxPages` to **`60`** (`50` preset), and `maxActions` to **`500`** (`400` preset).
+  - Added **recursive BFS internal link discovery** on every visited route + **mid/bottom scroll passes** in Deep Soak mode so bots genuinely sustain 10–30 min exploration across complex apps.
+- **Rebuilt & Verified:** `@probe/runner`, `@probe/worker`, `@probe/cli`, `@probe/web` (`29/29` routes, `/app/settings` `18.5 kB`, `/api/ai/models` `173 B`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,974,424` bytes, `22-12-2026 20:14:15`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

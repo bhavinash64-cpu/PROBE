@@ -246,8 +246,8 @@ function registerIpcHandlers(): void {
       assertTrustedIpcSender(event);
       const check = validateTargetUrl(payload.url, 'local_dev');
       if (!check.ok) throw new Error(`${check.code}: ${check.message}`);
-      const safeMaxPages = Math.max(1, Math.min(25, Math.round(Number(payload.maxPages ?? 3))));
-      const safeMaxActions = Math.max(1, Math.min(120, Math.round(Number(payload.maxActions ?? 18))));
+      const safeMaxPages = Math.max(1, Math.min(60, Math.round(Number(payload.maxPages ?? 3))));
+      const safeMaxActions = Math.max(1, Math.min(500, Math.round(Number(payload.maxActions ?? 18))));
       const ev = await runProbeScan({
         targetUrl: check.url,
         executionMode: 'local_dev',

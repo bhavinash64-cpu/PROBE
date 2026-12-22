@@ -55,8 +55,8 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
     captureScreenshots: true,
     captureLiveFrames: job.captureLiveFrames ?? false,
     skipSecurity: job.skipSecurity ?? false,
-    maxActions: Math.max(1, Math.min(120, Math.round(job.maxActions ?? 18))),
-    maxPages: Math.max(1, Math.min(25, Math.round(job.maxPages ?? 3))),
+    maxActions: Math.max(1, Math.min(500, Math.round(job.maxActions ?? 18))),
+    maxPages: Math.max(1, Math.min(60, Math.round(job.maxPages ?? 3))),
     signal: job.signal,
     onProgress: job.onProgress,
   });

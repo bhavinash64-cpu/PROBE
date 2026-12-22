@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ExecutionModeSchema, resolveAndValidateTargetUrl } from '@probe/schemas';
 import { dispatchCloudRun } from '@/lib/server/live-runner';
+import { consumeDemoAiQuota, getDemoAiUsage } from '@/lib/server/demo-quota';
 import { checkRateLimit, createRun, isDbConfigured, listAllRuns, purgeExpiredArtifacts } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -17,8 +18,8 @@ export async function GET() {
 const CreateRunBodySchema = z.object({
   url: z.string().min(1),
   executionMode: ExecutionModeSchema.optional().default('safe_cloud'),
-  maxActions: z.number().int().min(1).max(120).optional(),
-  maxPages: z.number().int().min(1).max(25).optional(),
+  maxActions: z.number().int().min(1).max(500).optional(),
+  maxPages: z.number().int().min(1).max(60).optional(),
   viewports: z.array(z.enum(['desktop', 'tablet', 'mobile'])).min(1).optional(),
   skipAi: z.boolean().optional(),
   skipSecurity: z.boolean().optional(),
@@ -83,24 +84,43 @@ export async function POST(req: NextRequest) {
 
   void purgeExpiredArtifacts().catch(() => {});
 
+  // Protect founder's demo AI key: strictly cap non-BYOK AI runs at 5..10 (default 8)
+  const hasByokKey = Boolean(req.headers.get('x-probe-byok-key')?.trim());
+  let effectiveSkipAi = parsed.data.skipAi ?? false;
+  let demoRemaining = getDemoAiUsage(clientIp).remaining;
+  if (!effectiveSkipAi && !hasByokKey) {
+    const quota = consumeDemoAiQuota(clientIp);
+    demoRemaining = quota.remaining;
+    if (!quota.allowed) {
+      // Deterministic Playwright scan still runs 100%, just without draining the demo AI key
+      effectiveSkipAi = true;
+    }
+  }
+
   const run = await createRun(urlCheck.url, parsed.data.executionMode);
   dispatchCloudRun(run, {
     maxActions: parsed.data.maxActions,
     maxPages: parsed.data.maxPages,
     viewports: parsed.data.viewports,
-    skipAi: parsed.data.skipAi,
+    skipAi: effectiveSkipAi,
     skipSecurity: parsed.data.skipSecurity ?? false,
     aiProvider: parsed.data.aiProvider,
     agentRole: parsed.data.agentRole,
   });
 
   return NextResponse.json(
-    { run, storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev' },
+    {
+      run,
+      storage: isDbConfigured() ? 'neon_postgres' : 'memory_dev',
+      demoAiRemaining: demoRemaining,
+      demoAiExhausted: !hasByokKey && effectiveSkipAi && !(parsed.data.skipAi ?? false),
+    },
     {
       status: 201,
       headers: {
         'X-Probe-RateLimit': '20/min',
         'X-Probe-Plan': process.env.PROBE_PLAN_TIER ?? 'free-beta',
+        'X-Probe-Demo-AI-Remaining': String(demoRemaining),
       },
     }
   );

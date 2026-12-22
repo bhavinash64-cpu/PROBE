@@ -122,7 +122,7 @@ const AUTOMATIONS_KEY = 'probe-automations-v1';
 export const DEPTH_LIMITS: Record<DepthPreset, { label: string; pages: number; actions: number; eta: string }> = {
   quick: { label: 'Quick', pages: 2, actions: 10, eta: '~45s' },
   standard: { label: 'Standard', pages: 5, actions: 24, eta: '~2m' },
-  soak: { label: 'Deep Soak', pages: 20, actions: 100, eta: '5–10m' },
+  soak: { label: 'Deep Soak', pages: 50, actions: 400, eta: '10–30m' },
 };
 
 export const CADENCE_SPEC: Record<AutomationCadence, { label: string; cron: string }> = {
