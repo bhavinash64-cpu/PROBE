@@ -460,3 +460,18 @@
 - **Simplified `Plan & quotas` (`apps/web/src/app/app/billing/page.tsx`):** Stripped bloat down to one crisp live usage strip (`Cloud runs`, `CLI runs`, `AI tokens`, `Est. $`, `CSV`), 3 tight plan cards (`Free $0`, `Pro $19`, `Team $49` with 4 bullets each), and a compact 4-row runtime limits list.
 - **True Black Dark Theme (`apps/web/src/app/globals.css`, `apps/desktop/src/main.ts`):** Replaced navy-blue dark surfaces (`#0B0F17`/`#111827`) with neutral carbon black (`#000000` bg, `#050505` sidebar, `#0A0A0A` cards/titlebar, `#141414` elevated, `#242424` borders, `#EDEDED` text) — synced to the native Windows `.exe` `titleBarOverlay`.
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc`, `next build`, and `electron-builder` packaging.
+
+### Site Brain & Ultra-Core Visual Depth Engine (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Site Intent Brain & Safe Playbooks (`packages/runner/src/site-brain.ts`):**
+  - Classifies targets across **10 archetypes** (`video_search_platform`, `search_directory`, `ecommerce_store`, `docs_knowledge`, `social_community`, `saas_marketing`, `web_app_dashboard`, `portfolio_creative`, `auth_gate`, `generic_web`) with confidence scores, detected DOM cues, `purpose`, tailored `playbookSteps`, and honest `emptyInitialReason` explanations (e.g., explaining why YouTube/search-first sites look sparse in unpersonalized headless sessions).
+  - Runs safe, non-destructive pre-plans (`executeSitePlaybook()`) on search-first sites like YouTube by filling a harmless query (`"lofi music"` / `"typescript"` / `"demo"`), pressing Enter, waiting for result hydration, and recording card counts before subsequent visual/layout/error sweeps inspect real results.
+- **Ultra-Core Visual Depth Auditor (`packages/runner/src/visual-depth.ts`):**
+  - **Logo Verification & Sizing:** Detects brand `<img>`/`<svg>` logos in headers/navs and flags broken loads, tiny marks (`<14px`), oversized headers (`>96px`), blurry low-DPI rasters, and stretched aspect ratios (`>20%` skew).
+  - **Typography & Contrast:** Audits font family sprawl (`>=5` families), `H1/H2/body/min` sizing, inverted heading hierarchy, tiny unreadable text (`<10.5px`), cramped line-height (`<1.18`), overlong reading measure (`>62× fs`), exact **WCAG AA relative luminance contrast** (`4.5:1` normal / `3.0:1` large) with samples, and **mobile iOS `<16px` input auto-zoom traps**.
+  - **Image Sizing:** Flags distorted aspect ratios (`>25%` skew without `object-fit: cover/contain/scale-down`), blurry upscales, and oversized rasters (`>=1000px` native rendered `<35%` wide).
+- **Full-Stack Wiring (`runner` → `schemas` → `scoring` → `reports`):**
+  - Exported and wired `siteIntelligence` and `visualDepth` across `packages/runner/src/{types,index,scanner}.ts`, optional backwards-compatible Zod schemas in `packages/schemas/src/index.ts`, deterministic `Issue` + `Copy Fix Prompt` generation in `packages/scoring/src/index.ts`, and a true-black compatible **Site Brain & Visual Depth** panel + Markdown export summary in `apps/web/src/app/app/reports/[scanId]/page.tsx`.
+- **Rebuilt & Verified:**
+  - All 5 workspace packages (`@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`) built cleanly; `@probe/web` passed `tsc --noEmit --incremental false` and `next build` (`25/25` routes, `/app/reports/[scanId]` `14.6 kB`).
+  - Rebuilt Windows installer `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,952,069` bytes, `22-12-2026 18:36:58`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

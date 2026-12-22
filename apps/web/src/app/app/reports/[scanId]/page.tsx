@@ -58,6 +58,19 @@ function buildMarkdownReport(report: AuditReport): string {
   if (report.scoreCapApplied) {
     lines.push(`- **Score Cap Warning:** ${report.scoreCapApplied}`);
   }
+  if (report.siteIntelligence) {
+    lines.push(`- **Site Archetype:** ${report.siteIntelligence.label} (${Math.round(report.siteIntelligence.confidence * 100)}%)`);
+    if (report.siteIntelligence.emptyInitialReason) {
+      lines.push(`- **Initial Screen Note:** ${report.siteIntelligence.emptyInitialReason}`);
+    }
+    if (report.siteIntelligence.searchTriggered) {
+      lines.push(`- **Playbook Search:** "${report.siteIntelligence.searchQuery}" (${report.siteIntelligence.searchResultCount ?? 0} results)`);
+    }
+  }
+  if (report.visualDepth) {
+    lines.push(`- **Logo Audit:** ${report.visualDepth.logo.found ? `${report.visualDepth.logo.width}×${report.visualDepth.logo.height}px (${report.visualDepth.logo.issues.length} issue(s))` : 'Not detected'}`);
+    lines.push(`- **Typography:** H1=${report.visualDepth.typography.h1SizePx ?? 'n/a'}px · Body=${report.visualDepth.typography.bodySizePx ?? 'n/a'}px · Min=${report.visualDepth.typography.minTextSizePx ?? 'n/a'}px · Contrast fails=${report.visualDepth.typography.lowContrastCount} · iOS zoom traps=${report.visualDepth.typography.mobileSmallInputs}`);
+  }
   lines.push('', '## Category Breakdown', '');
   for (const c of report.categoryScores) {
     lines.push(`- **${CATEGORY_META[c.category].label} (${CATEGORY_META[c.category].weight}):** ${c.score === null ? 'Not Tested' : `${c.score}/100`} (${c.status})`);
@@ -513,6 +526,154 @@ function ReportInner() {
           </span>
           {report.deepSoakMetrics.missingMainLandmark && (
             <span className="text-warning">Missing &lt;main&gt;</span>
+          )}
+        </section>
+      )}
+
+      {/* Site Brain & Ultra-Core Visual Depth Panel */}
+      {(report.siteIntelligence || report.visualDepth) && (
+        <section
+          aria-label="Site intelligence and visual depth audit"
+          className="grid gap-3 lg:grid-cols-2"
+        >
+          {report.siteIntelligence && (
+            <div className="rounded-xl border border-border bg-card p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                    Site Brain
+                  </span>
+                  <span className="text-xs font-semibold text-foreground">
+                    {report.siteIntelligence.label}
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] text-muted-foreground tabular">
+                  {Math.round(report.siteIntelligence.confidence * 100)}% confidence
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {report.siteIntelligence.purpose}
+              </p>
+              {report.siteIntelligence.emptyInitialReason && (
+                <p className="rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[11px] text-warning">
+                  <strong className="font-semibold">Why initial screen was sparse:</strong>{' '}
+                  {report.siteIntelligence.emptyInitialReason}
+                </p>
+              )}
+              {report.siteIntelligence.searchTriggered && (
+                <p className="font-mono text-[11px] text-success">
+                  Playbook executed search &ldquo;{report.siteIntelligence.searchQuery}&rdquo; →{' '}
+                  <strong className="tabular">{report.siteIntelligence.searchResultCount ?? 0}</strong> result item(s) inspected
+                </p>
+              )}
+              {report.siteIntelligence.playbookSteps.length > 0 && (
+                <ul className="space-y-1 pt-0.5 text-[11px] text-muted-foreground">
+                  {report.siteIntelligence.playbookSteps.slice(0, 3).map((step, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="font-mono text-[10px] text-primary mt-0.5">0{i + 1}</span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {report.visualDepth && (
+            <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-foreground">
+                    Visual Depth
+                  </span>
+                  <span className="text-xs font-semibold text-foreground">
+                    Logo, Typography &amp; Media Sizing
+                  </span>
+                </div>
+                <span
+                  className={cn(
+                    'font-mono text-[10px] font-semibold',
+                    report.visualDepth.logo.issues.length > 0 ? 'text-warning' : 'text-success'
+                  )}
+                >
+                  Logo:{' '}
+                  {report.visualDepth.logo.found
+                    ? report.visualDepth.logo.issues.length > 0
+                      ? `${report.visualDepth.logo.issues.length} issue(s)`
+                      : 'OK'
+                    : 'Not detected'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 font-mono text-[11px]">
+                <div className="rounded-lg border border-border bg-secondary/40 px-2.5 py-2">
+                  <div className="text-[10px] text-muted-foreground">Logo Box</div>
+                  <div className="tabular font-semibold text-foreground">
+                    {report.visualDepth.logo.found
+                      ? `${report.visualDepth.logo.width}×${report.visualDepth.logo.height}`
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-secondary/40 px-2.5 py-2">
+                  <div className="text-[10px] text-muted-foreground">H1 / Body</div>
+                  <div className="tabular font-semibold text-foreground">
+                    {report.visualDepth.typography.h1SizePx ?? '—'} / {report.visualDepth.typography.bodySizePx ?? '—'}px
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-secondary/40 px-2.5 py-2">
+                  <div className="text-[10px] text-muted-foreground">Min Text</div>
+                  <div
+                    className={cn(
+                      'tabular font-semibold',
+                      report.visualDepth.typography.tinyTextCount > 0 ? 'text-warning' : 'text-foreground'
+                    )}
+                  >
+                    {report.visualDepth.typography.minTextSizePx ?? '—'}px
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-secondary/40 px-2.5 py-2">
+                  <div className="text-[10px] text-muted-foreground">Fonts</div>
+                  <div
+                    className={cn(
+                      'tabular font-semibold',
+                      report.visualDepth.typography.fontFamilyCount >= 5 ? 'text-warning' : 'text-foreground'
+                    )}
+                  >
+                    {report.visualDepth.typography.fontFamilyCount}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 font-mono text-[11px] text-muted-foreground">
+                <span>
+                  Contrast fails:{' '}
+                  <strong className={cn('tabular', report.visualDepth.typography.lowContrastCount > 0 ? 'text-warning' : 'text-success')}>
+                    {report.visualDepth.typography.lowContrastCount}
+                  </strong>
+                </span>
+                <span>
+                  iOS zoom inputs:{' '}
+                  <strong className={cn('tabular', report.visualDepth.typography.mobileSmallInputs > 0 ? 'text-warning' : 'text-success')}>
+                    {report.visualDepth.typography.mobileSmallInputs}
+                  </strong>
+                </span>
+                <span>
+                  Image sizing:{' '}
+                  <strong className={cn('tabular', report.visualDepth.imageIssues.length > 0 ? 'text-warning' : 'text-success')}>
+                    {report.visualDepth.imageIssues.length}
+                  </strong>
+                </span>
+                {report.visualDepth.typography.hierarchyInverted && (
+                  <span className="text-warning font-semibold">Inverted H1/H2</span>
+                )}
+              </div>
+
+              {report.visualDepth.typography.fontFamilies.length > 0 && (
+                <p className="truncate font-mono text-[10px] text-muted-foreground">
+                  Loaded: {report.visualDepth.typography.fontFamilies.join(' · ')}
+                </p>
+              )}
+            </div>
           )}
         </section>
       )}

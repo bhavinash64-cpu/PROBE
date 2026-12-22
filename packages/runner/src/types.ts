@@ -1,4 +1,14 @@
 import type { ExecutionMode, Viewport } from '@probe/schemas';
+import type { SiteIntelligenceProfile } from './site-brain.js';
+import type { VisualDepthMetrics } from './visual-depth.js';
+
+export type { SiteArchetype, SiteIntelligenceProfile } from './site-brain.js';
+export type {
+  ImageSizingIssue,
+  LogoAuditResult,
+  TypographyAuditResult,
+  VisualDepthMetrics,
+} from './visual-depth.js';
 
 export type SwarmAgentId = 'explorer' | 'clicker' | 'forms' | 'layout' | 'network' | 'a11y';
 
@@ -215,4 +225,6 @@ export interface RawScanEvidence {
   seo: SeoMetrics | null;
   performance: PerformanceMetrics | null;
   deepSoakMetrics?: DeepSoakMetrics;
+  siteIntelligence?: SiteIntelligenceProfile;
+  visualDepth?: VisualDepthMetrics;
 }

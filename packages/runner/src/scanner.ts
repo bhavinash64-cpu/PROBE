@@ -17,6 +17,8 @@ import {
   runDeepDomAudit,
   waitForDomStability,
 } from './dom-probes.js';
+import { classifySiteIntent, executeSitePlaybook } from './site-brain.js';
+import { runVisualDepthAudit } from './visual-depth.js';
 import type {
   ConsoleRecord,
   CookieFinding,
@@ -30,9 +32,11 @@ import type {
   ScanOptions,
   SecretFinding,
   SeoMetrics,
+  SiteIntelligenceProfile,
   SwarmAgentId,
   SwarmCursorPoint,
   ViewportMetrics,
+  VisualDepthMetrics,
 } from './types.js';
 
 export interface SwarmAgentSpec {
@@ -133,6 +137,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let missingMainLandmark = false;
   let stuckSpinners = 0;
   let assertionsExecuted = 0;
+  let siteIntelligence: SiteIntelligenceProfile | undefined;
+  let visualDepth: VisualDepthMetrics | undefined;
 
   const consoleRecords: ConsoleRecord[] = [];
   const pageErrors: PageErrorRecord[] = [];
@@ -460,6 +466,48 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     }
 
     checkAborted(runController.signal);
+    siteIntelligence = await classifySiteIntent(page);
+    assertionsExecuted += 1;
+    emit(
+      'exploring',
+      `Brain classified target as ${siteIntelligence.label} (${Math.round(siteIntelligence.confidence * 100)}%)${siteIntelligence.emptyInitialReason ? ` — ${siteIntelligence.emptyInitialReason}` : ''}`,
+      18,
+      {
+        currentUrl: page.url(),
+        agentId: 'explorer',
+        action: `Archetype: ${siteIntelligence.label}`,
+      }
+    );
+
+    if (
+      siteIntelligence.archetype === 'video_search_platform' ||
+      siteIntelligence.archetype === 'search_directory' ||
+      siteIntelligence.emptyInitialReason
+    ) {
+      checkAborted(runController.signal);
+      siteIntelligence = await executeSitePlaybook(page, siteIntelligence);
+      if (siteIntelligence.searchTriggered) {
+        await waitForDomStability(page, 350, 1_800);
+        if (!pagesVisited.includes(page.url())) {
+          pagesVisited.push(page.url());
+        }
+        actionsExecuted.push(
+          `Site playbook search "${siteIntelligence.searchQuery}" (${siteIntelligence.searchResultCount ?? 0} result items)`
+        );
+        emit(
+          'exploring',
+          `Playbook searched "${siteIntelligence.searchQuery}" — found ${siteIntelligence.searchResultCount ?? 0} result item(s) to inspect`,
+          20,
+          {
+            currentUrl: page.url(),
+            agentId: 'forms',
+            action: `Searched "${siteIntelligence.searchQuery}"`,
+          }
+        );
+      }
+    }
+
+    checkAborted(runController.signal);
     const errCountInit = consoleRecords.filter((c) => c.type === 'error' || c.isHydration).length + pageErrors.length;
     const netFailInit = networkRecords.filter((n) => n.failed).length;
     await setSwarmCursor(page, 'network', 1240, 120, errCountInit > 0 || netFailInit > 0 ? `${errCountInit} err / ${netFailInit} fail` : 'Monitoring HTTP & console', { alert: errCountInit > 0 || netFailInit > 0 });
@@ -610,6 +658,18 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         overlaps: [],
       }));
       overlaps.push(...inspected.overlaps);
+      if (vp.name === 'desktop') {
+        visualDepth = await runVisualDepthAudit(page, false);
+        assertionsExecuted += 4;
+      } else if (vp.name === 'mobile') {
+        const mobileDepth = await runVisualDepthAudit(page, true);
+        if (visualDepth) {
+          visualDepth.typography.mobileSmallInputs = mobileDepth.typography.mobileSmallInputs;
+        } else {
+          visualDepth = mobileDepth;
+        }
+        assertionsExecuted += 1;
+      }
       const shot =
         options.captureScreenshots || options.captureLiveFrames
           ? await captureFrame(page, 68)
@@ -1285,6 +1345,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         stuckSpinners,
         oversizedScripts,
       },
+      ...(siteIntelligence ? { siteIntelligence } : {}),
+      ...(visualDepth ? { visualDepth } : {}),
     };
   } finally {
     clearTimeout(watchdogTimer);

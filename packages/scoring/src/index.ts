@@ -816,6 +816,217 @@ export function normalizeAndScore(
     }
   }
 
+  // 9. Ultra-Core Visual Depth (Logo verification, Typography scale, WCAG contrast, iOS zoom trap, Image sizing)
+  const vd = evidence.visualDepth;
+  if (vd) {
+    for (const logoIssue of vd.logo.issues) {
+      const isBroken = /failed to load/i.test(logoIssue);
+      const sev: Severity = isBroken ? 'warning' : 'polish';
+      const key = `vd:logo:${logoIssue.slice(0, 64)}`;
+      const title = `Brand logo issue: ${logoIssue}`;
+      const fix = isBroken
+        ? 'Verify the logo asset path returns HTTP 200 and consider an inline crisp SVG logo mark.'
+        : 'Use a vector SVG logo or 2x high-DPI raster matching its rendered aspect ratio, sized cleanly between 20px and 48px tall in headers.';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: 'ui_ux',
+        severity: sev,
+        title,
+        description: `${logoIssue}${vd.logo.selector ? ` (${vd.logo.selector})` : ''} — rendered ${vd.logo.width}×${vd.logo.height}px${vd.logo.naturalWidth ? ` (native ${vd.logo.naturalWidth}×${vd.logo.naturalHeight}px)` : ''}.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: logoIssue,
+            ...(vd.logo.selector ? { selector: vd.logo.selector } : {}),
+          },
+        ],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({
+          title,
+          severity: sev,
+          url: evidence.targetUrl,
+          viewport: '1440×900',
+          evidenceSummary: `${vd.logo.width}×${vd.logo.height}px${vd.logo.naturalWidth ? ` (native ${vd.logo.naturalWidth}×${vd.logo.naturalHeight}px)` : ''}`,
+          suggestedFix: fix,
+        }),
+      });
+    }
+
+    const ty = vd.typography;
+    if (ty.hierarchyInverted) {
+      const title = 'Inverted heading hierarchy detected';
+      const fix = 'Ensure semantic visual hierarchy flows clearly: H1 > H2 > body text (e.g. 28–48px H1, 20–24px H2, 14–16px body).';
+      pushUnique(issuesMap, 'vd:ty:hierarchy', {
+        id: issueId('vd:ty:hierarchy'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Measured sizes break top-down hierarchy (H1=${ty.h1SizePx ?? 'n/a'}px, H2=${ty.h2SizePx ?? 'n/a'}px, Body=${ty.bodySizePx ?? 'n/a'}px).`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `H1=${ty.h1SizePx ?? 'none'}px, H2=${ty.h2SizePx ?? 'none'}px, Body=${ty.bodySizePx ?? 'none'}px` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `H1=${ty.h1SizePx}px / H2=${ty.h2SizePx}px / Body=${ty.bodySizePx}px`, suggestedFix: fix }),
+      });
+    }
+    if (ty.tinyTextCount >= 3) {
+      const title = `${ty.tinyTextCount} text element(s) below 10.5px readability floor`;
+      const fix = 'Raise captions, badges, and metadata labels to at least 11–12px for crisp cross-display legibility.';
+      pushUnique(issuesMap, 'vd:ty:tiny', {
+        id: issueId('vd:ty:tiny'),
+        category: 'ui_ux',
+        severity: ty.tinyTextCount >= 10 ? 'warning' : 'polish',
+        title,
+        description: `Smallest readable element measured ${ty.minTextSizePx}px; ${ty.tinyTextCount} element(s) rendered smaller than 10.5px.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `minTextSizePx=${ty.minTextSizePx}, tinyTextCount=${ty.tinyTextCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: ty.tinyTextCount >= 10 ? 'warning' : 'polish', url: evidence.targetUrl, evidenceSummary: `min=${ty.minTextSizePx}px, count=${ty.tinyTextCount}`, suggestedFix: fix }),
+      });
+    }
+    if (ty.fontFamilyCount >= 5) {
+      const title = `Fragmented typography (${ty.fontFamilyCount} font families loaded)`;
+      const fix = 'Consolidate UI typography down to 1 primary sans family + 1 monospace family to sharpen brand identity and reduce webfont transfer.';
+      pushUnique(issuesMap, 'vd:ty:fonts', {
+        id: issueId('vd:ty:fonts'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `Detected fonts: ${ty.fontFamilies.join(', ')}.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${ty.fontFamilyCount} families: ${ty.fontFamilies.join(', ')}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: ty.fontFamilies.join(', '), suggestedFix: fix }),
+      });
+    }
+    if (ty.crampedLineHeightCount > 0) {
+      const title = `${ty.crampedLineHeightCount} paragraph(s) with cramped line-height (<1.18)`;
+      const fix = 'Set body paragraph line-height between 1.45 and 1.65 (`leading-relaxed`) to improve scanning comfort.';
+      pushUnique(issuesMap, 'vd:ty:lh', {
+        id: issueId('vd:ty:lh'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `${ty.crampedLineHeightCount} multi-word paragraph(s) use a line-height ratio under 1.18.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `crampedLineHeightCount=${ty.crampedLineHeightCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (ty.overlongLineCount >= 2) {
+      const title = `${ty.overlongLineCount} paragraph(s) exceed comfortable reading width`;
+      const fix = 'Constrain long-form paragraphs to `max-w-prose` (~60–75 characters per line) for effortless reading.';
+      pushUnique(issuesMap, 'vd:ty:measure', {
+        id: issueId('vd:ty:measure'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `${ty.overlongLineCount} body paragraph(s) span wider than ~62× font-size on desktop.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `overlongLineCount=${ty.overlongLineCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (ty.lowContrastCount > 0) {
+      const sev: Severity = ty.lowContrastCount >= 6 ? 'warning' : 'polish';
+      const title = `${ty.lowContrastCount} low-contrast text element(s) below WCAG AA`;
+      const sampleText = ty.lowContrastSamples.length > 0 ? ` Samples: ${ty.lowContrastSamples.join('; ')}.` : '';
+      const fix = 'Darken light-mode muted text (or lighten dark-mode text) until normal copy hits >=4.5:1 contrast and large text hits >=3.0:1.';
+      pushUnique(issuesMap, 'vd:ty:contrast', {
+        id: issueId('vd:ty:contrast'),
+        category: 'seo_a11y',
+        severity: sev,
+        title,
+        description: `Relative luminance contrast check found ${ty.lowContrastCount} element(s) under WCAG AA.${sampleText}`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: ty.lowContrastSamples.join(' | ') || `${ty.lowContrastCount} low-contrast nodes` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: sev, url: evidence.targetUrl, evidenceSummary: ty.lowContrastSamples.join('; ') || title, suggestedFix: fix }),
+      });
+    }
+    if (ty.mobileSmallInputs > 0) {
+      const title = `${ty.mobileSmallInputs} mobile input(s) under 16px (iOS auto-zoom trap)`;
+      const fix = 'Set `text-base` (16px) on `<input>`, `<select>`, and `<textarea>` on mobile viewports so Safari/iOS does not unexpectedly zoom on focus.';
+      pushUnique(issuesMap, 'vd:ty:ios_zoom', {
+        id: issueId('vd:ty:ios_zoom'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `${ty.mobileSmallInputs} visible form control(s) render smaller than 16px at 390×844 mobile width.`,
+        url: evidence.targetUrl,
+        viewport: 'mobile',
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `mobileSmallInputs=${ty.mobileSmallInputs}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, viewport: '390×844', evidenceSummary: `${ty.mobileSmallInputs} input(s) < 16px`, suggestedFix: fix }),
+      });
+    }
+
+    for (const imgIssue of vd.imageIssues.slice(0, 6)) {
+      const sev: Severity = imgIssue.kind === 'distorted' ? 'warning' : 'polish';
+      const label =
+        imgIssue.kind === 'distorted'
+          ? 'Distorted image aspect ratio'
+          : imgIssue.kind === 'blurry'
+            ? 'Blurry upscaled image'
+            : 'Oversized raster image';
+      const key = `vd:img:${imgIssue.kind}:${imgIssue.src.slice(0, 64)}`;
+      const fix =
+        imgIssue.kind === 'distorted'
+          ? 'Add `object-cover` or `object-contain` and match container aspect ratio to the natural image dimensions.'
+          : imgIssue.kind === 'blurry'
+            ? 'Serve a higher-resolution source (at least 1x–2x rendered display width) or use an SVG for graphics.'
+            : 'Resize/compress the source image or supply responsive `srcset` sizes to cut wasted bytes.';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: imgIssue.kind === 'oversized' ? 'performance' : 'ui_ux',
+        severity: sev,
+        title: `${label}: ${safePathname(imgIssue.src)}`,
+        description: `${imgIssue.detail} (${imgIssue.src})`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: imgIssue.detail, requestUrl: imgIssue.src }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title: `${label}: ${safePathname(imgIssue.src)}`, severity: sev, url: evidence.targetUrl, evidenceSummary: imgIssue.detail, suggestedFix: fix }),
+      });
+    }
+  }
+
   // Merge grounded AI issues (confidence >= 0.75 enforced)
   for (const ai of options?.aiIssues ?? []) {
     if (ai.confidence < 0.75 || ai.evidence.length === 0) continue;
@@ -896,8 +1107,18 @@ export function normalizeAndScore(
     categoryScores,
     issues,
     artifacts: [],
-    summary: `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
+    summary: [
+      evidence.siteIntelligence ? `[${evidence.siteIntelligence.label}]` : '',
+      `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
+      evidence.siteIntelligence?.searchTriggered
+        ? `Playbook searched "${evidence.siteIntelligence.searchQuery}" (${evidence.siteIntelligence.searchResultCount ?? 0} result items).`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
     ...(evidence.deepSoakMetrics ? { deepSoakMetrics: evidence.deepSoakMetrics } : {}),
+    ...(evidence.siteIntelligence ? { siteIntelligence: evidence.siteIntelligence } : {}),
+    ...(evidence.visualDepth ? { visualDepth: evidence.visualDepth } : {}),
   };
 }
 

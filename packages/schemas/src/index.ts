@@ -153,6 +153,69 @@ export const DeepSoakMetricsSchema = z.object({
 });
 export type DeepSoakMetricsSummary = z.infer<typeof DeepSoakMetricsSchema>;
 
+export const SiteArchetypeSchema = z.enum([
+  'video_search_platform',
+  'search_directory',
+  'ecommerce_store',
+  'docs_knowledge',
+  'social_community',
+  'saas_marketing',
+  'web_app_dashboard',
+  'portfolio_creative',
+  'auth_gate',
+  'generic_web',
+]);
+
+export const SiteIntelligenceSchema = z.object({
+  archetype: SiteArchetypeSchema,
+  label: z.string().min(1),
+  purpose: z.string().min(1),
+  confidence: z.number().min(0).max(1),
+  signals: z.array(z.string()),
+  playbookSteps: z.array(z.string()),
+  emptyInitialReason: z.string().optional(),
+  searchTriggered: z.boolean(),
+  searchQuery: z.string().optional(),
+  searchResultCount: z.number().int().min(0).optional(),
+});
+export type SiteIntelligenceSummary = z.infer<typeof SiteIntelligenceSchema>;
+
+export const VisualDepthSchema = z.object({
+  logo: z.object({
+    found: z.boolean(),
+    kind: z.enum(['img', 'svg']).optional(),
+    width: z.number(),
+    height: z.number(),
+    naturalWidth: z.number().optional(),
+    naturalHeight: z.number().optional(),
+    issues: z.array(z.string()),
+    selector: z.string().optional(),
+  }),
+  typography: z.object({
+    fontFamilies: z.array(z.string()),
+    fontFamilyCount: z.number().int().min(0),
+    h1SizePx: z.number().nullable(),
+    h2SizePx: z.number().nullable(),
+    bodySizePx: z.number().nullable(),
+    minTextSizePx: z.number().nullable(),
+    tinyTextCount: z.number().int().min(0),
+    hierarchyInverted: z.boolean(),
+    crampedLineHeightCount: z.number().int().min(0),
+    overlongLineCount: z.number().int().min(0),
+    lowContrastCount: z.number().int().min(0),
+    lowContrastSamples: z.array(z.string()),
+    mobileSmallInputs: z.number().int().min(0),
+  }),
+  imageIssues: z.array(
+    z.object({
+      src: z.string(),
+      kind: z.enum(['distorted', 'oversized', 'blurry']),
+      detail: z.string(),
+    })
+  ),
+});
+export type VisualDepthSummary = z.infer<typeof VisualDepthSchema>;
+
 export const AuditReportSchema = z.object({
   schemaVersion: z.literal('1.0'),
   runId: z.string().min(1),
@@ -169,6 +232,8 @@ export const AuditReportSchema = z.object({
   artifacts: z.array(ArtifactSchema),
   summary: z.string().optional(),
   deepSoakMetrics: DeepSoakMetricsSchema.optional(),
+  siteIntelligence: SiteIntelligenceSchema.optional(),
+  visualDepth: VisualDepthSchema.optional(),
 });
 export type AuditReport = z.infer<typeof AuditReportSchema>;
 
