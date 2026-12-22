@@ -450,3 +450,13 @@
   - Hid `Swarm`, `Code review`, and `CLI & local` from the primary left rail (still fully accessible via `Target Bay`, `Probe ▾`, and `⌘K`), replacing them with **`Target Bay`**, **`Compare`** (Before/After diffs), **`Library`**, and **`Plan & quotas`**.
   - Added a real-data **`HEALTH PULSE`** mini-card displaying the workspace average score and color-coded 8-bar trajectory sparkline from Neon PostgreSQL.
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc --noEmit --incremental false` and `next build`.
+
+### True Black Dark Theme, Working Compare Route, Highlighted Nav, Simple Billing & Probe Mode Switcher (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Fixed `Compare` Tab (`apps/web/src/app/app/history/page.tsx`):** Wired `?tab=compare` to auto-select the two latest completed runs (preferring same target URL) and immediately open the Before/After diff comparison dialog.
+- **Hidden `Health pulse` & Crisp Active Highlights (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Removed the `Health pulse` card from the sidebar per user direction.
+  - Added unmistakable active states across `Target Bay`, `Compare`, `Library`, and `Plan & quotas` (solid `bg-sidebar-accent`, semibold text, `2.5px` Electric Indigo left rail marker, and indigo icon).
+  - Replaced the ChatGPT-like top-center gray pill toggle (`Web URL | Code Review`) with Probe's own monospace underline switcher (`TARGET | CODE STUDIO` with a `2px` Electric Indigo bottom bar).
+- **Simplified `Plan & quotas` (`apps/web/src/app/app/billing/page.tsx`):** Stripped bloat down to one crisp live usage strip (`Cloud runs`, `CLI runs`, `AI tokens`, `Est. $`, `CSV`), 3 tight plan cards (`Free $0`, `Pro $19`, `Team $49` with 4 bullets each), and a compact 4-row runtime limits list.
+- **True Black Dark Theme (`apps/web/src/app/globals.css`, `apps/desktop/src/main.ts`):** Replaced navy-blue dark surfaces (`#0B0F17`/`#111827`) with neutral carbon black (`#000000` bg, `#050505` sidebar, `#0A0A0A` cards/titlebar, `#141414` elevated, `#242424` borders, `#EDEDED` text) — synced to the native Windows `.exe` `titleBarOverlay`.
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified via `@probe/web` `tsc`, `next build`, and `electron-builder` packaging.

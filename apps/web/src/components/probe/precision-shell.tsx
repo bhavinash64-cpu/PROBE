@@ -262,6 +262,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   );
 
   const isHomeCanvas = pathname === '/app';
+  const currentSearchTab = searchParams?.get('tab') ?? '';
   const currentHomeMode =
     pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
       ? 'code'
@@ -348,17 +349,6 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]
   );
-  const pulseData = useMemo(() => {
-    const scored = runs
-      .filter((r): r is WorkspaceRun & { overallScore: number } => r.overallScore !== null)
-      .slice(0, 8)
-      .reverse();
-    const avg =
-      scored.length > 0
-        ? Math.round(scored.reduce((acc, r) => acc + r.overallScore, 0) / scored.length)
-        : null;
-    return { scored, avg };
-  }, [runs]);
   const routeLabel = useMemo(() => getRouteLabel(pathname), [pathname]);
   const displayName = session?.name ?? 'Local Operator';
   const displayEmail = session?.email ?? 'local@probe.dev';
@@ -466,21 +456,39 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-5">
           <nav className="space-y-0.5 pt-1" aria-label="Main Navigation">
             {CORE_NAV.map((item) => {
-              const active = item.match(pathname);
+              const active =
+                item.href === '/app/history?tab=compare'
+                  ? pathname.startsWith('/app/history') && currentSearchTab === 'compare'
+                  : item.href === '/app/history'
+                    ? (pathname.startsWith('/app/history') && currentSearchTab !== 'compare') ||
+                      pathname.startsWith('/app/projects') ||
+                      pathname.startsWith('/app/reports')
+                    : item.match(pathname);
               const linkEl = (
                 <Link
                   key={item.href}
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex h-8 items-center rounded-lg text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                    'relative flex h-8.5 items-center rounded-md text-[13px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                     isCompact ? 'justify-center px-0' : 'gap-2.5 px-2.5',
                     active
-                      ? 'bg-secondary font-medium text-foreground'
-                      : 'text-foreground/80 hover:bg-secondary/75 hover:text-foreground'
+                      ? 'bg-sidebar-accent font-semibold text-foreground'
+                      : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
                   )}
                 >
-                  <item.icon className="size-4 shrink-0 text-muted-foreground" />
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-primary"
+                    />
+                  )}
+                  <item.icon
+                    className={cn(
+                      'size-4 shrink-0 transition-colors',
+                      active ? 'text-primary' : 'text-muted-foreground'
+                    )}
+                  />
                   {!isCompact && <span className="truncate">{item.label}</span>}
                 </Link>
               );
@@ -496,38 +504,6 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               return linkEl;
             })}
           </nav>
-
-          {/* Signature Probe Health Pulse Mini-Card (real Neon PG scores only) */}
-          {!isCompact && pulseData.avg !== null && (
-            <Link
-              href="/app/history"
-              className="mx-1.5 block rounded-xl border border-border/70 bg-card/70 px-3 py-2.5 transition-colors hover:border-foreground/20 hover:bg-card"
-            >
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-                <span>Health pulse</span>
-                <span className="tabular font-semibold text-foreground">{pulseData.avg}/100</span>
-              </div>
-              <div className="mt-2 flex h-5 items-end gap-1" aria-hidden="true">
-                {pulseData.scored.map((r) => (
-                  <span
-                    key={r.id}
-                    className={cn(
-                      'flex-1 rounded-xs',
-                      r.overallScore >= 85
-                        ? 'bg-success/80'
-                        : r.overallScore >= 65
-                          ? 'bg-warning/80'
-                          : 'bg-destructive/80'
-                    )}
-                    style={{ height: `${Math.max(20, r.overallScore)}%` }}
-                  />
-                ))}
-              </div>
-              <p className="mt-1.5 text-[10.5px] text-muted-foreground">
-                Last {pulseData.scored.length} scored audit{pulseData.scored.length === 1 ? '' : 's'}
-              </p>
-            </Link>
-          )}
 
           {/* Pinned Sites (only shown when expanded) */}
           {!isCompact && pinned.length > 0 && (
@@ -838,12 +814,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Center: Mode Pill on Home Canvas only */}
+          {/* Center: Probe's Own Hairline Underline Mode Switcher (zero ChatGPT pill clone) */}
           {isHomeCanvas && (
             <div
               role="tablist"
-              aria-label="Home workspace mode"
-              className="absolute left-1/2 -translate-x-1/2 inline-flex items-center rounded-full bg-secondary/80 p-0.5 text-[12px]"
+              aria-label="Probe instrument mode"
+              className="absolute left-1/2 -translate-x-1/2 inline-flex h-10 items-stretch gap-5 font-mono text-[11px] uppercase tracking-wider"
             >
               <button
                 type="button"
@@ -851,13 +827,19 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                 aria-selected={currentHomeMode === 'qa'}
                 onClick={() => router.push('/app')}
                 className={cn(
-                  'h-7 cursor-pointer rounded-full px-3.5 font-medium transition-colors duration-100',
+                  'relative cursor-pointer px-1 font-semibold transition-colors duration-100',
                   currentHomeMode === 'qa'
-                    ? 'bg-card text-foreground shadow-sm'
+                    ? 'text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                Web URL
+                Target
+                {currentHomeMode === 'qa' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
+                  />
+                )}
               </button>
               <button
                 type="button"
@@ -865,13 +847,19 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                 aria-selected={currentHomeMode === 'code'}
                 onClick={() => router.push('/app?mode=code')}
                 className={cn(
-                  'h-7 cursor-pointer rounded-full px-3.5 font-medium transition-colors duration-100',
+                  'relative cursor-pointer px-1 font-semibold transition-colors duration-100',
                   currentHomeMode === 'code'
-                    ? 'bg-card text-foreground shadow-sm'
+                    ? 'text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                Code Review
+                Code Studio
+                {currentHomeMode === 'code' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
+                  />
+                )}
               </button>
             </div>
           )}

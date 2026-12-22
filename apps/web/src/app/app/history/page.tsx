@@ -98,6 +98,29 @@ function HistoryInner() {
   const [sliderPos, setSliderPos] = useState(50);
 
   const projectFilter = searchParams?.get('project') ?? 'all';
+  const openCompareParam = searchParams?.get('tab') === 'compare';
+
+  // Auto-open Before/After Compare when opened via sidebar Compare tab (?tab=compare)
+  useEffect(() => {
+    if (!openCompareParam || loading) return;
+    const completed = runs.filter((r) => r.status === 'completed');
+    if (completed.length >= 2) {
+      // Prefer two completed runs on the same target URL for meaningful diff
+      const byUrl = new Map<string, WorkspaceRun[]>();
+      for (const r of completed) {
+        const key = stripScheme(r.targetUrl).replace(/\/$/, '').toLowerCase();
+        const arr = byUrl.get(key) ?? [];
+        arr.push(r);
+        byUrl.set(key, arr);
+      }
+      const samePair = Array.from(byUrl.values()).find((arr) => arr.length >= 2);
+      const pair = samePair ? samePair.slice(0, 2) : completed.slice(0, 2);
+      setSelected(pair.map((r) => r.id));
+      setComparing(true);
+    } else {
+      toast.info('Run at least 2 completed audits to compare before/after scores.');
+    }
+  }, [openCompareParam, loading, runs]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();

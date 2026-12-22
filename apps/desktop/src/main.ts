@@ -234,8 +234,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle('probe:set-theme', (_event, theme: 'light' | 'dark') => {
     if (!mainWindow || mainWindow.isDestroyed() || process.platform !== 'win32') return;
     mainWindow.setTitleBarOverlay({
-      color: theme === 'dark' ? '#111827' : '#FFFFFF',
-      symbolColor: theme === 'dark' ? '#F3F5F9' : '#171B25',
+      color: theme === 'dark' ? '#0A0A0A' : '#FFFFFF',
+      symbolColor: theme === 'dark' ? '#EDEDED' : '#171B25',
       height: 40,
     });
   });
