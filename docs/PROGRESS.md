@@ -524,3 +524,12 @@
   - **`/app/automations` (`6.96 kB`):** Local regression watchers with CRUD, enable/pause switches, exact cron specs, score gates, real **`Run Now`** dispatch (`POST /api/runs` → opens Live Swarm), and copyable GitHub Actions **`CI YAML`**. Honest runtime note clarifies local persistence vs hosted cron.
 - **Rebuilt & Verified:** `@probe/web` `tsc --noEmit --incremental false`, `next build` (`28/28` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,487` bytes, `22-12-2026 19:31:12`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction ("better dont run test"); verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Calm 2-Mode Toggle (`Live Scan | Code Review`) & Full Plans / Quotas / Usage Page (PR `feat/windows-desktop-and-code-review` — 2026-12-22)
+- **Top Toggle Refined (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Removed `VERIFY` from the top bar (kept in sidebar **`Compare`** / `/app/history?tab=compare`).
+  - Replaced uppercase tracked-out `RUNTIME · STATIC · VERIFY` + pulsing dot/keycap noise with a calm, normal-case **`Live Scan` | `Code Review`** hairline underline switcher (`2px` Electric Indigo bar, `Ctrl+1` / `Ctrl+2` in tooltips only).
+- **Fixed Real Usage Counting Bug (`apps/web/src/lib/probe/plans.ts`):** Replaced invalid `'local_cli'` check with `executionMode === 'safe_cloud'` so local CLI and desktop runs count accurately instead of all showing as cloud runs.
+- **Upgraded `/app/billing` (`5.63 kB`):** Added 4-metric live usage meter (`Cloud browser runs`, `Local CLI & desktop`, `AI tokens`, `Browser compute`), complete 3-tier pricing cards (`Free $0`, `Pro $19`, `Team $49`, Monthly/Annual `-21%`) with all features & key limits, an 11-row quota comparison matrix, and all 6 enforced API/safety rate-limit rows.
+- **Rebuilt & Verified:** `@probe/web` `tsc --noEmit --incremental false`, `next build` (`28/28` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,969,410` bytes, `22-12-2026 19:46:10`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

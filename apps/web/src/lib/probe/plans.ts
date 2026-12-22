@@ -198,8 +198,8 @@ export function computeWorkspaceUsage(
     return Number.isFinite(ts) ? ts >= cutoff : true;
   });
 
-  const cloudRuns30d = recent.filter((r) => r.executionMode !== 'local_cli').length;
-  const cliRuns30d = recent.filter((r) => r.executionMode === 'local_cli').length;
+  const cloudRuns30d = recent.filter((r) => r.executionMode === 'safe_cloud').length;
+  const cliRuns30d = recent.filter((r) => r.executionMode !== 'safe_cloud').length;
   const totalTokens =
     (health?.usage?.totalInputTokens ?? 0) + (health?.usage?.totalOutputTokens ?? 0);
   const estimatedCostUsd = health?.estimatedCostUsd ?? 0;

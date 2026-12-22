@@ -304,17 +304,13 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
   const isHomeCanvas = pathname === '/app';
   const currentSearchTab = searchParams?.get('tab') ?? '';
-  const showModeRail =
-    pathname === '/app' ||
-    pathname.startsWith('/app/code-review') ||
-    (pathname.startsWith('/app/history') && currentSearchTab === 'compare');
-  const activeRailLane: 'runtime' | 'static' | 'verify' =
+  const showModeToggle =
+    pathname === '/app' || pathname.startsWith('/app/code-review');
+  const activeMode: 'scan' | 'code' =
     pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
-      ? 'static'
-      : pathname.startsWith('/app/history') && currentSearchTab === 'compare'
-        ? 'verify'
-        : 'runtime';
-  const currentHomeMode = activeRailLane === 'static' ? 'code' : 'qa';
+      ? 'code'
+      : 'scan';
+  const currentHomeMode = activeMode === 'code' ? 'code' : 'qa';
 
   useEffect(() => {
     try {
@@ -360,9 +356,6 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
       } else if ((e.metaKey || e.ctrlKey) && e.key === '2') {
         e.preventDefault();
         router.push('/app/code-review');
-      } else if ((e.metaKey || e.ctrlKey) && e.key === '3') {
-        e.preventDefault();
-        router.push('/app/history?tab=compare');
       } else if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const t = e.target as HTMLElement | null;
         if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA' && !t.isContentEditable)) {
@@ -894,53 +887,44 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Center: Probe's Signature 3-Lane Engineering Rail (RUNTIME · STATIC · VERIFY) */}
-          {showModeRail && (
+          {/* Center: Clean, Quiet Mode Toggle (Live Scan | Code Review) */}
+          {showModeToggle && (
             <div
               role="tablist"
-              aria-label="Probe engineering mode"
-              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 h-10 items-stretch gap-4 font-mono text-[10.5px] uppercase tracking-wider"
+              aria-label="Probe mode"
+              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 h-10 items-stretch gap-6"
             >
               {([
-                { id: 'runtime', label: 'Runtime', keycap: '⌘1', href: '/app', liveDot: activeRuns.length > 0 },
-                { id: 'static', label: 'Static', keycap: '⌘2', href: '/app/code-review', liveDot: false },
-                { id: 'verify', label: 'Verify', keycap: '⌘3', href: '/app/history?tab=compare', liveDot: false },
-              ] as const).map((lane) => {
-                const active = activeRailLane === lane.id;
+                { id: 'scan', label: 'Live Scan', href: '/app', tip: 'Live browser scan (Ctrl+1)' },
+                { id: 'code', label: 'Code Review', href: '/app/code-review', tip: 'AST & GitHub code review (Ctrl+2)' },
+              ] as const).map((tab) => {
+                const active = activeMode === tab.id;
                 return (
-                  <button
-                    key={lane.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => router.push(lane.href)}
-                    className={cn(
-                      'relative inline-flex cursor-pointer items-center gap-1.5 px-1 font-semibold transition-colors duration-100',
-                      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 rounded-full transition-colors',
-                        lane.liveDot
-                          ? 'bg-success animate-pulse'
-                          : active
-                            ? 'bg-primary'
-                            : 'bg-transparent'
-                      )}
-                    />
-                    <span>{lane.label}</span>
-                    <span className="hidden lg:inline text-[9px] font-normal text-muted-foreground/65">
-                      {lane.keycap}
-                    </span>
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-primary"
-                      />
-                    )}
-                  </button>
+                  <Tooltip key={tab.id}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => router.push(tab.href)}
+                        className={cn(
+                          'relative cursor-pointer px-0.5 text-[13px] transition-colors duration-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          active
+                            ? 'font-semibold text-foreground'
+                            : 'font-medium text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {tab.label}
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-primary"
+                          />
+                        )}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">{tab.tip}</TooltipContent>
+                  </Tooltip>
                 );
               })}
             </div>
