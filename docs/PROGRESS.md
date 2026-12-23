@@ -557,3 +557,18 @@
   - Added **recursive BFS internal link discovery** on every visited route + **mid/bottom scroll passes** in Deep Soak mode so bots genuinely sustain 10–30 min exploration across complex apps.
 - **Rebuilt & Verified:** `@probe/runner`, `@probe/worker`, `@probe/cli`, `@probe/web` (`29/29` routes, `/app/settings` `18.5 kB`, `/api/ai/models` `173 B`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,974,424` bytes, `22-12-2026 20:14:15`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Per-User Browser ↔ Desktop Workspace Sync & Native Windows Tools (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Per-User Workspace Sync (`packages/database/src/schema.ts`, `apps/web/src/app/api/sync/route.ts`):**
+  - Added `workspace_sync` table (Drizzle schema + auto-initializing Neon PostgreSQL DDL + memory fallback) isolated strictly per `email` + SHA-256 hashed `syncKey` with `timingSafeEqual` verification.
+  - Recursively strips sensitive keys (`apiKey`, `secret`, `password`, `bearerToken`) before storing sync blobs (`<=256 KB`).
+  - Supports `GET`/`PUT /api/sync` plus 10-minute **`SYNC-XXXXXX`** device pairing codes via `POST /api/sync` (`action=create` / `redeem`).
+- **Automatic Live Client Sync (`workspace-sync.ts`, `precision-shell.tsx`, `target-bay.tsx`, `engine-config.ts`, `sync-panel.tsx`, `settings/page.tsx`):**
+  - Syncs `pinned sites`, `Target Bay entered text`, `Fixes checkmarks`, `Agents config`, `Automations`, `Code Review history`, `Preferences`, and `Plan preview` seamlessly between Chrome & `Probe.exe` for the same user (runs & screenshots already shared via Neon PG).
+  - Pulls on focus and every 20s; pushes immediately on edits. Added **`WorkspaceSyncPanel`** inside Settings → `Devices & CLI` (`Sync now`, `Set Account`, `Generate link code`, `Link code`, `Open Web`).
+- **Native Windows Desktop Upgrades (`apps/desktop/src/main.ts`):**
+  - Added global **`Ctrl+Shift+P`** hotkey to summon/hide Probe Desktop from anywhere in Windows.
+  - Expanded System Tray menu with direct jumps to `Target Bay`, `Fixes Inbox`, `Compare Runs`, `Code Review Studio`, `Agents & Playbooks`, `Automations`, `Sync & Settings`, and `Open Same Workspace in Browser`.
+  - Added native right-click context menu (`Cut` / `Copy` / `Paste` / `Select All`).
+- **Rebuilt & Verified:** `@probe/database`, `@probe/web` (`30/30` routes, `/api/sync` `175 B`, `/app/settings` `17.1 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,200` bytes, `23-12-2026 18:21:21`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

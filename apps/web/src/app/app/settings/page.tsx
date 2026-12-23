@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 
 import { useTheme, type Theme } from '@/components/theme-provider';
 import { ByokProviderPanel } from '@/components/probe/byok-panel';
+import { WorkspaceSyncPanel } from '@/components/probe/sync-panel';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import '@/lib/probe/desktop-bridge';
@@ -252,7 +253,9 @@ function SettingsInner() {
           )}
 
           {activeTab === 'devices' && (
-            <div className="divide-y divide-border/70 text-sm">
+            <div className="space-y-5 text-sm">
+              <WorkspaceSyncPanel />
+              <div className="divide-y divide-border/70">
               <div className="flex items-center justify-between gap-4 pb-4">
                 <div>
                   <p className="font-medium text-foreground">This runtime</p>
@@ -289,6 +292,7 @@ function SettingsInner() {
                   </p>
                 </div>
                 <span className="font-mono text-[11px] text-muted-foreground">x64 NSIS</span>
+              </div>
               </div>
             </div>
           )}

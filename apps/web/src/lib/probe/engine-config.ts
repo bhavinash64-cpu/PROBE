@@ -136,26 +136,32 @@ export function useAgentsConfig(): [AgentsConfig, (next: AgentsConfig) => void, 
   const [config, setConfigState] = useState<AgentsConfig>(DEFAULT_AGENTS_CONFIG);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(AGENTS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<AgentsConfig>;
-        setConfigState({
-          ...DEFAULT_AGENTS_CONFIG,
-          ...parsed,
-          enabledBots: { ...DEFAULT_AGENTS_CONFIG.enabledBots, ...(parsed.enabledBots ?? {}) },
-          playbookQueries: { ...DEFAULT_AGENTS_CONFIG.playbookQueries, ...(parsed.playbookQueries ?? {}) },
-        });
+    const load = () => {
+      try {
+        const raw = window.localStorage.getItem(AGENTS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<AgentsConfig>;
+          setConfigState({
+            ...DEFAULT_AGENTS_CONFIG,
+            ...parsed,
+            enabledBots: { ...DEFAULT_AGENTS_CONFIG.enabledBots, ...(parsed.enabledBots ?? {}) },
+            playbookQueries: { ...DEFAULT_AGENTS_CONFIG.playbookQueries, ...(parsed.playbookQueries ?? {}) },
+          });
+        }
+      } catch {
+        // ignore corrupted storage
       }
-    } catch {
-      // ignore corrupted storage
-    }
+    };
+    load();
+    window.addEventListener('probe-sync-applied', load);
+    return () => window.removeEventListener('probe-sync-applied', load);
   }, []);
 
   const setConfig = (next: AgentsConfig) => {
     setConfigState(next);
     try {
       window.localStorage.setItem(AGENTS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('probe-local-changed'));
     } catch {
       // ignore quota errors
     }
@@ -170,21 +176,27 @@ export function useAutomations(): [AutomationRule[], (next: AutomationRule[]) =>
   const [rules, setRulesState] = useState<AutomationRule[]>([]);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(AUTOMATIONS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as AutomationRule[];
-        if (Array.isArray(parsed)) setRulesState(parsed);
+    const load = () => {
+      try {
+        const raw = window.localStorage.getItem(AUTOMATIONS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as AutomationRule[];
+          if (Array.isArray(parsed)) setRulesState(parsed);
+        }
+      } catch {
+        // ignore corrupted storage
       }
-    } catch {
-      // ignore corrupted storage
-    }
+    };
+    load();
+    window.addEventListener('probe-sync-applied', load);
+    return () => window.removeEventListener('probe-sync-applied', load);
   }, []);
 
   const setRules = (next: AutomationRule[]) => {
     setRulesState(next);
     try {
       window.localStorage.setItem(AUTOMATIONS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('probe-local-changed'));
     } catch {
       // ignore quota errors
     }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -278,31 +278,34 @@ function registerIpcHandlers(): void {
   });
 }
 
+function openRouteInWindow(routePath: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const origin = new URL(getConfiguredAppUrl()).origin;
+  void mainWindow.loadURL(`${origin}${routePath}`);
+  mainWindow.show();
+  mainWindow.focus();
+}
+
 function setupTray(): void {
   const iconPath = getIconPath();
   if (!iconPath) return;
   const img = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('Probe QA Desktop');
+  tray.setToolTip('Probe QA Desktop (Ctrl+Shift+P)');
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      { label: 'Target Bay (Live Scan)', click: () => openRouteInWindow('/app') },
+      { label: 'Fixes Inbox', click: () => openRouteInWindow('/app/fixes') },
+      { label: 'Compare Runs', click: () => openRouteInWindow('/app/history?tab=compare') },
+      { label: 'Code Review Studio', click: () => openRouteInWindow('/app/code-review') },
+      { type: 'separator' },
+      { label: 'Agents & Playbooks', click: () => openRouteInWindow('/app/agents') },
+      { label: 'Automations', click: () => openRouteInWindow('/app/automations') },
+      { label: 'Sync & Settings', click: () => openRouteInWindow('/app/settings') },
+      { type: 'separator' },
       {
-        label: 'Open Probe Workspace',
-        click: () => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.show();
-            mainWindow.focus();
-          }
-        },
-      },
-      {
-        label: 'Code Review (Connected)',
-        click: () => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            void mainWindow.loadURL(`${new URL(getConfiguredAppUrl()).origin}/app/code-review`);
-            mainWindow.show();
-          }
-        },
+        label: 'Open Same Workspace in Browser',
+        click: () => void shell.openExternal(getConfiguredAppUrl()),
       },
       {
         label: 'Standalone Offline Studio',
@@ -331,6 +334,24 @@ app.setAsDefaultProtocolClient('probe');
 app.on('web-contents-created', (_event, contents) => {
   contents.session.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);
+  });
+
+  contents.on('context-menu', (_e, params) => {
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (params.isEditable) {
+      items.push(
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      );
+    } else if (params.selectionText) {
+      items.push({ role: 'copy' });
+    }
+    if (items.length > 0) {
+      Menu.buildFromTemplate(items).popup();
+    }
   });
 
   contents.on('will-navigate', (event, targetUrl) => {
@@ -372,8 +393,22 @@ if (!app.requestSingleInstanceLock()) {
     registerIpcHandlers();
     setupTray();
     createWindow();
+    globalShortcut.register('CommandOrControl+Shift+P', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isVisible() && mainWindow.isFocused()) {
+        mainWindow.hide();
+      } else {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
   });
 }
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
 
 app.on('window-all-closed', () => {
   tray?.destroy();

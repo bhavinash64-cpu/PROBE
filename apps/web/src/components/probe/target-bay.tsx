@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -118,6 +118,33 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
   const [depth, setDepth] = useState<DepthPreset>('standard');
   const [error, setError] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
+
+  // Sync Target Bay entered text across Browser <-> Probe Desktop for the same user
+  useEffect(() => {
+    const loadDraft = () => {
+      try {
+        const saved = window.localStorage.getItem('probe_target_draft_v1');
+        if (typeof saved === 'string' && saved.length > 0) setValue(saved);
+      } catch {
+        // ignore
+      }
+    };
+    loadDraft();
+    window.addEventListener('probe-sync-applied', loadDraft);
+    return () => window.removeEventListener('probe-sync-applied', loadDraft);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem('probe_target_draft_v1', value);
+        window.dispatchEvent(new Event('probe-local-changed'));
+      } catch {
+        // ignore
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [value]);
 
   const kind = useMemo(() => detectTargetKind(value), [value]);
   const meta = KIND_META[kind];

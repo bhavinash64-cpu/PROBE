@@ -104,3 +104,16 @@ export const usage = pgTable(
   },
   (t) => [index('usage_user_idx').on(t.userId), index('usage_run_idx').on(t.runId)]
 );
+
+/**
+ * Per-user Browser <-> Desktop Workspace Sync (strictly isolated per email + hashed sync key).
+ * Never stores BYOK API keys — only preferences, pinned sites, drafts, triage, agents, automations & review history.
+ */
+export const workspaceSync = pgTable('workspace_sync', {
+  accountKey: text('account_key').primaryKey(),
+  email: text('email').notNull(),
+  keyHash: text('key_hash').notNull(),
+  payload: jsonb('payload').notNull(),
+  updatedBy: text('updated_by').default('web').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});

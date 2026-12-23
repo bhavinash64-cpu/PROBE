@@ -82,6 +82,7 @@ import {
   usePinnedSites,
   wasExplicitlySignedOut,
 } from '@/lib/probe/session';
+import { useWorkspaceSyncBridge } from '@/lib/probe/workspace-sync';
 import type { WorkspaceHealth, WorkspaceProject, WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -296,6 +297,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
   const { data: health = null } = useWorkspaceHealth();
+  useWorkspaceSyncBridge();
   const activePlan = getPlanSpec(selectedTier);
   const usageStats = useMemo(
     () => computeWorkspaceUsage(runs, health, activePlan),
