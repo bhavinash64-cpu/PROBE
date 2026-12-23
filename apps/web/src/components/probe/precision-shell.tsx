@@ -809,17 +809,21 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const isFullScreenSettings = pathname.startsWith('/app/settings');
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-card text-foreground">
-      {/* Whisper-quiet Desktop Sidebar */}
-      <aside
-        className={cn(
-          'hidden md:block shrink-0 border-r border-border/60 transition-[width] duration-150 ease-out',
-          collapsed ? 'w-[56px]' : 'w-[240px]'
-        )}
-      >
-        {renderNavBody(collapsed)}
-      </aside>
+      {/* Whisper-quiet Desktop Sidebar (hidden on full-screen Settings console) */}
+      {!isFullScreenSettings && (
+        <aside
+          className={cn(
+            'hidden md:block shrink-0 border-r border-border/60 transition-[width] duration-150 ease-out',
+            collapsed ? 'w-[56px]' : 'w-[240px]'
+          )}
+        >
+          {renderNavBody(collapsed)}
+        </aside>
+      )}
 
       {/* Mobile Navigation Drawer */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -831,7 +835,8 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Seamless Canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
-        {/* Seamless 40px Topbar matching Electron titleBarOverlay */}
+        {/* Seamless 40px Topbar matching Electron titleBarOverlay (hidden on full-screen Settings) */}
+        {!isFullScreenSettings && (
         <header className="relative flex h-10 shrink-0 items-center justify-between gap-2 px-2.5 md:px-3">
           {/* Left: Mobile Drawer, Collapse, Back / Forward, Optional Route Label */}
           <div className="flex min-w-0 items-center gap-0.5">
@@ -1024,11 +1029,21 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             </Tooltip>
           </div>
         </header>
+        )}
 
         {/* Scrollable Workspace Content */}
-        <main className={cn('flex-1 overflow-y-auto', isHomeCanvas ? 'flex flex-col bg-card' : 'bg-background')}>
-          {isHomeCanvas ? (
-            <div className={cn('flex flex-1 flex-col', activeRuns.length > 0 && 'pb-20')}>
+        <main
+          className={cn(
+            'flex-1 overflow-y-auto',
+            isHomeCanvas
+              ? 'flex flex-col bg-card'
+              : isFullScreenSettings
+                ? 'flex flex-col bg-background'
+                : 'bg-background'
+          )}
+        >
+          {isHomeCanvas || isFullScreenSettings ? (
+            <div className={cn('flex flex-1 flex-col', activeRuns.length > 0 && !isFullScreenSettings && 'pb-20')}>
               {children}
             </div>
           ) : (

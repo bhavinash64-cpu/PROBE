@@ -650,3 +650,12 @@
 - **Fixed Time-Budget Local/Cloud Agents (`engine-config.ts`, `agents/page.tsx`, `live/page.tsx`):** Added `timeBudgetMinutes` (`1–30m`, presets `2m / 5m / 10m / 30m` + custom slider), per-bot share calculation, **Cloud / Local** execution toggle (with copyable zero-tunnel CLI command), and wired `timeoutMs` end-to-end into `/app/live`.
 - **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`31/31` routes; `/app/settings` `21.5 kB`, `/app/agents` `7.67 kB`, `/app/code-review` `14.6 kB`, `/app/live` `20.1 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,774` bytes, `23-12-2026 20:48:35`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, live `POST /api/code-review` smoke check, and `electron-builder` packaging.
+
+### Full-Screen Original Probe Settings Control Console (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Removed Double Sidebar (`apps/web/src/components/probe/precision-shell.tsx`):** Added `isFullScreenSettings` check so `/app/settings` renders **edge-to-edge full screen** with zero outer sidebar or nested header (while keeping auth, sync, and `Ctrl+K` command palette mounted).
+- **100% Original Probe Control Console (`apps/web/src/app/app/settings/page.tsx`):** Replaced the boxed left-rail clone with Probe's own full-width architecture:
+  - Sticky command topbar (`← Target Bay`, Probe mark + `Control Console`, live cross-console filter input, real `Neon PG` dot, `Light | Black` quick toggle, `Done`).
+  - Full-width horizontal pill tab strip (`Overview`, `AI Engines`, `Agents & Timers`, `Code Review`, `Appearance`, `Privacy & Storage`, `Sync & CLI`, `Plan & Usage`, `Shortcuts`, `Account`).
+  - **`Overview` Control Matrix:** Live 4-metric system readiness strip + spacious 2/3-column interactive bento cards with pointer-tracking `.probe-spotlight` highlights so every key setting is live right on arrival.
+- **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`31/31` routes; `/app/settings` `23.2 kB`, `167 kB` First Load JS), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,774` bytes, `23-12-2026 21:03:02`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
