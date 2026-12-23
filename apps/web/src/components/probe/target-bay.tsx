@@ -255,69 +255,71 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
       <form
         onSubmit={handleLaunch}
         className={cn(
-          'group relative rounded-[20px] border bg-card transition-all duration-150',
+          'group relative rounded-[20px] border-2 bg-card shadow-lift transition-all duration-150',
           error
-            ? 'border-destructive shadow-lift'
+            ? 'border-destructive ring-2 ring-destructive/20'
             : isLocked
-              ? 'border-foreground/30 shadow-lift'
-              : 'border-border shadow-soft hover:border-foreground/20'
+              ? 'border-primary ring-4 ring-primary/15'
+              : 'border-primary/45 hover:border-primary/75'
         )}
       >
         {/* Four Signature Geometric Corner Scanning Brackets */}
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -left-[1px] -top-[1px] size-4 rounded-tl-[20px] border-l-2 border-t-2 transition-colors duration-150',
-            error ? 'border-destructive' : isLocked ? 'border-primary' : 'border-transparent'
+            'pointer-events-none absolute -left-[2px] -top-[2px] size-5 rounded-tl-[20px] border-l-[3px] border-t-[3px] transition-colors duration-150',
+            error ? 'border-destructive' : 'border-primary'
           )}
         />
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -right-[1px] -top-[1px] size-4 rounded-tr-[20px] border-r-2 border-t-2 transition-colors duration-150',
-            error ? 'border-destructive' : isLocked ? 'border-primary' : 'border-transparent'
+            'pointer-events-none absolute -right-[2px] -top-[2px] size-5 rounded-tr-[20px] border-r-[3px] border-t-[3px] transition-colors duration-150',
+            error ? 'border-destructive' : 'border-primary'
           )}
         />
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -bottom-[1px] -left-[1px] size-4 rounded-bl-[20px] border-b-2 border-l-2 transition-colors duration-150',
-            error ? 'border-destructive' : isLocked ? 'border-primary' : 'border-transparent'
+            'pointer-events-none absolute -bottom-[2px] -left-[2px] size-5 rounded-bl-[20px] border-b-[3px] border-l-[3px] transition-colors duration-150',
+            error ? 'border-destructive' : 'border-primary'
           )}
         />
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -bottom-[1px] -right-[1px] size-4 rounded-br-[20px] border-b-2 border-r-2 transition-colors duration-150',
-            error ? 'border-destructive' : isLocked ? 'border-primary' : 'border-transparent'
+            'pointer-events-none absolute -bottom-[2px] -right-[2px] size-5 rounded-br-[20px] border-b-[3px] border-r-[3px] transition-colors duration-150',
+            error ? 'border-destructive' : 'border-primary'
           )}
         />
 
         {/* Top Telemetry Rail inside the Bay */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[18px] border-b border-border/80 bg-secondary/55 px-4 py-2 text-[11px]">
           <div className="flex items-center gap-2 min-w-0">
             <span
               className={cn(
-                'inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider uppercase',
-                meta.accentClass
+                'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase',
+                kind === 'localhost'
+                  ? 'border-warning/35 bg-warning/15 text-warning'
+                  : kind === 'github_repo' || kind === 'github_pr'
+                    ? 'border-success/35 bg-success/15 text-success'
+                    : 'border-primary/35 bg-primary/15 text-primary'
               )}
             >
               <span
                 className={cn(
                   'size-1.5 rounded-full',
-                  kind === 'empty'
-                    ? 'bg-muted-foreground/50'
-                    : kind === 'localhost'
-                      ? 'bg-warning'
-                      : kind === 'github_repo' || kind === 'github_pr'
-                        ? 'bg-success'
-                        : 'bg-primary animate-pulse'
+                  kind === 'localhost'
+                    ? 'bg-warning'
+                    : kind === 'github_repo' || kind === 'github_pr'
+                      ? 'bg-success'
+                      : 'bg-primary animate-pulse'
                 )}
               />
               {meta.badge}
             </span>
-            <span className="hidden sm:inline text-muted-foreground truncate">
-              · {meta.hint}
+            <span className="hidden sm:inline text-foreground/75 font-medium truncate">
+              {meta.hint}
             </span>
           </div>
 
@@ -326,7 +328,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
               type="button"
               onClick={() => void pasteFromClipboard()}
               aria-label="Paste target from clipboard"
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-[10px] text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border-strong/70 bg-card px-2 font-mono text-[10px] font-semibold text-foreground/85 hover:border-primary/50 hover:text-primary transition-colors"
             >
               <ClipboardPaste className="size-3" /> Paste
             </button>
@@ -334,9 +336,18 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
         </div>
 
         {/* Main Input Bay */}
-        <div className="flex items-start gap-2.5 px-3.5 py-3">
-          <div className={cn('mt-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary/80', meta.accentClass)}>
-            <KindIcon className="size-4" />
+        <div className="flex items-start gap-3 px-4 py-3.5">
+          <div
+            className={cn(
+              'mt-1 flex size-9 shrink-0 items-center justify-center rounded-xl border',
+              kind === 'localhost'
+                ? 'border-warning/35 bg-warning/15 text-warning'
+                : kind === 'github_repo' || kind === 'github_pr'
+                  ? 'border-success/35 bg-success/15 text-success'
+                  : 'border-primary/35 bg-primary/12 text-primary'
+            )}
+          >
+            <KindIcon className="size-4.5" />
           </div>
 
           {kind === 'snippet' ? (
@@ -352,7 +363,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
               spellCheck={false}
               placeholder="Paste code to inspect..."
               aria-label="Target URL, GitHub repo, or code snippet"
-              className="min-w-0 flex-1 resize-none bg-transparent py-1 font-mono text-[13px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 resize-none bg-transparent py-1 font-mono text-[13.5px] font-medium leading-relaxed text-foreground outline-hidden placeholder:text-foreground/45"
             />
           ) : (
             <input
@@ -366,24 +377,24 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
               onBlur={() => setFocused(false)}
               spellCheck={false}
               autoComplete="off"
-              placeholder="Aim at https://your-app.com, localhost:3000, github.com/owner/repo, or paste code..."
+              placeholder="https://your-app.com · localhost:3000 · github.com/owner/repo · code..."
               aria-label="Target URL, GitHub repo, or code snippet"
-              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-[14px] text-foreground outline-hidden placeholder:font-sans placeholder:text-[14px] placeholder:text-muted-foreground"
+              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
             />
           )}
         </div>
 
         {/* Bottom Launch & Depth Control Rail */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-background/40 px-3 py-2 rounded-b-[20px]">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/80 bg-secondary/50 px-3.5 py-2.5 rounded-b-[18px]">
+          <div className="flex flex-wrap items-center gap-2">
             <Popover open={plusOpen} onOpenChange={setPlusOpen}>
               <PopoverTrigger asChild>
                 <button
                   type="button"
                   aria-label="Quick target presets"
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-card text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                  className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border-strong/80 bg-card text-foreground hover:border-primary/50 hover:text-primary transition-colors shadow-sm"
                 >
-                  <Plus className="size-3.5" />
+                  <Plus className="size-4" />
                 </button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-64 p-1.5">
@@ -444,7 +455,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
 
             {/* Show Depth Selector for Web/Empty targets */}
             {(kind === 'empty' || kind === 'web') && (
-              <div className="inline-flex items-center rounded-lg border border-border/70 bg-secondary/60 p-0.5 text-[11px]">
+              <div className="inline-flex items-center rounded-lg border border-border-strong/75 bg-card p-0.5 text-[11.5px] shadow-sm">
                 {(Object.keys(DEPTH_PRESETS) as DepthPreset[]).map((key) => {
                   const p = DEPTH_PRESETS[key];
                   const active = depth === key;
@@ -454,14 +465,14 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
                       type="button"
                       onClick={() => setDepth(key)}
                       className={cn(
-                        'cursor-pointer rounded-md px-2 py-0.5 font-medium transition-colors',
+                        'cursor-pointer rounded-md px-2.5 py-1 transition-all',
                         active
-                          ? 'bg-card text-foreground shadow-sm'
-                          : 'text-muted-foreground hover:text-foreground'
+                          ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                          : 'text-foreground/75 font-medium hover:text-foreground hover:bg-secondary/70'
                       )}
                     >
                       {p.label}
-                      <span className="hidden sm:inline ml-1 font-mono text-[9.5px] opacity-70">
+                      <span className={cn('hidden sm:inline ml-1 font-mono text-[9.5px]', active ? 'opacity-90' : 'opacity-65')}>
                         {p.hint}
                       </span>
                     </button>
@@ -471,8 +482,8 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
             )}
 
             {(kind === 'github_repo' || kind === 'github_pr' || kind === 'snippet') && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-secondary/60 px-2 py-1 font-mono text-[10px] text-foreground">
-                <ShieldCheck className="size-3 text-success" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-success/35 bg-success/12 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-success">
+                <ShieldCheck className="size-3.5" />
                 Read-only · Secrets redacted
               </span>
             )}
@@ -481,7 +492,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
           <button
             type="submit"
             className={cn(
-              'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium transition-all hover:opacity-90',
+              'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold shadow-sm transition-all hover:opacity-95 active:scale-[0.98]',
               kind === 'github_repo' || kind === 'github_pr'
                 ? 'bg-foreground text-background'
                 : 'bg-primary text-primary-foreground'
@@ -520,10 +531,13 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
       )}
 
       {/* Pre-Flight Readiness Strip — Signature Probe Instrument Feel */}
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-0.5 font-mono text-[10.5px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5 font-mono text-[10.5px]">
         {preflightItems.map((item) => (
-          <span key={item} className="inline-flex items-center gap-1">
-            <span className="text-success">[✓]</span>
+          <span
+            key={item}
+            className="inline-flex items-center gap-1 rounded-full border border-border-strong/65 bg-card px-2.5 py-0.5 font-medium text-foreground/85"
+          >
+            <span className="text-success font-bold">✓</span>
             <span>{item}</span>
           </span>
         ))}
@@ -532,7 +546,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
       {/* Quick-Dial Recent Targets (real Neon PG data only) */}
       {recentDials.length > 0 && kind === 'empty' && (
         <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-foreground/65 mr-1">
             Quick aim:
           </span>
           {recentDials.map((d) => (
@@ -543,12 +557,12 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
                 setValue(d.url);
                 setError(null);
               }}
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 font-mono text-[11px] text-foreground/85 hover:border-foreground/30 hover:bg-secondary/60 transition-colors"
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong/75 bg-card px-3 font-mono text-[11px] font-medium text-foreground hover:border-primary/60 hover:bg-primary/8 transition-colors shadow-sm"
             >
               <span className={cn('size-1.5 rounded-full', scoreDotColor(d.score))} />
-              <span className="max-w-[160px] truncate">{d.label}</span>
+              <span className="max-w-[170px] truncate">{d.label}</span>
               {d.score !== null && (
-                <span className="tabular text-[10px] text-muted-foreground">{d.score}</span>
+                <span className="tabular text-[10.5px] font-semibold text-foreground/75">{d.score}</span>
               )}
             </button>
           ))}

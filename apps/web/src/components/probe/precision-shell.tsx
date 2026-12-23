@@ -874,18 +874,19 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Center: Clean, Quiet Mode Toggle (Live Scan | Code Review) */}
+          {/* Center: High-Contrast Primary Mode Switch (Live Scan | Code Review) */}
           {showModeToggle && (
             <div
               role="tablist"
               aria-label="Probe mode"
-              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 h-10 items-stretch gap-6"
+              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong/80 bg-secondary p-0.5 shadow-soft"
             >
               {([
-                { id: 'scan', label: 'Live Scan', href: '/app', tip: 'Live browser scan (Ctrl+1)' },
-                { id: 'code', label: 'Code Review', href: '/app?mode=code', tip: 'AST & GitHub code review (Ctrl+2)' },
+                { id: 'scan', label: 'Live Scan', href: '/app', icon: Radio, tip: 'Live browser scan (Ctrl+1)' },
+                { id: 'code', label: 'Code Review', href: '/app?mode=code', icon: FileCode2, tip: 'AST & GitHub code review (Ctrl+2)' },
               ] as const).map((tab) => {
                 const active = activeMode === tab.id;
+                const Icon = tab.icon;
                 return (
                   <Tooltip key={tab.id}>
                     <TooltipTrigger asChild>
@@ -895,19 +896,14 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                         aria-selected={active}
                         onClick={() => router.push(tab.href)}
                         className={cn(
-                          'relative cursor-pointer px-0.5 text-[13px] transition-colors duration-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] transition-all duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           active
-                            ? 'font-semibold text-foreground'
-                            : 'font-medium text-muted-foreground hover:text-foreground'
+                            ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                            : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/60'
                         )}
                       >
-                        {tab.label}
-                        {active && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-primary"
-                          />
-                        )}
+                        <Icon className="size-3.5 shrink-0" />
+                        <span>{tab.label}</span>
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">{tab.tip}</TooltipContent>

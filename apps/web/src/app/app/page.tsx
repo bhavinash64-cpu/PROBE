@@ -188,22 +188,22 @@ function HomeCanvasInner() {
         />
 
         <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-6 -mt-2">
-          {/* Quiet Brand Status Pill */}
-          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/90 px-3 py-1 font-mono text-[10.5px] text-muted-foreground shadow-soft">
+          {/* High-Contrast Brand Status Pill */}
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3.5 py-1 font-mono text-[10.5px] font-medium text-foreground shadow-sm">
             <Sparkles className="size-3 text-primary" />
-            <span className="text-foreground font-medium">AST v2 Static Studio</span>
-            <span aria-hidden="true">·</span>
-            <span>Read-only · Local first</span>
+            <span className="font-bold">AST v2 Static Studio</span>
+            <span aria-hidden="true" className="text-foreground/45">·</span>
+            <span className="text-foreground/80">Read-only · Local first</span>
           </div>
 
           <div className="flex flex-col items-center text-center gap-2.5">
-            <div className="flex size-12 items-center justify-center rounded-2xl border border-border bg-card shadow-soft">
-              <ProbeMark size={28} className="text-foreground" />
+            <div className="flex size-12 items-center justify-center rounded-2xl border border-primary/35 bg-primary/10 shadow-sm">
+              <ProbeMark size={28} className="text-primary" />
             </div>
-            <h1 className="text-[30px] sm:text-[36px] font-semibold tracking-[-0.03em] text-foreground">
+            <h1 className="text-[32px] sm:text-[38px] font-semibold tracking-[-0.03em] text-foreground">
               What should we review?
             </h1>
-            <p className="text-[13px] text-muted-foreground max-w-md">
+            <p className="text-[13.5px] text-foreground/70 max-w-md">
               Inspect local repos, public GitHub tarballs, PR diffs, or pasted TypeScript snippets — zero full-repo uploads.
             </p>
           </div>
@@ -213,7 +213,7 @@ function HomeCanvasInner() {
               <div
                 role="tablist"
                 aria-label="Code review source"
-                className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
+                className="mx-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border-2 border-b-0 border-primary/30 bg-secondary px-2 py-1.5 text-[12px]"
               >
                 {CODE_TABS.map((tab) => {
                   const active = codeTab === tab.id;
@@ -232,10 +232,10 @@ function HomeCanvasInner() {
                         setCodeValue('');
                       }}
                       className={cn(
-                        'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
+                        'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11.5px] sm:text-[12px] transition-all duration-100',
                         active
-                          ? 'bg-card text-foreground shadow-sm'
-                          : 'text-muted-foreground hover:text-foreground'
+                          ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                          : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
                       )}
                     >
                       <tab.icon className="size-3.5 shrink-0" />
@@ -248,7 +248,7 @@ function HomeCanvasInner() {
 
               <form
                 onSubmit={handleCodeSubmit}
-                className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-primary/45"
+                className="rounded-[20px] border-2 border-primary/45 bg-card shadow-lift p-4 space-y-3 transition-all focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15"
               >
                 {codeTab === 'snippet' ? (
                   <textarea
@@ -256,7 +256,7 @@ function HomeCanvasInner() {
                     onChange={(e) => setCodeValue(e.target.value)}
                     rows={3}
                     placeholder="Paste TypeScript, React, or API handler code to audit..."
-                    className="w-full resize-none bg-transparent px-1 font-mono text-[13px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+                    className="w-full resize-none bg-transparent px-1 font-mono text-[13.5px] font-medium leading-relaxed text-foreground outline-hidden placeholder:text-foreground/50"
                   />
                 ) : (
                   <input
@@ -272,21 +272,21 @@ function HomeCanvasInner() {
                           : 'Local path (e.g. . or apps/web/src)'
                     }
                     aria-label="Code review target"
-                    className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
+                    className="h-10 w-full bg-transparent px-1 font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
                   />
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void handlePickFolder()}
                       aria-label="Attach or pick folder"
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                      className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full border border-border-strong/75 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
                     >
                       <Plus className="size-4" />
                     </button>
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-warning">
                       <ShieldCheck className="size-3.5" />
                       Read-only review
                     </span>
@@ -297,7 +297,7 @@ function HomeCanvasInner() {
                       value={aiEngine}
                       onChange={(e) => setAiEngine(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
                       aria-label="AI review engine"
-                      className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
+                      className="h-8 cursor-pointer rounded-full border border-border-strong/70 bg-secondary/70 px-3 text-[12px] font-semibold text-foreground outline-hidden hover:border-primary/50 transition-colors"
                     >
                       <option value="auto">Auto · NIM/OR</option>
                       <option value="nvidia">NVIDIA NIM</option>
@@ -306,9 +306,9 @@ function HomeCanvasInner() {
                     <button
                       type="submit"
                       aria-label="Open Code Review"
-                      className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+                      className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-all hover:opacity-95 active:scale-95"
                     >
-                      <ArrowUp className="size-4" />
+                      <ArrowUp className="size-4.5" />
                     </button>
                   </div>
                 </div>
@@ -324,15 +324,15 @@ function HomeCanvasInner() {
             />
 
             {/* Spotlight Code Review Capabilities Row */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {CODE_CHIPS.map((chip) => (
                 <div
                   key={chip.label}
                   onPointerMove={trackPointer}
-                  className="probe-spotlight rounded-xl border border-border/75 bg-card/85 px-3 py-2.5 space-y-0.5 transition-colors hover:border-foreground/25"
+                  className="probe-spotlight rounded-xl border border-border-strong/75 bg-card px-3.5 py-3 space-y-0.5 shadow-sm transition-colors hover:border-primary/55"
                 >
-                  <p className="text-[11.5px] font-semibold text-foreground">{chip.label}</p>
-                  <p className="text-[10.5px] text-muted-foreground leading-snug">{chip.detail}</p>
+                  <p className="text-[12px] font-semibold text-foreground">{chip.label}</p>
+                  <p className="text-[11px] text-foreground/65 leading-snug">{chip.detail}</p>
                 </div>
               ))}
             </div>
@@ -380,19 +380,19 @@ function HomeCanvasInner() {
               <span className="text-primary font-semibold">Watch live →</span>
             </Link>
           ) : (
-            <div className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border bg-card/90 px-3 font-mono text-[10.5px] text-muted-foreground shadow-soft">
+            <div className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border-strong/80 bg-card px-3.5 font-mono text-[11px] text-foreground/80 shadow-sm">
               <span className="inline-flex items-center -space-x-1" aria-hidden="true">
                 {SWARM_DOT_COLORS.map((hex) => (
                   <span
                     key={hex}
-                    className="size-2 rounded-full ring-1 ring-card"
+                    className="size-2.5 rounded-full ring-1 ring-card"
                     style={{ backgroundColor: hex }}
                   />
                 ))}
               </span>
-              <span className="text-foreground font-medium">6 Bots Armed</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
+              <span className="text-foreground font-bold">6 Bots Armed</span>
+              <span aria-hidden="true" className="text-foreground/35">·</span>
+              <span className="inline-flex items-center gap-1 font-semibold">
                 <span
                   className={cn(
                     'size-1.5 rounded-full',
@@ -401,8 +401,8 @@ function HomeCanvasInner() {
                 />
                 {health?.database === 'connected' ? 'Synced' : 'Local'}
               </span>
-              <span aria-hidden="true" className="hidden sm:inline">·</span>
-              <span className="hidden sm:inline tabular">
+              <span aria-hidden="true" className="hidden sm:inline text-foreground/35">·</span>
+              <span className="hidden sm:inline tabular font-medium">
                 {completedRuns.length} audits{averageScore !== null ? ` · avg ${averageScore}` : ''}
               </span>
             </div>
@@ -411,12 +411,12 @@ function HomeCanvasInner() {
 
         {/* Hero Title */}
         <div className="flex flex-col items-center text-center space-y-2.5">
-          <h1 className="text-[32px] sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.08] text-foreground">
+          <h1 className="text-[34px] sm:text-[42px] font-bold tracking-[-0.035em] leading-[1.06] text-foreground">
             Find what breaks
             <span className="text-primary"> before your users do.</span>
           </h1>
-          <p className="text-[13.5px] text-muted-foreground max-w-xl">
-            Drop any URL, <span className="font-mono text-foreground/85">localhost</span> port, GitHub repo/PR, or code snippet — Probe switches engines and exposes hidden mistakes automatically.
+          <p className="text-[14px] text-foreground/75 max-w-xl">
+            Drop any URL, <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[12.5px] font-semibold text-foreground">localhost</span> port, GitHub repo/PR, or code snippet — Probe switches engines and exposes hidden mistakes automatically.
           </p>
         </div>
 
@@ -444,26 +444,26 @@ function HomeCanvasInner() {
               key={tile.title}
               href={tile.href}
               onPointerMove={trackPointer}
-              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 transition-all duration-150 hover:border-foreground/25 hover:bg-card shadow-soft"
+              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 transition-all duration-150 hover:border-primary/55 shadow-soft"
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex size-7 items-center justify-center rounded-lg border border-border bg-secondary/70 text-foreground group-hover:border-primary/35 group-hover:text-primary transition-colors">
-                    <tile.icon className="size-3.5" />
+                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+                    <tile.icon className="size-4" />
                   </span>
-                  <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-foreground/75">
                     {tile.badge}
                   </span>
                 </div>
                 <div>
-                  <p className="text-[13px] font-semibold text-foreground">{tile.title}</p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                  <p className="text-[13.5px] font-semibold text-foreground">{tile.title}</p>
+                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/70">
                     {tile.desc}
                   </p>
                 </div>
               </div>
-              <span className="mt-2.5 inline-flex items-center gap-1 font-mono text-[10px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
-                Open <ArrowRight className="size-2.5 transition-transform group-hover:translate-x-0.5" />
+              <span className="mt-2.5 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-primary">
+                Open <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
               </span>
             </Link>
           ))}

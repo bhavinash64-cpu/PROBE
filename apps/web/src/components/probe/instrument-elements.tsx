@@ -122,12 +122,12 @@ export function SwarmRosterRail() {
   return (
     <section aria-label="6-Agent specialist swarm roster" className="w-full space-y-2">
       <div className="flex items-center justify-between px-0.5">
-        <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/80">
           Specialist Swarm · 6 Isolated Contexts
         </p>
         <Link
           href="/app/agents"
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline"
         >
           Configure bots <ArrowUpRight className="size-3" />
         </Link>
@@ -141,28 +141,28 @@ export function SwarmRosterRail() {
               key={bot.id}
               href="/app/agents"
               onPointerMove={trackPointer}
-              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 px-3 py-2.5 transition-all duration-150 hover:border-foreground/25 hover:bg-card shadow-soft"
+              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/70 bg-card px-3 py-2.5 transition-all duration-150 hover:border-primary/55 shadow-soft"
             >
               <div className="flex items-center justify-between gap-2">
                 <span
-                  className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-secondary/70"
+                  className="inline-flex size-7 items-center justify-center rounded-lg border border-border-strong/60 bg-secondary"
                   style={{ color: bot.color }}
                 >
                   <Icon className="size-3.5" />
                 </span>
-                <span className="inline-flex items-center gap-1 font-mono text-[9.5px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-foreground/70">
                   <span
-                    className="size-1.5 rounded-full"
+                    className="size-2 rounded-full"
                     style={{ backgroundColor: bot.color }}
                   />
                   {bot.index}
                 </span>
               </div>
               <div className="mt-2">
-                <p className="text-[12px] font-semibold text-foreground leading-tight group-hover:text-primary transition-colors">
+                <p className="text-[12.5px] font-semibold text-foreground leading-tight group-hover:text-primary transition-colors">
                   {bot.name}
                 </p>
-                <p className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+                <p className="mt-0.5 truncate text-[10.5px] text-foreground/65">
                   {bot.role}
                 </p>
               </div>
@@ -246,10 +246,10 @@ export function TelemetryDeck({
       <Link
         href="/app/history"
         onPointerMove={trackPointer}
-        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 shadow-soft transition-all hover:border-foreground/25 hover:bg-card"
+        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 shadow-soft transition-all hover:border-primary/55"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/75">
             Avg Score
           </span>
           <span
@@ -283,17 +283,17 @@ export function TelemetryDeck({
       <Link
         href="/app/fixes"
         onPointerMove={trackPointer}
-        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 shadow-soft transition-all hover:border-foreground/25 hover:bg-card"
+        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 shadow-soft transition-all hover:border-primary/55"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/75">
             Recent Findings
           </span>
-          <ArrowRight className="size-3 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+          <ArrowRight className="size-3.5 text-primary transition-transform group-hover:translate-x-0.5" />
         </div>
         <div className="mt-2.5 space-y-2">
           <div className="flex items-baseline gap-2">
-            <p className="tabular text-[22px] font-semibold leading-none tracking-tight text-foreground">
+            <p className="tabular text-[24px] font-bold leading-none tracking-tight text-foreground">
               {findings.length}
             </p>
             <span className="font-mono text-[10px] text-muted-foreground">
@@ -343,19 +343,19 @@ export function TelemetryDeck({
       <Link
         href="/app/projects"
         onPointerMove={trackPointer}
-        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 shadow-soft transition-all hover:border-foreground/25 hover:bg-card"
+        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 shadow-soft transition-all hover:border-primary/55"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/75">
             Coverage
           </span>
-          <span className="font-mono text-[9.5px] text-muted-foreground tabular">
+          <span className="font-mono text-[10px] font-medium text-foreground/70 tabular">
             {usage.totalComputeSec > 0 ? formatDurationCompact(usage.totalComputeSec) : 'ready'}
           </span>
         </div>
         <div className="mt-2.5 space-y-2">
           <div className="flex items-baseline gap-2">
-            <p className="tabular text-[22px] font-semibold leading-none tracking-tight text-foreground">
+            <p className="tabular text-[24px] font-bold leading-none tracking-tight text-foreground">
               {projects.length}
             </p>
             <span className="font-mono text-[10px] text-muted-foreground">
@@ -388,20 +388,20 @@ export function TelemetryDeck({
       <Link
         href="/app/billing"
         onPointerMove={trackPointer}
-        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 shadow-soft transition-all hover:border-foreground/25 hover:bg-card"
+        className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 shadow-soft transition-all hover:border-primary/55"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/75">
             {plan.name} Quota
           </span>
-          <span className="inline-flex items-center gap-1 rounded border border-border bg-secondary/70 px-1.5 py-0.5 font-mono text-[9.5px] text-foreground">
-            <Cpu className="size-2.5 text-primary" />
+          <span className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-primary">
+            <Cpu className="size-2.5" />
             {aiLabel}
           </span>
         </div>
         <div className="mt-2.5 space-y-2">
           <div className="flex items-baseline gap-2">
-            <p className="tabular text-[22px] font-semibold leading-none tracking-tight text-foreground">
+            <p className="tabular text-[24px] font-bold leading-none tracking-tight text-foreground">
               {usage.highestPct}%
             </p>
             <span className="font-mono text-[10px] text-muted-foreground">
@@ -453,14 +453,14 @@ export function ScorecardsAndFindingsGrid({
       className="w-full grid gap-3 lg:grid-cols-2"
     >
       {/* Left: Latest Scorecards with Mini Score Rings */}
-      <div className="rounded-xl border border-border bg-card/90 shadow-soft overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="rounded-xl border border-border-strong/75 bg-card shadow-soft overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border/80 bg-secondary/50 px-4 py-2.5">
+          <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/85">
             Latest Scorecards
           </p>
           <Link
             href="/app/history"
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline"
           >
             All reports <ArrowUpRight className="size-3" />
           </Link>
@@ -502,14 +502,14 @@ export function ScorecardsAndFindingsGrid({
       </div>
 
       {/* Right: Live Findings Feed */}
-      <div className="rounded-xl border border-border bg-card/90 shadow-soft overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="rounded-xl border border-border-strong/75 bg-card shadow-soft overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border/80 bg-secondary/50 px-4 py-2.5">
+          <p className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-foreground/85">
             Recent Findings Feed
           </p>
           <Link
             href="/app/fixes"
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline"
           >
             Fixes inbox <ArrowUpRight className="size-3" />
           </Link>
@@ -566,16 +566,16 @@ export function ShortcutDock({
   onOpenPalette: () => void;
 }) {
   return (
-    <div className="w-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2 text-[11px] text-muted-foreground">
+    <div className="w-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-strong/75 bg-card px-3.5 py-2 text-[11px] text-foreground/75 shadow-sm">
       <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
           onClick={onOpenPalette}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground hover:border-foreground/30 hover:bg-secondary transition-colors"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
         >
           <CommandIcon className="size-3" />
           <span>Ctrl+K</span>
-          <span className="text-muted-foreground font-sans">Command</span>
+          <span className="font-sans">Command</span>
         </button>
 
         <span className="hidden sm:inline-flex items-center gap-1">
@@ -648,7 +648,7 @@ export function CodeReviewQuickBar({
   return (
     <div className="w-full space-y-3">
       <div className="flex flex-wrap items-center justify-center gap-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-foreground/70 mr-1">
           Quick fill:
         </span>
         {QUICK_CODE_PRESETS.map((preset) => {
@@ -658,21 +658,21 @@ export function CodeReviewQuickBar({
               key={preset.label}
               type="button"
               onClick={() => onSelectPreset(preset.tab, preset.value)}
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/90 px-2.5 font-mono text-[11px] text-foreground/85 hover:border-primary/40 hover:bg-secondary/70 transition-colors"
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong/80 bg-card px-3 font-mono text-[11px] font-semibold text-foreground hover:border-primary/60 hover:bg-primary/10 hover:text-primary transition-colors shadow-sm"
             >
-              <Icon className="size-3 text-muted-foreground" />
+              <Icon className="size-3.5 text-primary" />
               <span>{preset.label}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-        <SearchCheck className="size-3 text-primary mr-0.5" />
+      <div className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[10.5px] text-foreground/75">
+        <SearchCheck className="size-3.5 text-primary mr-0.5" />
         {AST_RULE_TAGS.map((tag) => (
           <span
             key={tag}
-            className="rounded-md border border-border/70 bg-secondary/45 px-2 py-0.5"
+            className="rounded-md border border-border-strong/65 bg-card px-2 py-0.5 font-medium"
           >
             {tag}
           </span>
