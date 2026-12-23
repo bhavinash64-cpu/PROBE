@@ -1,6 +1,7 @@
 import type { ExecutionMode, Viewport } from '@probe/schemas';
 import type { SiteIntelligenceProfile } from './site-brain.js';
 import type { VisualDepthMetrics } from './visual-depth.js';
+import type { VibeCoderAuditMetrics } from './vibe-audit.js';
 
 export type { SiteArchetype, SiteIntelligenceProfile } from './site-brain.js';
 export type {
@@ -9,6 +10,7 @@ export type {
   TypographyAuditResult,
   VisualDepthMetrics,
 } from './visual-depth.js';
+export type { LeakedPlaceholderHit, VibeCoderAuditMetrics } from './vibe-audit.js';
 
 export type SwarmAgentId = 'explorer' | 'clicker' | 'forms' | 'layout' | 'network' | 'a11y';
 
@@ -239,4 +241,5 @@ export interface RawScanEvidence {
   deepSoakMetrics?: DeepSoakMetrics;
   siteIntelligence?: SiteIntelligenceProfile;
   visualDepth?: VisualDepthMetrics;
+  vibeAudit?: VibeCoderAuditMetrics;
 }

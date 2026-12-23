@@ -587,3 +587,14 @@
   - Routed topbar **`Code Review`** toggle & `Ctrl+2` directly to `/app?mode=code` and stopped `Target Bay` from highlighting while in Code Review mode.
 - **Rebuilt & Verified:** `@probe/web` (`30/30` routes, `/app/code-review` `14.3 kB`, `136 kB` First Load JS) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,273` bytes, `23-12-2026 18:34:13`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Vibe-Coder Hidden Mistakes, Better Alternatives & Sequential 30m Hardcore Engine (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Vibe-Coder & Hardcore UI Auditor (`packages/runner/src/vibe-audit.ts`):**
+  - Hunts for hidden/embarrassing live bugs developers miss: leaked placeholders (`Lorem ipsum`, `[object Object]`, `NaN`, `undefined`, `TODO`, `FIXME`, placeholder domains) with exact excerpts, dead `<a href="#">` / empty links, missing favicon, missing `autocomplete` on email/password inputs, nested horizontal scroll traps, confusing duplicate button labels, hidden error DOM nodes, non-semantic clickable `<div>`/`<span>`, and production `console.log`/`debug` noise.
+  - Generates structured **`betterAlternatives`** (`area`, `current`, `recommended`) explaining *why* an approach is weak and the exact modern upgrade (inline SVG logo, native `<button>`, AVIF/WebP `<Image>`, Geist font system, CSP/HSTS headers, WCAG contrast tokens).
+- **Sequential 6-Agent Passes & 30m Hardcore Mode (`scanner.ts`, `target-bay.tsx`, `engine-config.ts`):**
+  - Emits explicit sequential specialist stages (`Agent 1/6 Explorer` → `Agent 2/6 Errors` → `Agent 5/6 A11y` → `Agent 3/6 Layout` → `Agent 4/6 Forms` → `Agent 6/6 Clicker`).
+  - Renamed top soak preset to **`30m Hardcore`** (`60` pages, `500` actions, `1,800,000ms` budget) with recursive BFS link discovery and scroll passes.
+- **Full-Stack Wiring (`schemas`, `scoring`, `reports/[scanId]/page.tsx`):** Added optional backwards-compatible `VibeCoderAuditSchema`, deterministic `Issue` + `Copy Fix Prompt` items, and a clean true-black **`Hidden Mistakes & Better Alternatives`** panel inside Scan Reports.
+- **Rebuilt & Verified:** `@probe/schemas`, `@probe/runner`, `@probe/scoring`, `@probe/worker`, `@probe/cli`, `@probe/web` (`30/30` routes, `/app/reports/[scanId]` `15.9 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,992,899` bytes, `23-12-2026 18:39:39`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

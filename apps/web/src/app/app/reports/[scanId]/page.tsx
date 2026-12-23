@@ -797,6 +797,92 @@ function ReportInner() {
         </section>
       )}
 
+      {/* Vibe-Coder Hidden Mistakes & Better Alternatives Panel */}
+      {report.vibeAudit && (
+        <section
+          aria-label="Hidden mistakes and better alternatives"
+          className="rounded-xl border border-border bg-card p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-foreground">
+                Hidden Mistakes
+              </span>
+              <span className="text-xs font-semibold text-foreground">
+                Vibe-Coder Checks &amp; Better Alternatives
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-muted-foreground tabular">
+              <span>
+                Placeholders:{' '}
+                <strong className={report.vibeAudit.leakedPlaceholders.length > 0 ? 'text-warning' : 'text-success'}>
+                  {report.vibeAudit.leakedPlaceholders.length}
+                </strong>
+              </span>
+              <span>
+                Dead # links:{' '}
+                <strong className={report.vibeAudit.emptyHashLinks > 0 ? 'text-warning' : 'text-success'}>
+                  {report.vibeAudit.emptyHashLinks}
+                </strong>
+              </span>
+              <span>
+                Favicon:{' '}
+                <strong className={report.vibeAudit.missingFavicon ? 'text-warning' : 'text-success'}>
+                  {report.vibeAudit.missingFavicon ? 'Missing' : 'OK'}
+                </strong>
+              </span>
+              <span>
+                Scroll traps:{' '}
+                <strong className={report.vibeAudit.nestedScrollTraps > 0 ? 'text-warning' : 'text-success'}>
+                  {report.vibeAudit.nestedScrollTraps}
+                </strong>
+              </span>
+              <span>
+                Logs:{' '}
+                <strong className={report.vibeAudit.consoleLogNoiseCount >= 5 ? 'text-warning' : 'text-foreground'}>
+                  {report.vibeAudit.consoleLogNoiseCount}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {report.vibeAudit.leakedPlaceholders.length > 0 && (
+            <div className="rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 space-y-1 text-[11px]">
+              <p className="font-semibold text-warning">Leaked placeholder / debug text found in live UI:</p>
+              {report.vibeAudit.leakedPlaceholders.map((p, i) => (
+                <p key={i} className="font-mono text-[10.5px] text-foreground/90">
+                  [{p.token}] &ldquo;...{p.excerpt}...&rdquo;
+                </p>
+              ))}
+            </div>
+          )}
+
+          {report.vibeAudit.betterAlternatives.length > 0 ? (
+            <div className="grid gap-2 md:grid-cols-2">
+              {report.vibeAudit.betterAlternatives.map((alt, i) => (
+                <div key={i} className="rounded-lg border border-border bg-secondary/35 p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                      {alt.area}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    <strong className="text-foreground">Found:</strong> {alt.current}
+                  </p>
+                  <p className="text-[11px] text-foreground/90">
+                    <strong className="text-success">Better:</strong> {alt.recommended}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Zero placeholder leaks, dead hash links, or major vibe-coding traps detected on the entry view.
+            </p>
+          )}
+        </section>
+      )}
+
       {/* Findings Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div role="tablist" aria-label="Report views" className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">

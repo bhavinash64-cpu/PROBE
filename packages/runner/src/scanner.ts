@@ -19,6 +19,7 @@ import {
 } from './dom-probes.js';
 import { classifySiteIntent, executeSitePlaybook } from './site-brain.js';
 import { runVisualDepthAudit } from './visual-depth.js';
+import { buildBetterAlternatives, runVibeCoderAudit } from './vibe-audit.js';
 import type {
   ConsoleRecord,
   CookieFinding,
@@ -35,6 +36,7 @@ import type {
   SiteIntelligenceProfile,
   SwarmAgentId,
   SwarmCursorPoint,
+  VibeCoderAuditMetrics,
   ViewportMetrics,
   VisualDepthMetrics,
 } from './types.js';
@@ -138,8 +140,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let missingMainLandmark = false;
   let stuckSpinners = 0;
   let assertionsExecuted = 0;
+  let consoleLogNoiseCount = 0;
   let siteIntelligence: SiteIntelligenceProfile | undefined;
   let visualDepth: VisualDepthMetrics | undefined;
+  let vibeAudit: VibeCoderAuditMetrics | undefined;
 
   const consoleRecords: ConsoleRecord[] = [];
   const pageErrors: PageErrorRecord[] = [];
@@ -317,6 +321,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     page.on('console', (msg) => {
       const text = msg.text();
       const type = msg.type();
+      if (type === 'log' || type === 'debug') {
+        consoleLogNoiseCount++;
+      }
       if (type === 'error' || type === 'warning' || isHydrationError(text)) {
         consoleRecords.push({
           type,
@@ -484,7 +491,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     assertionsExecuted += 1;
     emit(
       'exploring',
-      `Brain classified target as ${siteIntelligence.label} (${Math.round(siteIntelligence.confidence * 100)}%)${siteIntelligence.emptyInitialReason ? ` — ${siteIntelligence.emptyInitialReason}` : ''}`,
+      `Agent 1/6 (Explorer): Classified target as ${siteIntelligence.label} (${Math.round(siteIntelligence.confidence * 100)}%)${siteIntelligence.emptyInitialReason ? ` — ${siteIntelligence.emptyInitialReason}` : ''}`,
       18,
       {
         currentUrl: page.url(),
@@ -525,7 +532,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     const errCountInit = consoleRecords.filter((c) => c.type === 'error' || c.isHydration).length + pageErrors.length;
     const netFailInit = networkRecords.filter((n) => n.failed).length;
     await setSwarmCursor(page, 'network', 1240, 120, errCountInit > 0 || netFailInit > 0 ? `${errCountInit} err / ${netFailInit} fail` : 'Monitoring HTTP & console', { alert: errCountInit > 0 || netFailInit > 0 });
-    emit('console_network', `Errors agent active — ${errCountInit} console/crash, ${netFailInit} failed requests`, 22, {
+    emit('console_network', `Agent 2/6 (Errors): ${errCountInit} console/crash, ${netFailInit} failed requests`, 22, {
       currentUrl: page.url(),
       agentId: 'network',
       cursor: { x: 1240, y: 120 },
@@ -580,7 +587,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       })
       .catch(() => ({ x: 720, y: 180 }));
     await setSwarmCursor(page, 'a11y', a11yTarget.x, a11yTarget.y, 'Auditing H1, alt & CWV');
-    emit('performance_seo', 'A11y agent auditing Core Web Vitals, headings & image alt text', 35, {
+    emit('performance_seo', 'Agent 5/6 (A11y): Auditing Core Web Vitals, contrast, headings & alt text', 35, {
       currentUrl: page.url(),
       agentId: 'a11y',
       cursor: { x: Math.round(a11yTarget.x), y: Math.round(a11yTarget.y) },
@@ -659,7 +666,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     stuckSpinners = deepDomAudit.spinners;
     assertionsExecuted += 16;
 
-    emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
+    emit('screenshots', 'Agent 3/6 (Layout): Hardcore UI sweep across Desktop, Tablet & Mobile', 48, {
       currentUrl: page.url(),
       agentId: 'layout',
     });
@@ -674,7 +681,18 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       overlaps.push(...inspected.overlaps);
       if (vp.name === 'desktop') {
         visualDepth = await runVisualDepthAudit(page, false);
-        assertionsExecuted += 4;
+        vibeAudit = await runVibeCoderAudit(page);
+        vibeAudit.consoleLogNoiseCount = consoleLogNoiseCount;
+        vibeAudit.betterAlternatives = buildBetterAlternatives(vibeAudit, {
+          hasBlurryOrBrokenLogo: visualDepth.logo.issues.length > 0,
+          hasManyFonts: visualDepth.typography.fontFamilyCount >= 5,
+          hasLowContrast: visualDepth.typography.lowContrastCount > 0,
+          hasOversizedImages: visualDepth.imageIssues.some((i) => i.kind === 'oversized'),
+          hasMissingCspOrHsts: securityHeaders.some(
+            (h) => h.header === 'Content-Security-Policy' || h.header === 'Strict-Transport-Security'
+          ),
+        });
+        assertionsExecuted += 12;
       } else if (vp.name === 'mobile') {
         const mobileDepth = await runVisualDepthAudit(page, true);
         if (visualDepth) {
@@ -1404,6 +1422,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       },
       ...(siteIntelligence ? { siteIntelligence } : {}),
       ...(visualDepth ? { visualDepth } : {}),
+      ...(vibeAudit ? { vibeAudit } : {}),
     };
   } finally {
     clearTimeout(watchdogTimer);

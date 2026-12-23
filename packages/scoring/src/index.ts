@@ -1282,6 +1282,139 @@ export function normalizeAndScore(
     }
   }
 
+  // 10. Vibe-Coder Hidden Mistakes & Hardcore UI Findings
+  const vibe = evidence.vibeAudit;
+  if (vibe) {
+    for (const hit of vibe.leakedPlaceholders.slice(0, 6)) {
+      const key = `vibe:placeholder:${hit.token}`;
+      const title = `Hidden/leaked "${hit.token}" text visible on live page`;
+      const fix = 'Replace placeholder/debug strings with real copy and guard nullable template expressions (`value ?? "—"`).';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found "${hit.token}" in live rendered text: "...${hit.excerpt}..."`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: hit.excerpt }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: hit.excerpt, suggestedFix: fix }),
+      });
+    }
+    if (vibe.emptyHashLinks > 0) {
+      const title = `${vibe.emptyHashLinks} dead <a href="#"> or empty link(s)`;
+      const fix = 'Replace stub `<a href="#">` tags with native `<button type="button">` for actions or real `<Link href="/route">` paths for navigation.';
+      pushUnique(issuesMap, 'vibe:hash_links', {
+        id: issueId('vibe:hash_links'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Detected ${vibe.emptyHashLinks} visible anchor element(s) pointing to "#", "", or javascript:void(0).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${vibe.emptyHashLinks} dead hash/empty links` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.missingFavicon) {
+      const title = 'Missing favicon / app icon declaration';
+      const fix = 'Add `<link rel="icon" href="/favicon.ico">` (or App Router `icon.svg`/`apple-icon.png`) so browser tabs and bookmarks look finished.';
+      pushUnique(issuesMap, 'vibe:favicon', {
+        id: issueId('vibe:favicon'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: 'No `<link rel="icon">`, `shortcut icon`, or `apple-touch-icon` was declared in `<head>`.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'No favicon link tag found' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.missingAuthAutocomplete > 0) {
+      const title = `${vibe.missingAuthAutocomplete} auth/email input(s) missing autocomplete`;
+      const fix = 'Add `autoComplete="email"`, `"current-password"`, or `"new-password"` for password managers and smoother sign-in UX.';
+      pushUnique(issuesMap, 'vibe:auth_ac', {
+        id: issueId('vibe:auth_ac'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `Found ${vibe.missingAuthAutocomplete} visible email/password field(s) lacking an \`autocomplete\` attribute.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: title }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.nestedScrollTraps > 0) {
+      const title = `${vibe.nestedScrollTraps} nested horizontal scroll trap(s) detected`;
+      const fix = 'Allow content to wrap cleanly or use responsive grid/stack layouts on smaller screens instead of hiding overflow inside nested scroll boxes.';
+      pushUnique(issuesMap, 'vibe:nested_scroll', {
+        id: issueId('vibe:nested_scroll'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found ${vibe.nestedScrollTraps} visible container(s) silently overflowing horizontally inside ` + '`overflow-x: auto/scroll`.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${vibe.nestedScrollTraps} nested horizontal scroll traps` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.nonSemanticClickDivs >= 2) {
+      const title = `${vibe.nonSemanticClickDivs} clickable <div>/<span> element(s) missing button semantics`;
+      const fix = 'Replace clickable `<div>`/`<span>` wrappers with native `<button type="button">` for free keyboard navigation and accessibility.';
+      pushUnique(issuesMap, 'vibe:nonsemantic_btn', {
+        id: issueId('vibe:nonsemantic_btn'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Found ${vibe.nonSemanticClickDivs} elements styled with \`cursor: pointer\` lacking native \`<button>\`/\`<a>\` or ARIA role.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: title }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.consoleLogNoiseCount >= 5) {
+      const title = `${vibe.consoleLogNoiseCount} console.log debug message(s) left in production`;
+      const fix = 'Remove stray `console.log`/`console.debug` calls or guard them behind `NODE_ENV === "development"`.';
+      pushUnique(issuesMap, 'vibe:console_noise', {
+        id: issueId('vibe:console_noise'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Page emitted ${vibe.consoleLogNoiseCount} verbose console.log/debug messages during live load.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'console_error', summary: `${vibe.consoleLogNoiseCount} console.log/debug calls` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+  }
+
   // Merge grounded AI issues (confidence >= 0.75 enforced)
   for (const ai of options?.aiIssues ?? []) {
     if (ai.confidence < 0.75 || ai.evidence.length === 0) continue;
@@ -1379,6 +1512,7 @@ export function normalizeAndScore(
     ...(evidence.deepSoakMetrics ? { deepSoakMetrics: evidence.deepSoakMetrics } : {}),
     ...(evidence.siteIntelligence ? { siteIntelligence: evidence.siteIntelligence } : {}),
     ...(evidence.visualDepth ? { visualDepth: evidence.visualDepth } : {}),
+    ...(evidence.vibeAudit ? { vibeAudit: evidence.vibeAudit } : {}),
   };
 }
 

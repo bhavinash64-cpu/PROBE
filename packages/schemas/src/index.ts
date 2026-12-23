@@ -228,6 +228,26 @@ export const VisualDepthSchema = z.object({
 });
 export type VisualDepthSummary = z.infer<typeof VisualDepthSchema>;
 
+export const VibeCoderAuditSchema = z.object({
+  leakedPlaceholders: z.array(z.object({ token: z.string(), excerpt: z.string() })),
+  emptyHashLinks: z.number().int().min(0),
+  missingFavicon: z.boolean(),
+  missingAuthAutocomplete: z.number().int().min(0),
+  nestedScrollTraps: z.number().int().min(0),
+  duplicateButtonLabels: z.array(z.string()),
+  hiddenErrorElements: z.number().int().min(0),
+  nonSemanticClickDivs: z.number().int().min(0),
+  consoleLogNoiseCount: z.number().int().min(0),
+  betterAlternatives: z.array(
+    z.object({
+      area: z.string(),
+      current: z.string(),
+      recommended: z.string(),
+    })
+  ),
+});
+export type VibeCoderAuditSummary = z.infer<typeof VibeCoderAuditSchema>;
+
 export const AuditReportSchema = z.object({
   schemaVersion: z.literal('1.0'),
   runId: z.string().min(1),
@@ -246,6 +266,7 @@ export const AuditReportSchema = z.object({
   deepSoakMetrics: DeepSoakMetricsSchema.optional(),
   siteIntelligence: SiteIntelligenceSchema.optional(),
   visualDepth: VisualDepthSchema.optional(),
+  vibeAudit: VibeCoderAuditSchema.optional(),
 });
 export type AuditReport = z.infer<typeof AuditReportSchema>;
 
