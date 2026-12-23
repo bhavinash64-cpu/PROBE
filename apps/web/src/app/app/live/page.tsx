@@ -83,6 +83,9 @@ function LiveScanInner() {
   const paramMaxPages = Number(searchParams?.get('maxPages') ?? '3') || 3;
   const paramMaxActions = Number(searchParams?.get('maxActions') ?? '18') || 18;
   const paramSkipAi = searchParams?.get('skipAi') === '1';
+  const paramSkipSecurity = searchParams?.get('skipSecurity') === '1';
+  const paramDeepSoak =
+    searchParams?.get('deepSoak') === '1' || paramMaxPages >= 15 || paramMaxActions >= 80;
   const paramAiProvider =
     (searchParams?.get('aiProvider') as 'auto' | 'openrouter' | 'nvidia' | null) ?? 'auto';
 
@@ -400,7 +403,11 @@ function LiveScanInner() {
     setIsPlayingReplay(false);
     toastedKeysRef.current.clear();
     setElapsed(0);
-    setStatusMessage('Dispatching 6-agent colored cursor swarm (security checks paused)...');
+    setStatusMessage(
+      paramDeepSoak
+        ? 'Dispatching 30m Hardcore 6-agent swarm (full security, visual depth & soak rounds)...'
+        : 'Dispatching 6-agent swarm with full security & visual depth checks...'
+    );
 
     try {
       const res = await fetch('/api/runs', {
@@ -413,9 +420,11 @@ function LiveScanInner() {
           maxActions: paramMaxActions,
           viewports: [...paramViewports],
           skipAi: paramSkipAi,
-          skipSecurity: true,
+          skipSecurity: paramSkipSecurity,
+          deepSoak: paramDeepSoak,
+          ...(paramDeepSoak ? { timeoutMs: 1_800_000 } : {}),
           aiProvider: paramAiProvider,
-          agentRole: '6-Agent Colored Swarm',
+          agentRole: paramDeepSoak ? '30m Hardcore 6-Agent Swarm' : '6-Agent Colored Swarm',
         }),
       });
       const data = (await res.json()) as { run?: { id: string }; message?: string };

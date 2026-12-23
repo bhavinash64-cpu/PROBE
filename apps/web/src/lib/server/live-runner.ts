@@ -189,6 +189,8 @@ export function dispatchCloudRun(
     viewports?: Array<'desktop' | 'tablet' | 'mobile'>;
     skipAi?: boolean;
     skipSecurity?: boolean;
+    deepSoak?: boolean;
+    timeoutMs?: number;
     aiProvider?: 'auto' | 'openrouter' | 'nvidia';
     agentRole?: string;
   }
@@ -234,6 +236,8 @@ export function dispatchCloudRun(
         viewports: options?.viewports,
         skipAi: options?.skipAi,
         skipSecurity: options?.skipSecurity ?? false,
+        deepSoak: options?.deepSoak ?? false,
+        timeoutMs: options?.timeoutMs,
         aiProvider: options?.aiProvider,
         agentRole: options?.agentRole,
         captureLiveFrames: true,

@@ -17,6 +17,8 @@ export interface ProbeWorkerJob {
   viewports?: Viewport['name'][];
   skipAi?: boolean;
   skipSecurity?: boolean;
+  deepSoak?: boolean;
+  timeoutMs?: number;
   aiProvider?: AiProviderChoice;
   agentRole?: string;
   captureLiveFrames?: boolean;
@@ -55,6 +57,8 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
     captureScreenshots: true,
     captureLiveFrames: job.captureLiveFrames ?? false,
     skipSecurity: job.skipSecurity ?? false,
+    deepSoak: job.deepSoak ?? false,
+    ...(job.timeoutMs ? { timeoutMs: Math.min(1_800_000, Math.max(30_000, job.timeoutMs)) } : {}),
     maxActions: Math.max(1, Math.min(500, Math.round(job.maxActions ?? 18))),
     maxPages: Math.max(1, Math.min(60, Math.round(job.maxPages ?? 3))),
     signal: job.signal,

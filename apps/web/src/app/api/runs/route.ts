@@ -23,6 +23,8 @@ const CreateRunBodySchema = z.object({
   viewports: z.array(z.enum(['desktop', 'tablet', 'mobile'])).min(1).optional(),
   skipAi: z.boolean().optional(),
   skipSecurity: z.boolean().optional(),
+  deepSoak: z.boolean().optional(),
+  timeoutMs: z.number().int().min(30_000).max(1_800_000).optional(),
   aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional(),
   agentRole: z.string().max(64).optional(),
 });
@@ -104,6 +106,8 @@ export async function POST(req: NextRequest) {
     viewports: parsed.data.viewports,
     skipAi: effectiveSkipAi,
     skipSecurity: parsed.data.skipSecurity ?? false,
+    deepSoak: parsed.data.deepSoak ?? false,
+    timeoutMs: parsed.data.timeoutMs,
     aiProvider: parsed.data.aiProvider,
     agentRole: parsed.data.agentRole,
   });

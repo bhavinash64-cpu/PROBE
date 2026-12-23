@@ -56,6 +56,7 @@ export default function AgentsControlRoomPage() {
       maxActions: String(preset.actions),
       skipSecurity: config.runSecurityAudit ? '0' : '1',
       aiProvider: config.aiProvider,
+      ...(config.defaultDepth === 'soak' ? { deepSoak: '1' } : {}),
     });
     router.push(`/app/live?${params.toString()}`);
   }

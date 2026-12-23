@@ -1289,6 +1289,101 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
+    // Multi-Round Autonomous Soak Stress Loop (runs genuinely up to 30 min in Deep Soak / 30m Hardcore mode)
+    if (isDeepSoak && routesQueue.length > 0) {
+      let soakRound = 1;
+      let routeCursor = 0;
+      const soakViewports = viewports.length > 0 ? viewports : [{ name: 'desktop' as const, width: 1440, height: 900 }];
+      while (
+        !runController.signal.aborted &&
+        Date.now() - startedAt.getTime() < timeoutMs - 20_000 &&
+        soakRound < 90
+      ) {
+        soakRound++;
+        const vp = soakViewports[soakRound % soakViewports.length]!;
+        const targetRoute = routesQueue[routeCursor % routesQueue.length]!;
+        routeCursor++;
+
+        checkAborted(runController.signal);
+        await page.setViewportSize({ width: vp.width, height: vp.height }).catch(() => {});
+        await page.goto(targetRoute, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => null);
+        await waitForDomStability(page, 350, 1_800);
+
+        // Progressive vertical scroll sweep (triggers lazy-loads, infinite feeds, and memory growth)
+        for (const frac of [0.35, 0.7, 1.0, 0]) {
+          checkAborted(runController.signal);
+          await page
+            .evaluate((f) => {
+              const y = Math.round((document.body?.scrollHeight ?? 0) * f);
+              window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+            }, frac)
+            .catch(() => {});
+          await waitForDomStability(page, 250, 900);
+        }
+
+        // Discover any newly revealed internal links across SPA states
+        if (routesQueue.length < maxPages) {
+          const fresh = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 60)
+            )
+            .catch(() => []);
+          for (const raw of fresh) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) routesQueue.push(safeUrl);
+          }
+        }
+
+        const soakCheck = await inspectViewportDom(page, vp.name, page.url()).catch(() => null);
+        if (soakCheck) overlaps.push(...soakCheck.overlaps);
+        const soakDom = await runDeepDomAudit(page);
+        if (soakDom.spinners > stuckSpinners) stuckSpinners = soakDom.spinners;
+        assertionsExecuted += 6;
+
+        const memSnap = await page
+          .evaluate(() => {
+            const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+            return {
+              heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+              domNodes: document.querySelectorAll('*').length,
+            };
+          })
+          .catch(() => ({ heapMb: null, domNodes: 0 }));
+
+        const elapsedMs = Date.now() - startedAt.getTime();
+        const elapsedSec = Math.floor(elapsedMs / 1000);
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const budgetMin = Math.round(timeoutMs / 60_000);
+        const pct = Math.min(91, 65 + Math.round((elapsedMs / Math.max(1, timeoutMs)) * 26));
+        const frame = options.captureLiveFrames ? await captureFrame(page, 48) : undefined;
+        const msg = `Soak Round ${soakRound} (${vp.name}) · ${mm}:${ss}/${budgetMin}:00 · DOM ${memSnap.domNodes}${memSnap.heapMb !== null ? ` · Heap ${memSnap.heapMb}MB` : ''}`;
+        actionsExecuted.push(msg);
+
+        await setSwarmCursor(null, 'layout', Math.round(vp.width * 0.5), Math.round(vp.height * 0.4), `Round ${soakRound} · ${vp.name}`);
+        emit('exploring', msg, pct, {
+          currentUrl: page.url(),
+          viewport: vp.name,
+          agentId: soakRound % 2 === 0 ? 'layout' : 'explorer',
+          action: msg,
+          ...(frame ? { screenshotBase64: frame } : {}),
+        });
+
+        // Cool-down pause between soak rounds (keeps CPU/RAM healthy while staying abort-responsive)
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 6_000);
+          const onAb = () => {
+            clearTimeout(t);
+            resolve();
+          };
+          runController.signal.addEventListener('abort', onAb, { once: true });
+        });
+      }
+    }
+
     if (performance && worstInpMs !== null) {
       performance.inpMs = worstInpMs;
     }

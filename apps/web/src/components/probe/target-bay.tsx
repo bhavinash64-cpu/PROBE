@@ -234,7 +234,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
     setError(null);
     const preset = DEPTH_PRESETS[depth];
     router.push(
-      `/app/live?url=${encodeURIComponent(check.url)}&maxPages=${preset.pages}&maxActions=${preset.actions}`
+      `/app/live?url=${encodeURIComponent(check.url)}&maxPages=${preset.pages}&maxActions=${preset.actions}${depth === 'soak' ? '&deepSoak=1' : ''}`
     );
   }
 
