@@ -633,3 +633,10 @@
 - **Dashboard Contrast (`apps/web/src/components/probe/instrument-elements.tsx`):** Upgraded card borders to `border-border-strong/75`, bolded `text-[24px]` KPI values, tinted panel headers (`bg-secondary/50`), raised section header contrast (`text-foreground/80`), and highlighted primary links and `Ctrl+K` Command trigger in Electric Indigo.
 - **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`30/30` routes, `/app` `17 kB`, `186 kB` First Load JS), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,775` bytes, `23-12-2026 19:07:06`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Dedicated `/app/analyse` View & Clean Target Bay (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Topbar `Analyse` Button (`apps/web/src/components/probe/precision-shell.tsx`):** Added a compact **`Analyse`** button (`BarChart3` icon) right next to Settings linking to `/app/analyse`, plus command-palette shortcut (`G Y`) and route label.
+- **New `/app/analyse` Page (`apps/web/src/app/app/analyse/page.tsx`):** Moved the full telemetry deck (`Avg Score`, `Recent Findings`, `Coverage`, `Quota`), 6-agent specialist swarm roster, `Latest Scorecards` + `Recent Findings Feed`, 4-card capability bento, and `ShortcutDock` cleanly onto `/app/analyse` with a `← Target Bay` header.
+- **Clean Centered `/app` Canvas (`apps/web/src/app/app/page.tsx`):** Restored `/app` to a focused, centered hero + highlighted `TargetBay` (with the `6 Bots Armed` status pill linking straight to `/app/analyse`), leaving `?mode=code` unchanged.
+- **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`31/31` routes, `/app` `11.2 kB`, `/app/analyse` `4.93 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,773` bytes, `23-12-2026 20:35:21`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

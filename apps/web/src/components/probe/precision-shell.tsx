@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Activity,
+  BarChart3,
   Bot,
   CalendarClock,
   Check,
@@ -160,6 +161,14 @@ const CORE_NAV: NavItem[] = [
 const COMMAND_DESTINATIONS: NavItem[] = [
   ...CORE_NAV,
   {
+    href: '/app/analyse',
+    label: 'Analyse',
+    icon: BarChart3,
+    shortcut: 'G Y',
+    section: 'engine',
+    match: (p) => p.startsWith('/app/analyse'),
+  },
+  {
     href: '/app/live',
     label: 'Live Swarm',
     icon: Radio,
@@ -243,6 +252,7 @@ function getInitials(name: string): string {
 
 function getRouteLabel(pathname: string): string {
   if (pathname === '/app') return '';
+  if (pathname.startsWith('/app/analyse')) return 'Analyse';
   if (pathname.startsWith('/app/new-scan')) return 'New Scan';
   if (pathname.startsWith('/app/live')) return 'Live Swarm';
   if (pathname.startsWith('/app/fixes')) return 'Fixes';
@@ -975,6 +985,25 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  href="/app/analyse"
+                  aria-label="Analyse & performance"
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors',
+                    pathname.startsWith('/app/analyse')
+                      ? 'border-primary/40 bg-primary/12 text-primary font-semibold'
+                      : 'border-border-strong/70 bg-card text-foreground/80 hover:border-primary/45 hover:text-foreground hover:bg-secondary'
+                  )}
+                >
+                  <BarChart3 className="size-3.5 shrink-0" />
+                  <span className="hidden md:inline">Analyse</span>
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Analyse &amp; performance</TooltipContent>
+            </Tooltip>
 
             <Tooltip>
               <TooltipTrigger asChild>

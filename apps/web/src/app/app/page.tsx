@@ -4,38 +4,23 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowRight,
   ArrowUp,
-  Bot,
   Code2,
   FolderOpen,
   GitBranch,
   Laptop,
   Plus,
-  SearchCheck,
   ShieldCheck,
   Sparkles,
-  Timer,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { trackPointer } from '@/components/probe/fx';
-import {
-  CodeReviewQuickBar,
-  ScorecardsAndFindingsGrid,
-  ShortcutDock,
-  SwarmRosterRail,
-  TelemetryDeck,
-} from '@/components/probe/instrument-elements';
+import { CodeReviewQuickBar } from '@/components/probe/instrument-elements';
 import { ProbeMark } from '@/components/probe/logo';
 import { TargetBay } from '@/components/probe/target-bay';
 import '@/lib/probe/desktop-bridge';
-import {
-  useRecentFindings,
-  useWorkspaceHealth,
-  useWorkspaceProjects,
-  useWorkspaceRuns,
-} from '@/lib/probe/queries';
+import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -56,37 +41,6 @@ const CODE_TABS: Array<{
 const SWARM_DOT_COLORS = ['#4E5BFF', '#84CC16', '#F59E0B', '#06B6D4', '#F43F5E', '#A855F7'];
 
 const DRAFT_KEY = 'probe_codereview_draft_v1';
-
-const CAPABILITY_TILES = [
-  {
-    href: '/app/agents',
-    icon: Bot,
-    badge: 'Site Brain',
-    title: '6 Specialist Agents',
-    desc: 'Classifies site intent across 10 archetypes and runs safe playbooks sequentially.',
-  },
-  {
-    href: '/app/new-scan',
-    icon: Timer,
-    badge: 'Soak Engine',
-    title: '30m Hardcore Mode',
-    desc: 'Multi-round viewport sweeps, scroll passes, JS heap leak & spinner detection.',
-  },
-  {
-    href: '/app/fixes',
-    icon: SearchCheck,
-    badge: 'Vibe Audit',
-    title: 'Hidden Mistakes',
-    desc: 'Catches Lorem/NaN leaks, dead # links, logo blur, and better alternatives.',
-  },
-  {
-    href: '/app?mode=code',
-    icon: Code2,
-    badge: 'Static AST',
-    title: 'Zero-Upload Review',
-    desc: 'Local folders, 1-request GitHub tarballs, JWT/CORS checks & unified .patch.',
-  },
-];
 
 const CODE_CHIPS = [
   { label: 'Secret & env leaks', detail: 'OpenRouter · NVIDIA · Stripe · PEM' },
@@ -111,8 +65,6 @@ function HomeCanvasInner() {
   }, []);
 
   const { data: runs = [] } = useWorkspaceRuns();
-  const { data: projects = [] } = useWorkspaceProjects();
-  const { data: findings = [] } = useRecentFindings();
   const { data: health = null } = useWorkspaceHealth();
 
   const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
@@ -131,12 +83,6 @@ function HomeCanvasInner() {
     if (scoredRuns.length === 0) return null;
     return Math.round(scoredRuns.reduce((sum, r) => sum + r.overallScore, 0) / scoredRuns.length);
   }, [scoredRuns]);
-
-  function openCommandPalette() {
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })
-    );
-  }
 
   async function handlePickFolder() {
     if (typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
@@ -350,11 +296,11 @@ function HomeCanvasInner() {
   }
 
   return (
-    <div className="relative flex flex-1 flex-col items-center px-4 sm:px-6 py-9 sm:py-12 min-h-[calc(100vh-48px)] overflow-hidden">
+    <div className="relative flex flex-1 flex-col items-center justify-center px-4 sm:px-6 py-10 min-h-[calc(100vh-48px)] overflow-hidden">
       {/* Signature Probe Precision Drafting Dot Field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_72%_55%_at_50%_26%,black_18%,transparent_100%)]"
+        className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_68%_56%_at_50%_45%,black_18%,transparent_100%)]"
       />
 
       {/* Subtle Corner Reticle Marks — Unmistakable Probe Signature */}
@@ -367,7 +313,7 @@ function HomeCanvasInner() {
         className="pointer-events-none hidden lg:block absolute top-6 right-6 size-6 border-r border-t border-foreground/15"
       />
 
-      <div className="relative z-10 flex w-full max-w-[980px] flex-col items-center space-y-7">
+      <div className="relative z-10 flex w-full max-w-[760px] flex-col items-center space-y-6 -mt-4">
         {/* Live Instrument Telemetry Ribbon */}
         <div className="flex flex-wrap items-center justify-center gap-2">
           {activeRuns.length > 0 ? (
@@ -380,7 +326,10 @@ function HomeCanvasInner() {
               <span className="text-primary font-semibold">Watch live →</span>
             </Link>
           ) : (
-            <div className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border-strong/80 bg-card px-3.5 font-mono text-[11px] text-foreground/80 shadow-sm">
+            <Link
+              href="/app/analyse"
+              className="inline-flex h-7 items-center gap-2.5 rounded-full border border-border-strong/80 bg-card px-3.5 font-mono text-[11px] text-foreground/80 shadow-sm hover:border-primary/50 transition-colors"
+            >
               <span className="inline-flex items-center -space-x-1" aria-hidden="true">
                 {SWARM_DOT_COLORS.map((hex) => (
                   <span
@@ -405,7 +354,7 @@ function HomeCanvasInner() {
               <span className="hidden sm:inline tabular font-medium">
                 {completedRuns.length} audits{averageScore !== null ? ` · avg ${averageScore}` : ''}
               </span>
-            </div>
+            </Link>
           )}
         </div>
 
@@ -422,55 +371,6 @@ function HomeCanvasInner() {
 
         {/* Probe's Signature Diagnostic Target Bay */}
         <TargetBay runs={runs} />
-
-        {/* Real 4-Tile Telemetry Deck (Avg Score Ring/Sparkline, Findings Bar, Coverage, Quota) */}
-        <TelemetryDeck
-          runs={runs}
-          projects={projects}
-          findings={findings}
-          health={health}
-        />
-
-        {/* Real 6-Agent Specialist Swarm Roster Rail */}
-        <SwarmRosterRail />
-
-        {/* Real 2-Column Latest Scorecards + Recent Findings Feed */}
-        <ScorecardsAndFindingsGrid runs={runs} findings={findings} />
-
-        {/* 4-Card Signature Capability Bento with Pointer Spotlight */}
-        <section aria-label="Probe diagnostic modules" className="w-full grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {CAPABILITY_TILES.map((tile) => (
-            <Link
-              key={tile.title}
-              href={tile.href}
-              onPointerMove={trackPointer}
-              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border-strong/75 bg-card p-3.5 transition-all duration-150 hover:border-primary/55 shadow-soft"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
-                    <tile.icon className="size-4" />
-                  </span>
-                  <span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-foreground/75">
-                    {tile.badge}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-[13.5px] font-semibold text-foreground">{tile.title}</p>
-                  <p className="mt-0.5 text-[11.5px] leading-relaxed text-foreground/70">
-                    {tile.desc}
-                  </p>
-                </div>
-              </div>
-              <span className="mt-2.5 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold text-primary">
-                Open <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-          ))}
-        </section>
-
-        {/* Interactive Shortcut & Sync Status Dock */}
-        <ShortcutDock isDesktop={isDesktop} onOpenPalette={openCommandPalette} />
       </div>
     </div>
   );
