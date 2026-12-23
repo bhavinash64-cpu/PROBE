@@ -572,3 +572,9 @@
   - Added native right-click context menu (`Cut` / `Copy` / `Paste` / `Select All`).
 - **Rebuilt & Verified:** `@probe/database`, `@probe/web` (`30/30` routes, `/api/sync` `175 B`, `/app/settings` `17.1 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,200` bytes, `23-12-2026 18:21:21`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Zero-Code Automatic Account Sync (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- Removed pairing codes (`SYNC-XXXXXX`) and `POST /api/sync` completely (`apps/web/src/lib/probe/workspace-sync.ts`, `apps/web/src/components/probe/sync-panel.tsx`, `apps/web/src/app/api/sync/route.ts`).
+- Chrome and `Probe.exe` now automatically derive the exact same workspace identity from the signed-in user's email and sync every run, screenshot, entered draft, pin, fix toggle, agent config, automation, and review history automatically every 15s and on window focus.
+- **Rebuilt & Verified:** `@probe/web` (`30/30` routes, `/app/settings` `16.5 kB`) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,201` bytes, `23-12-2026 18:26:49`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

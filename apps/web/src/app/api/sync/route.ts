@@ -13,11 +13,6 @@ const SyncStateSchema = z.object({
   payload: z.record(z.unknown()),
 });
 
-const PairCreateSchema = z.object({
-  email: z.string().email().max(180),
-  syncKey: z.string().min(6).max(128),
-});
-
 interface SyncEntry {
   accountKey: string;
   email: string;
@@ -27,26 +22,14 @@ interface SyncEntry {
   updatedAt: string;
 }
 
-interface PairEntry {
-  code: string;
-  email: string;
-  syncKey: string;
-  expiresAt: number;
-}
-
 const g = globalThis as unknown as {
   __probeSyncMem?: Map<string, SyncEntry>;
-  __probePairMem?: Map<string, PairEntry>;
   __probeSyncTableReady?: boolean;
 };
 
 function getMemSync() {
   if (!g.__probeSyncMem) g.__probeSyncMem = new Map();
   return g.__probeSyncMem;
-}
-function getMemPairs() {
-  if (!g.__probePairMem) g.__probePairMem = new Map();
-  return g.__probePairMem;
 }
 
 function hashKey(email: string, syncKey: string): string {
@@ -222,52 +205,4 @@ export async function PUT(req: NextRequest) {
   `;
 
   return NextResponse.json({ ok: true, updatedAt, storage: 'neon_postgres' });
-}
-
-/**
- * POST /api/sync
- * Short-lived device link code generator/redeemer so users can pair Chrome & Probe.exe in 1 click.
- */
-export async function POST(req: NextRequest) {
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
-  }
-
-  const b = body as { action?: string; code?: string; email?: string; syncKey?: string };
-  const pairs = getMemPairs();
-  const now = Date.now();
-  for (const [k, v] of pairs.entries()) {
-    if (v.expiresAt < now) pairs.delete(k);
-  }
-
-  if (b.action === 'create') {
-    const parsed = PairCreateSchema.safeParse({ email: b.email, syncKey: b.syncKey });
-    if (!parsed.success) {
-      return NextResponse.json({ error: 'VALIDATION_ERROR', message: 'Invalid email or sync key.' }, { status: 400 });
-    }
-    const code = `SYNC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const expiresAt = now + 10 * 60_000;
-    pairs.set(code, {
-      code,
-      email: parsed.data.email.toLowerCase().trim(),
-      syncKey: parsed.data.syncKey.trim(),
-      expiresAt,
-    });
-    return NextResponse.json({ code, expiresAt: new Date(expiresAt).toISOString() }, { status: 201 });
-  }
-
-  if (b.action === 'redeem' && typeof b.code === 'string') {
-    const code = b.code.trim().toUpperCase();
-    const entry = pairs.get(code);
-    if (!entry || entry.expiresAt < now) {
-      return NextResponse.json({ error: 'INVALID_CODE', message: 'Link code expired or not found.' }, { status: 404 });
-    }
-    pairs.delete(code);
-    return NextResponse.json({ ok: true, email: entry.email, syncKey: entry.syncKey });
-  }
-
-  return NextResponse.json({ error: 'INVALID_ACTION', message: 'Use action=create or action=redeem.' }, { status: 400 });
 }

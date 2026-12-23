@@ -3,10 +3,9 @@
 import { useEffect, useState } from 'react';
 import { loadOperatorSession, saveOperatorSession } from './session';
 
-const SYNC_KEY_STORAGE = 'probe_sync_key_v1';
 const SYNC_META_STORAGE = 'probe_sync_meta_v1';
 
-/** All non-secret localStorage keys kept 100% identical between Chrome & Probe.exe for the same user. */
+/** All non-secret workspace state synced automatically between Browser & Probe.exe for the same signed-in email. */
 const SYNCED_KEYS = [
   'probe_pinned_sites_v1',
   'probe-agents-config-v1',
@@ -26,28 +25,20 @@ export interface SyncStatus {
   error: string | null;
 }
 
-export function getOrCreateSyncKey(): string {
-  if (typeof window === 'undefined') return 'local-default-key';
-  let key = window.localStorage.getItem(SYNC_KEY_STORAGE);
-  if (!key || key.length < 6) {
-    // Default deterministic local workspace key per device until user pairs Browser <-> Desktop
-    const session = loadOperatorSession();
-    const email = (session?.email ?? 'local@probe.dev').toLowerCase().trim();
-    key = `probe_${email.replace(/[^a-z0-9]/g, '_')}`;
-    try {
-      window.localStorage.setItem(SYNC_KEY_STORAGE, key);
-    } catch {
-      // ignore
-    }
-  }
-  return key;
+/**
+ * Deterministic account key derived strictly from the signed-in user's email.
+ * No pairing codes needed: signing in with the same email on Chrome & Probe.exe shares the exact same workspace.
+ */
+function getAccountSyncAuth(): { email: string; syncKey: string } {
+  const session = loadOperatorSession();
+  const email = (session?.email ?? 'local@probe.dev').toLowerCase().trim();
+  const syncKey = `acct_${email.replace(/[^a-z0-9]/g, '_')}`;
+  return { email, syncKey };
 }
 
-export function setSyncIdentity(email: string, syncKey: string): void {
+export function setSyncAccountEmail(email: string): void {
   if (typeof window === 'undefined') return;
   const cleanEmail = email.toLowerCase().trim();
-  const cleanKey = syncKey.trim();
-  window.localStorage.setItem(SYNC_KEY_STORAGE, cleanKey);
   const current = loadOperatorSession();
   saveOperatorSession({
     name: current?.name ?? cleanEmail.split('@')[0] ?? 'Operator',
@@ -93,9 +84,7 @@ function applyRemoteSyncBlob(payload: Record<string, unknown>): boolean {
 }
 
 export async function pullWorkspaceSync(): Promise<{ ok: boolean; updatedAt?: string; storage?: string; error?: string }> {
-  const session = loadOperatorSession();
-  const email = (session?.email ?? 'local@probe.dev').toLowerCase().trim();
-  const syncKey = getOrCreateSyncKey();
+  const { email, syncKey } = getAccountSyncAuth();
   try {
     const res = await fetch(`/api/sync?email=${encodeURIComponent(email)}`, {
       method: 'GET',
@@ -127,9 +116,7 @@ export async function pullWorkspaceSync(): Promise<{ ok: boolean; updatedAt?: st
 }
 
 export async function pushWorkspaceSync(): Promise<{ ok: boolean; updatedAt?: string; storage?: string; error?: string }> {
-  const session = loadOperatorSession();
-  const email = (session?.email ?? 'local@probe.dev').toLowerCase().trim();
-  const syncKey = getOrCreateSyncKey();
+  const { email, syncKey } = getAccountSyncAuth();
   const isDesktop = Boolean(
     (window as unknown as { probeDesktop?: { isDesktop?: boolean } }).probeDesktop?.isDesktop
   );
@@ -163,8 +150,8 @@ export async function pushWorkspaceSync(): Promise<{ ok: boolean; updatedAt?: st
 }
 
 /**
- * Quiet background hook mounted inside PrecisionShell so Browser and Probe.exe stay 100% synced
- * for the exact same user (runs/screenshots via Neon PG + drafts/pins/agents/automations/fixes via /api/sync).
+ * Automatic Browser <-> Probe.exe sync bridge mounted in PrecisionShell.
+ * Zero pairing codes — any window logged in with the same email shares the exact same workspace automatically.
  */
 export function useWorkspaceSyncBridge(): SyncStatus {
   const [status, setStatus] = useState<SyncStatus>({
@@ -178,8 +165,7 @@ export function useWorkspaceSyncBridge(): SyncStatus {
   useEffect(() => {
     let active = true;
     const syncOnce = async (pushAfter = false) => {
-      const session = loadOperatorSession();
-      const email = (session?.email ?? 'local@probe.dev').toLowerCase().trim();
+      const { email } = getAccountSyncAuth();
       if (!active) return;
       setStatus((prev) => ({ ...prev, state: 'syncing', email }));
       const pulled = await pullWorkspaceSync();
@@ -209,16 +195,15 @@ export function useWorkspaceSyncBridge(): SyncStatus {
 
     const onFocus = () => void syncOnce(false);
     const onIdentity = () => void syncOnce(true);
-    const onPushNow = () => {
-      void pushWorkspaceSync();
-    };
-    const interval = window.setInterval(() => void syncOnce(false), 20_000);
+    const onPushNow = () => void pushWorkspaceSync();
+    const interval = window.setInterval(() => void syncOnce(false), 15_000);
 
     window.addEventListener('focus', onFocus);
     window.addEventListener('probe-sync-identity-changed', onIdentity);
     window.addEventListener('probe-pinned-changed', onPushNow);
     window.addEventListener('probe-plan-changed', onPushNow);
     window.addEventListener('probe-local-changed', onPushNow);
+    window.addEventListener('probe-session-changed', onIdentity);
     return () => {
       active = false;
       window.clearInterval(interval);
@@ -227,6 +212,7 @@ export function useWorkspaceSyncBridge(): SyncStatus {
       window.removeEventListener('probe-pinned-changed', onPushNow);
       window.removeEventListener('probe-plan-changed', onPushNow);
       window.removeEventListener('probe-local-changed', onPushNow);
+      window.removeEventListener('probe-session-changed', onIdentity);
     };
   }, []);
 
