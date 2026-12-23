@@ -230,9 +230,12 @@ export default function CodeReviewPage() {
       });
       toast.success(`Reviewed ${result.filesScanned} file(s) — Score ${result.overallScore}/100`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      toast.error(msg);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+        ? 'Could not reach the Probe server on localhost:3000. Verify it is running, then click Retry.'
+        : rawMsg;
+      setError(friendly);
+      toast.error(friendly);
     } finally {
       setRunning(false);
     }
@@ -448,19 +451,18 @@ export default function CodeReviewPage() {
           </div>
 
           <div className="w-full max-w-[680px]">
-            {/* Minimal Attached Source Tabs */}
+            {/* Clean 3-Tab Source Selector (merged duplicate Local + Choose Folder) */}
             <div
               role="tablist"
               aria-label="Code review source"
-              className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
+              className="mx-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border-2 border-b-0 border-primary/30 bg-secondary px-2 py-1.5 text-[12px]"
             >
               {([
-                { id: 'directory' as const, label: 'This computer', shortLabel: 'Local', icon: Laptop },
-                { id: 'folder' as const, label: 'Choose folder', shortLabel: 'Folder', icon: FolderOpen },
+                { id: 'directory' as const, label: 'Local folder', shortLabel: 'Folder', icon: FolderOpen },
                 { id: 'github' as const, label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
                 { id: 'snippet' as const, label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
               ]).map((t) => {
-                const active = t.id === 'folder' ? false : mode === t.id;
+                const active = mode === t.id;
                 return (
                   <button
                     key={t.id}
@@ -468,23 +470,14 @@ export default function CodeReviewPage() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => {
-                      if (t.id === 'folder') {
-                        if (isDesktopApp) {
-                          void handleBrowseDesktopFolder();
-                        } else {
-                          setMode('directory');
-                          toast.info('Desktop app opens native folder picker — enter path directly on web.');
-                        }
-                        return;
-                      }
                       setMode(t.id);
                       setError(null);
                     }}
                     className={cn(
-                      'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
+                      'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11.5px] sm:text-[12px] transition-all duration-100',
                       active
-                        ? 'bg-card text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
+                        ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                        : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
                     )}
                   >
                     <t.icon className="size-3.5 shrink-0" />
@@ -502,8 +495,8 @@ export default function CodeReviewPage() {
                 void runReview();
               }}
               className={cn(
-                'rounded-[20px] border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-foreground/25',
-                dragActive ? 'border-primary border-dashed bg-primary/5' : 'border-border'
+                'rounded-[20px] border-2 bg-card shadow-lift p-4 space-y-3 transition-all focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15',
+                dragActive ? 'border-primary border-dashed bg-primary/5' : 'border-primary/45'
               )}
             >
               {mode === 'snippet' ? (
@@ -521,23 +514,34 @@ export default function CodeReviewPage() {
                     rows={5}
                     spellCheck={false}
                     placeholder="Paste TypeScript, React, or API handler code to audit..."
-                    className="w-full resize-none bg-transparent px-1 font-mono text-[12.5px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+                    className="w-full resize-none bg-transparent px-1 font-mono text-[13px] font-medium leading-relaxed text-foreground outline-hidden placeholder:text-foreground/50"
                   />
                 </div>
               ) : (
-                <input
-                  type="text"
-                  value={mode === 'github' ? repoUrl : dirPath}
-                  onChange={(e) => (mode === 'github' ? setRepoUrl(e.target.value) : setDirPath(e.target.value))}
-                  spellCheck={false}
-                  placeholder={
-                    mode === 'github'
-                      ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
-                      : 'Local path (e.g. . or apps/web/src)'
-                  }
-                  aria-label="Code review target"
-                  className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={mode === 'github' ? repoUrl : dirPath}
+                    onChange={(e) => (mode === 'github' ? setRepoUrl(e.target.value) : setDirPath(e.target.value))}
+                    spellCheck={false}
+                    placeholder={
+                      mode === 'github'
+                        ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
+                        : 'Local path (e.g. . or apps/web/src)'
+                    }
+                    aria-label="Code review target"
+                    className="h-10 min-w-0 flex-1 bg-transparent px-1 font-mono text-[14.5px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14px] placeholder:font-normal placeholder:text-foreground/50"
+                  />
+                  {mode === 'directory' && isDesktopApp && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBrowseDesktopFolder()}
+                      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong/75 bg-secondary px-2.5 text-[11.5px] font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                    >
+                      <FolderOpen className="size-3.5" /> Browse
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -592,8 +596,22 @@ export default function CodeReviewPage() {
             </form>
 
             {error && (
-              <div role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
-                {error}
+              <div
+                role="alert"
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="break-words">{error}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void runReview()}
+                  disabled={running}
+                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-destructive/35 bg-card px-2.5 font-mono text-[11px] font-semibold text-destructive hover:bg-destructive hover:text-white transition-colors"
+                >
+                  Retry
+                </button>
               </div>
             )}
 

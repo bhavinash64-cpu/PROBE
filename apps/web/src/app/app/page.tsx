@@ -24,7 +24,7 @@ import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
-type CodeSourceTab = 'computer' | 'folder' | 'github' | 'snippet';
+type CodeSourceTab = 'folder' | 'github' | 'snippet';
 
 const CODE_TABS: Array<{
   id: CodeSourceTab;
@@ -32,8 +32,7 @@ const CODE_TABS: Array<{
   shortLabel: string;
   icon: typeof Laptop;
 }> = [
-  { id: 'computer', label: 'This computer', shortLabel: 'Local', icon: Laptop },
-  { id: 'folder', label: 'Choose folder', shortLabel: 'Folder', icon: FolderOpen },
+  { id: 'folder', label: 'Local folder', shortLabel: 'Folder', icon: FolderOpen },
   { id: 'github', label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
   { id: 'snippet', label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
 ];
@@ -55,7 +54,7 @@ function HomeCanvasInner() {
   const mode = searchParams?.get('mode') === 'code' ? 'code' : 'qa';
 
   // Code Review mode state
-  const [codeTab, setCodeTab] = useState<CodeSourceTab>('computer');
+  const [codeTab, setCodeTab] = useState<CodeSourceTab>('folder');
   const [codeValue, setCodeValue] = useState('');
   const [aiEngine, setAiEngine] = useState<'auto' | 'nvidia' | 'openrouter'>('auto');
   const [isDesktop, setIsDesktop] = useState(false);
@@ -89,12 +88,13 @@ function HomeCanvasInner() {
       const picked = await window.probeDesktop.pickFolder();
       if (picked) {
         setCodeValue(picked);
-        setCodeTab('computer');
+        setCodeTab('folder');
         toast.success(`Selected ${picked}`);
       }
       return;
     }
     setCodeTab('folder');
+    toast.info('Type a local path (e.g. . or apps/web/src), or open Probe Desktop to browse folders.');
   }
 
   function handleCodeSubmit(e: React.FormEvent) {
@@ -170,10 +170,6 @@ function HomeCanvasInner() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => {
-                        if (tab.id === 'folder' && isDesktop) {
-                          void handlePickFolder();
-                          return;
-                        }
                         setCodeTab(tab.id);
                         setCodeValue('');
                       }}
@@ -205,21 +201,30 @@ function HomeCanvasInner() {
                     className="w-full resize-none bg-transparent px-1 font-mono text-[13.5px] font-medium leading-relaxed text-foreground outline-hidden placeholder:text-foreground/50"
                   />
                 ) : (
-                  <input
-                    type="text"
-                    value={codeValue}
-                    onChange={(e) => setCodeValue(e.target.value)}
-                    spellCheck={false}
-                    placeholder={
-                      codeTab === 'github'
-                        ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
-                        : codeTab === 'folder'
-                          ? 'Enter local folder path (or click Choose folder in Desktop app)...'
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={codeValue}
+                      onChange={(e) => setCodeValue(e.target.value)}
+                      spellCheck={false}
+                      placeholder={
+                        codeTab === 'github'
+                          ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
                           : 'Local path (e.g. . or apps/web/src)'
-                    }
-                    aria-label="Code review target"
-                    className="h-10 w-full bg-transparent px-1 font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
-                  />
+                      }
+                      aria-label="Code review target"
+                      className="h-10 min-w-0 flex-1 bg-transparent px-1 font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
+                    />
+                    {codeTab === 'folder' && isDesktop && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePickFolder()}
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong/75 bg-secondary px-2.5 text-[11.5px] font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                      >
+                        <FolderOpen className="size-3.5" /> Browse
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
@@ -264,7 +269,7 @@ function HomeCanvasInner() {
             {/* Interactive Quick Fill + AST Rule Tags */}
             <CodeReviewQuickBar
               onSelectPreset={(tab, value) => {
-                setCodeTab(tab);
+                setCodeTab(tab === 'github' ? 'github' : 'folder');
                 setCodeValue(value);
               }}
             />

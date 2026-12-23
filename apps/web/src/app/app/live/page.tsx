@@ -84,8 +84,16 @@ function LiveScanInner() {
   const paramMaxActions = Number(searchParams?.get('maxActions') ?? '18') || 18;
   const paramSkipAi = searchParams?.get('skipAi') === '1';
   const paramSkipSecurity = searchParams?.get('skipSecurity') === '1';
+  const paramRawTimeout = Number(searchParams?.get('timeoutMs') ?? '0');
+  const paramTimeoutMs =
+    Number.isFinite(paramRawTimeout) && paramRawTimeout >= 60_000
+      ? Math.min(1_800_000, Math.round(paramRawTimeout))
+      : null;
   const paramDeepSoak =
-    searchParams?.get('deepSoak') === '1' || paramMaxPages >= 15 || paramMaxActions >= 80;
+    searchParams?.get('deepSoak') === '1' ||
+    paramMaxPages >= 15 ||
+    paramMaxActions >= 80 ||
+    (paramTimeoutMs !== null && paramTimeoutMs >= 600_000);
   const paramAiProvider =
     (searchParams?.get('aiProvider') as 'auto' | 'openrouter' | 'nvidia' | null) ?? 'auto';
 
@@ -422,7 +430,11 @@ function LiveScanInner() {
           skipAi: paramSkipAi,
           skipSecurity: paramSkipSecurity,
           deepSoak: paramDeepSoak,
-          ...(paramDeepSoak ? { timeoutMs: 1_800_000 } : {}),
+          ...(paramTimeoutMs !== null
+            ? { timeoutMs: paramTimeoutMs }
+            : paramDeepSoak
+              ? { timeoutMs: 1_800_000 }
+              : {}),
           aiProvider: paramAiProvider,
           agentRole: paramDeepSoak ? '30m Hardcore 6-Agent Swarm' : '6-Agent Colored Swarm',
         }),

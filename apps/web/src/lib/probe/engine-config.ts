@@ -67,9 +67,15 @@ export const SWARM_BOT_CATALOG: SwarmBotMeta[] = [
   },
 ];
 
+export type ExecutionTarget = 'cloud' | 'local';
+
 export interface AgentsConfig {
   enabledBots: Record<SwarmBotId, boolean>;
   defaultDepth: DepthPreset;
+  /** Fixed autonomous time budget per scan in minutes (1–30). */
+  timeBudgetMinutes: number;
+  /** Where agent runs execute by default: hosted cloud swarm or local zero-tunnel runner. */
+  executionTarget: ExecutionTarget;
   runSecurityAudit: boolean;
   aiProvider: AiProviderPref;
   playbookQueries: {
@@ -90,6 +96,8 @@ export const DEFAULT_AGENTS_CONFIG: AgentsConfig = {
     a11y: true,
   },
   defaultDepth: 'standard',
+  timeBudgetMinutes: 5,
+  executionTarget: 'cloud',
   runSecurityAudit: true,
   aiProvider: 'auto',
   playbookQueries: {
@@ -144,6 +152,8 @@ export function useAgentsConfig(): [AgentsConfig, (next: AgentsConfig) => void, 
           setConfigState({
             ...DEFAULT_AGENTS_CONFIG,
             ...parsed,
+            timeBudgetMinutes: Math.max(1, Math.min(30, Number(parsed.timeBudgetMinutes ?? DEFAULT_AGENTS_CONFIG.timeBudgetMinutes))),
+            executionTarget: parsed.executionTarget === 'local' ? 'local' : 'cloud',
             enabledBots: { ...DEFAULT_AGENTS_CONFIG.enabledBots, ...(parsed.enabledBots ?? {}) },
             playbookQueries: { ...DEFAULT_AGENTS_CONFIG.playbookQueries, ...(parsed.playbookQueries ?? {}) },
           });
