@@ -1,12 +1,11 @@
 'use client';
 
-import React, { Suspense, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   ArrowUp,
-  ArrowUpRight,
   Bot,
   Code2,
   FolderOpen,
@@ -20,11 +19,23 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { trackPointer } from '@/components/probe/fx';
+import {
+  CodeReviewQuickBar,
+  ScorecardsAndFindingsGrid,
+  ShortcutDock,
+  SwarmRosterRail,
+  TelemetryDeck,
+} from '@/components/probe/instrument-elements';
 import { ProbeMark } from '@/components/probe/logo';
 import { TargetBay } from '@/components/probe/target-bay';
 import '@/lib/probe/desktop-bridge';
-import { formatDateTime, stripScheme } from '@/lib/probe/format';
-import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
+import {
+  useRecentFindings,
+  useWorkspaceHealth,
+  useWorkspaceProjects,
+  useWorkspaceRuns,
+} from '@/lib/probe/queries';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -84,13 +95,6 @@ const CODE_CHIPS = [
   { label: 'Unified .patch fixes', detail: 'One-click Copy Fix Prompt' },
 ];
 
-function scoreToneClasses(score: number | null): string {
-  if (score === null) return 'border-border bg-secondary text-muted-foreground';
-  if (score >= 85) return 'border-success/30 bg-success/10 text-success';
-  if (score >= 60) return 'border-warning/30 bg-warning/10 text-warning';
-  return 'border-destructive/30 bg-destructive/10 text-destructive';
-}
-
 function HomeCanvasInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -100,8 +104,15 @@ function HomeCanvasInner() {
   const [codeTab, setCodeTab] = useState<CodeSourceTab>('computer');
   const [codeValue, setCodeValue] = useState('');
   const [aiEngine, setAiEngine] = useState<'auto' | 'nvidia' | 'openrouter'>('auto');
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    setIsDesktop(Boolean(typeof window !== 'undefined' && window.probeDesktop?.isDesktop));
+  }, []);
 
   const { data: runs = [] } = useWorkspaceRuns();
+  const { data: projects = [] } = useWorkspaceProjects();
+  const { data: findings = [] } = useRecentFindings();
   const { data: health = null } = useWorkspaceHealth();
 
   const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
@@ -120,7 +131,12 @@ function HomeCanvasInner() {
     if (scoredRuns.length === 0) return null;
     return Math.round(scoredRuns.reduce((sum, r) => sum + r.overallScore, 0) / scoredRuns.length);
   }, [scoredRuns]);
-  const latestThreeRuns = useMemo(() => completedRuns.slice(0, 3), [completedRuns]);
+
+  function openCommandPalette() {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })
+    );
+  }
 
   async function handlePickFolder() {
     if (typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
@@ -161,7 +177,17 @@ function HomeCanvasInner() {
           className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_62%_58%_at_50%_45%,black_20%,transparent_100%)]"
         />
 
-        <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-7 -mt-4">
+        {/* Subtle Corner Reticle Marks */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none hidden lg:block absolute top-6 left-6 size-6 border-l border-t border-foreground/15"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none hidden lg:block absolute top-6 right-6 size-6 border-r border-t border-foreground/15"
+        />
+
+        <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-6 -mt-2">
           {/* Quiet Brand Status Pill */}
           <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/90 px-3 py-1 font-mono text-[10.5px] text-muted-foreground shadow-soft">
             <Sparkles className="size-3 text-primary" />
@@ -182,117 +208,128 @@ function HomeCanvasInner() {
             </p>
           </div>
 
-          <div className="w-full max-w-[680px]">
-            <div
-              role="tablist"
-              aria-label="Code review source"
-              className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
-            >
-              {CODE_TABS.map((tab) => {
-                const active = codeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      if (tab.id === 'folder' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
-                        void handlePickFolder();
-                        return;
-                      }
-                      setCodeTab(tab.id);
-                      setCodeValue('');
-                    }}
-                    className={cn(
-                      'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
-                      active
-                        ? 'bg-card text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    <tab.icon className="size-3.5 shrink-0" />
-                    <span className="sm:hidden">{tab.shortLabel}</span>
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </button>
-                );
-              })}
+          <div className="w-full max-w-[680px] space-y-4">
+            <div>
+              <div
+                role="tablist"
+                aria-label="Code review source"
+                className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
+              >
+                {CODE_TABS.map((tab) => {
+                  const active = codeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        if (tab.id === 'folder' && isDesktop) {
+                          void handlePickFolder();
+                          return;
+                        }
+                        setCodeTab(tab.id);
+                        setCodeValue('');
+                      }}
+                      className={cn(
+                        'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
+                        active
+                          ? 'bg-card text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <tab.icon className="size-3.5 shrink-0" />
+                      <span className="sm:hidden">{tab.shortLabel}</span>
+                      <span className="hidden sm:inline">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={handleCodeSubmit}
+                className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-primary/45"
+              >
+                {codeTab === 'snippet' ? (
+                  <textarea
+                    value={codeValue}
+                    onChange={(e) => setCodeValue(e.target.value)}
+                    rows={3}
+                    placeholder="Paste TypeScript, React, or API handler code to audit..."
+                    className="w-full resize-none bg-transparent px-1 font-mono text-[13px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={codeValue}
+                    onChange={(e) => setCodeValue(e.target.value)}
+                    spellCheck={false}
+                    placeholder={
+                      codeTab === 'github'
+                        ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
+                        : codeTab === 'folder'
+                          ? 'Enter local folder path (or click Choose folder in Desktop app)...'
+                          : 'Local path (e.g. . or apps/web/src)'
+                    }
+                    aria-label="Code review target"
+                    className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
+                  />
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePickFolder()}
+                      aria-label="Attach or pick folder"
+                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                    >
+                      <Plus className="size-4" />
+                    </button>
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
+                      <ShieldCheck className="size-3.5" />
+                      Read-only review
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={aiEngine}
+                      onChange={(e) => setAiEngine(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
+                      aria-label="AI review engine"
+                      className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
+                    >
+                      <option value="auto">Auto · NIM/OR</option>
+                      <option value="nvidia">NVIDIA NIM</option>
+                      <option value="openrouter">OpenRouter</option>
+                    </select>
+                    <button
+                      type="submit"
+                      aria-label="Open Code Review"
+                      className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+                    >
+                      <ArrowUp className="size-4" />
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
 
-            <form
-              onSubmit={handleCodeSubmit}
-              className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-primary/45"
-            >
-              {codeTab === 'snippet' ? (
-                <textarea
-                  value={codeValue}
-                  onChange={(e) => setCodeValue(e.target.value)}
-                  rows={3}
-                  placeholder="Paste TypeScript, React, or API handler code to audit..."
-                  className="w-full resize-none bg-transparent px-1 font-mono text-[13px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
-                />
-              ) : (
-                <input
-                  type="text"
-                  value={codeValue}
-                  onChange={(e) => setCodeValue(e.target.value)}
-                  spellCheck={false}
-                  placeholder={
-                    codeTab === 'github'
-                      ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
-                      : codeTab === 'folder'
-                        ? 'Enter local folder path (or click Choose folder in Desktop app)...'
-                        : 'Local path (e.g. . or apps/web/src)'
-                  }
-                  aria-label="Code review target"
-                  className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
-                />
-              )}
+            {/* Interactive Quick Fill + AST Rule Tags */}
+            <CodeReviewQuickBar
+              onSelectPreset={(tab, value) => {
+                setCodeTab(tab);
+                setCodeValue(value);
+              }}
+            />
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePickFolder()}
-                    aria-label="Attach or pick folder"
-                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
-                  >
-                    <Plus className="size-4" />
-                  </button>
-                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
-                    <ShieldCheck className="size-3.5" />
-                    Read-only review
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    value={aiEngine}
-                    onChange={(e) => setAiEngine(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
-                    aria-label="AI review engine"
-                    className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
-                  >
-                    <option value="auto">Auto · NIM/OR</option>
-                    <option value="nvidia">NVIDIA NIM</option>
-                    <option value="openrouter">OpenRouter</option>
-                  </select>
-                  <button
-                    type="submit"
-                    aria-label="Open Code Review"
-                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-                  >
-                    <ArrowUp className="size-4" />
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            {/* Compact Code Review Capabilities Row */}
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {/* Spotlight Code Review Capabilities Row */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {CODE_CHIPS.map((chip) => (
                 <div
                   key={chip.label}
-                  className="rounded-xl border border-border/75 bg-card/85 px-3 py-2.5 space-y-0.5"
+                  onPointerMove={trackPointer}
+                  className="probe-spotlight rounded-xl border border-border/75 bg-card/85 px-3 py-2.5 space-y-0.5 transition-colors hover:border-foreground/25"
                 >
                   <p className="text-[11.5px] font-semibold text-foreground">{chip.label}</p>
                   <p className="text-[10.5px] text-muted-foreground leading-snug">{chip.detail}</p>
@@ -300,7 +337,7 @@ function HomeCanvasInner() {
               ))}
             </div>
 
-            <p className="mt-3 text-center text-[11px] text-muted-foreground">
+            <p className="text-center text-[11px] text-muted-foreground">
               Never uploads your full repository · Secrets redacted automatically ·{' '}
               <Link href="/app/code-review" className="hover:text-foreground underline-offset-4 hover:underline">
                 Recent reviews
@@ -313,11 +350,11 @@ function HomeCanvasInner() {
   }
 
   return (
-    <div className="relative flex flex-1 flex-col items-center px-4 sm:px-6 py-10 sm:py-14 min-h-[calc(100vh-48px)] overflow-hidden">
+    <div className="relative flex flex-1 flex-col items-center px-4 sm:px-6 py-9 sm:py-12 min-h-[calc(100vh-48px)] overflow-hidden">
       {/* Signature Probe Precision Drafting Dot Field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_68%_55%_at_50%_30%,black_18%,transparent_100%)]"
+        className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_72%_55%_at_50%_26%,black_18%,transparent_100%)]"
       />
 
       {/* Subtle Corner Reticle Marks — Unmistakable Probe Signature */}
@@ -330,7 +367,7 @@ function HomeCanvasInner() {
         className="pointer-events-none hidden lg:block absolute top-6 right-6 size-6 border-r border-t border-foreground/15"
       />
 
-      <div className="relative z-10 flex w-full max-w-[820px] flex-col items-center space-y-7">
+      <div className="relative z-10 flex w-full max-w-[980px] flex-col items-center space-y-7">
         {/* Live Instrument Telemetry Ribbon */}
         <div className="flex flex-wrap items-center justify-center gap-2">
           {activeRuns.length > 0 ? (
@@ -372,7 +409,7 @@ function HomeCanvasInner() {
           )}
         </div>
 
-        {/* Hero Title with Crisp Probe Mark */}
+        {/* Hero Title */}
         <div className="flex flex-col items-center text-center space-y-2.5">
           <h1 className="text-[32px] sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.08] text-foreground">
             Find what breaks
@@ -386,13 +423,28 @@ function HomeCanvasInner() {
         {/* Probe's Signature Diagnostic Target Bay */}
         <TargetBay runs={runs} />
 
-        {/* 4-Card Signature Capability Bento (Real Destinations, Zero Clutter) */}
-        <section aria-label="Probe diagnostic modules" className="w-full grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 pt-2">
+        {/* Real 4-Tile Telemetry Deck (Avg Score Ring/Sparkline, Findings Bar, Coverage, Quota) */}
+        <TelemetryDeck
+          runs={runs}
+          projects={projects}
+          findings={findings}
+          health={health}
+        />
+
+        {/* Real 6-Agent Specialist Swarm Roster Rail */}
+        <SwarmRosterRail />
+
+        {/* Real 2-Column Latest Scorecards + Recent Findings Feed */}
+        <ScorecardsAndFindingsGrid runs={runs} findings={findings} />
+
+        {/* 4-Card Signature Capability Bento with Pointer Spotlight */}
+        <section aria-label="Probe diagnostic modules" className="w-full grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {CAPABILITY_TILES.map((tile) => (
             <Link
               key={tile.title}
               href={tile.href}
-              className="group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 transition-all duration-150 hover:border-foreground/25 hover:bg-card shadow-soft"
+              onPointerMove={trackPointer}
+              className="probe-spotlight group flex flex-col justify-between rounded-xl border border-border bg-card/90 p-3.5 transition-all duration-150 hover:border-foreground/25 hover:bg-card shadow-soft"
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -417,48 +469,8 @@ function HomeCanvasInner() {
           ))}
         </section>
 
-        {/* Real Latest Scorecards Strip (only shown when real completed scans exist) */}
-        {latestThreeRuns.length > 0 && (
-          <section aria-label="Latest audit scorecards" className="w-full space-y-2.5 pt-1">
-            <div className="flex items-center justify-between px-0.5">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Latest Scorecards
-              </p>
-              <Link
-                href="/app/history"
-                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                All reports <ArrowUpRight className="size-3" />
-              </Link>
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {latestThreeRuns.map((run) => (
-                <Link
-                  key={run.id}
-                  href={`/app/reports/${encodeURIComponent(run.id)}`}
-                  className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-card/90 px-3.5 py-3 transition-all hover:border-foreground/25 hover:bg-card shadow-soft"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="truncate font-mono text-[12px] font-medium text-foreground group-hover:text-primary transition-colors">
-                      {stripScheme(run.targetUrl).replace(/\/$/, '')}
-                    </p>
-                    <p className="truncate font-mono text-[10px] text-muted-foreground">
-                      {run.executionMode.replace('_', ' ')} · {formatDateTime(run.startedAt)}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      'tabular shrink-0 rounded-lg border px-2 py-1 font-mono text-[12px] font-semibold',
-                      scoreToneClasses(run.overallScore)
-                    )}
-                  >
-                    {run.overallScore ?? '—'}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
+        {/* Interactive Shortcut & Sync Status Dock */}
+        <ShortcutDock isDesktop={isDesktop} onOpenPalette={openCommandPalette} />
       </div>
     </div>
   );

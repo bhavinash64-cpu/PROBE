@@ -613,3 +613,15 @@
 - **Upgraded Permanent Code Review Canvas (`?mode=code`):** Kept the calm centered **`What should we review?`** composer intact and layered in the `bg-dots` backdrop, `AST v2 Static Studio` status pill, and 4 compact capability chips (`Secret & env leaks`, `JWT / SQLi / CORS`, `Circular imports`, `Unified .patch fixes`).
 - **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`30/30` routes, `/app` `13.7 kB`, `172 kB` First Load JS), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,775` bytes, `23-12-2026 18:54:59`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Signature Interactive UI Elements on `/app` (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Pointer-Tracking Spotlight Surface (`apps/web/src/app/globals.css`):** Added restrained `.probe-spotlight` radial hover wash using `--mx`/`--my` and `var(--primary)` (works seamlessly in Light & True Black Dark themes).
+- **Mini `ScoreRing` Sizing Fix (`apps/web/src/components/probe/primitives.tsx`):** Automatically hides `"out of 100"` / collapses `"Not tested"` → `"—"` when `size < 72` so compact `34px`/`42px` gauges stay razor-sharp with zero text overflow.
+- **Reusable Instrument Elements (`apps/web/src/components/probe/instrument-elements.tsx`):**
+  - **`TelemetryDeck`:** 4 real-data cards — Avg Quality Score (`ScoreRing` + letter grade + trend `Sparkline`), Recent Findings (`critical`/`warning`/`polish` segmented bar), Coverage (tracked sites, completed runs, compute time, cloud vs CLI/local bar), and Plan & AI Quota (`useSelectedPlan` + `computeWorkspaceUsage` + active AI provider badge).
+  - **`SwarmRosterRail`:** Interactive 6-agent horizontal roster (`01 Explorer` → `06 Clicker`) with real colored indicators linking to `/app/agents`.
+  - **`ScorecardsAndFindingsGrid`:** Side-by-side **Latest Scorecards** (mini `ScoreRing`, mode pill, direct report links) and **Recent Findings Feed** (`SeverityBadge` + host + category linking to reports/fixes).
+  - **`ShortcutDock`:** Clickable `Ctrl+K` Command Palette pill + `Ctrl+1/2` Mode, `Ctrl+B` Sidebar, and desktop-only `Ctrl+Shift+P` hints.
+  - **`CodeReviewQuickBar`:** One-click quick-fill target pills + AST rule coverage tags on `?mode=code`.
+- **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`30/30` routes, `/app` `16.7 kB`, `185 kB` First Load JS), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,769` bytes, `23-12-2026 19:01:05`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
