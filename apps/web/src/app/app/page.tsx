@@ -85,10 +85,10 @@ function HomeCanvasInner() {
     try {
       const draft =
         codeTab === 'github'
-          ? { mode: 'github', repoUrl: trimmed, aiProvider: aiEngine }
+          ? { mode: 'github', repoUrl: trimmed, aiProvider: aiEngine, autoRun: true }
           : codeTab === 'snippet'
-            ? { mode: 'snippet', code: trimmed, aiProvider: aiEngine }
-            : { mode: 'directory', dirPath: trimmed || '.', aiProvider: aiEngine };
+            ? { mode: 'snippet', code: trimmed, aiProvider: aiEngine, autoRun: true }
+            : { mode: 'directory', dirPath: trimmed || '.', aiProvider: aiEngine, autoRun: true };
       window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {
       // ignore storage restrictions
@@ -98,22 +98,21 @@ function HomeCanvasInner() {
 
   if (mode === 'code') {
     return (
-      <div className="flex flex-1 flex-col items-center justify-between px-4 sm:px-6 pt-12 pb-8 min-h-[calc(100vh-48px)]">
-        <div className="h-4 shrink-0" />
-
-        <div className="flex flex-col items-center text-center gap-4">
-          <div className="flex size-12 items-center justify-center rounded-2xl text-muted-foreground/75">
-            <ProbeMark size={38} className="text-muted-foreground/80" />
+      <div className="flex flex-1 flex-col items-center justify-center px-4 sm:px-6 py-10 min-h-[calc(100vh-48px)]">
+        <div className="flex w-full max-w-[700px] flex-col items-center gap-8 -mt-6">
+          <div className="flex flex-col items-center text-center gap-3">
+            <div className="flex size-12 items-center justify-center rounded-2xl text-muted-foreground/80">
+              <ProbeMark size={38} className="text-muted-foreground/85" />
+            </div>
+            <h1 className="text-[28px] sm:text-[34px] font-medium tracking-[-0.03em] text-foreground">
+              What should we review?
+            </h1>
+            <p className="text-[13px] text-muted-foreground">
+              AST v2 engine · 1-request GitHub tarball · zero full-repo uploads
+            </p>
           </div>
-          <h1 className="text-[28px] sm:text-[32px] font-medium tracking-[-0.025em] text-foreground">
-            What should we review?
-          </h1>
-          <p className="text-[13px] text-muted-foreground">
-            AST v2 engine · 1-request GitHub tarball · zero full-repo uploads
-          </p>
-        </div>
 
-        <div className="w-full max-w-[680px]">
+          <div className="w-full max-w-[680px]">
           <div
             role="tablist"
             aria-label="Code review source"
@@ -152,7 +151,7 @@ function HomeCanvasInner() {
 
           <form
             onSubmit={handleCodeSubmit}
-            className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3"
+            className="rounded-[20px] border border-border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-foreground/25"
           >
             {codeTab === 'snippet' ? (
               <textarea
@@ -221,9 +220,10 @@ function HomeCanvasInner() {
           <p className="mt-3 text-center text-[11px] text-muted-foreground">
             Never uploads your full repository · Secrets redacted automatically ·{' '}
             <Link href="/app/code-review" className="hover:text-foreground underline-offset-4 hover:underline">
-              Open full reviewer →
+              Recent reviews
             </Link>
           </p>
+        </div>
         </div>
       </div>
     );

@@ -230,23 +230,6 @@ const HUB_TABS: Array<{
       },
     ],
   },
-  {
-    match: (p) => p.startsWith('/app/code-review') || p.startsWith('/app/cli'),
-    tabs: [
-      {
-        href: '/app/code-review',
-        label: 'Code Review',
-        icon: FileCode2,
-        active: (p) => p.startsWith('/app/code-review'),
-      },
-      {
-        href: '/app/cli',
-        label: 'CLI & Code Fixer',
-        icon: Terminal,
-        active: (p) => p.startsWith('/app/cli'),
-      },
-    ],
-  },
 ];
 
 const SWARM_DOT_COLORS = ['#4E5BFF', '#84CC16', '#F59E0B', '#06B6D4', '#F43F5E', '#A855F7'];
@@ -357,7 +340,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         router.push('/app');
       } else if ((e.metaKey || e.ctrlKey) && e.key === '2') {
         e.preventDefault();
-        router.push('/app/code-review');
+        router.push('/app?mode=code');
       } else if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const t = e.target as HTMLElement | null;
         if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA' && !t.isContentEditable)) {
@@ -529,13 +512,15 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                   )}
                   {items.map((item) => {
                     const active =
-                      item.href === '/app/history?tab=compare'
-                        ? pathname.startsWith('/app/history') && currentSearchTab === 'compare'
-                        : item.href === '/app/history'
-                          ? (pathname.startsWith('/app/history') && currentSearchTab !== 'compare') ||
-                            pathname.startsWith('/app/projects') ||
-                            pathname.startsWith('/app/reports')
-                          : item.match(pathname);
+                      item.href === '/app'
+                        ? pathname === '/app' && activeMode !== 'code'
+                        : item.href === '/app/history?tab=compare'
+                          ? pathname.startsWith('/app/history') && currentSearchTab === 'compare'
+                          : item.href === '/app/history'
+                            ? (pathname.startsWith('/app/history') && currentSearchTab !== 'compare') ||
+                              pathname.startsWith('/app/projects') ||
+                              pathname.startsWith('/app/reports')
+                            : item.match(pathname);
                     const linkEl = (
                       <Link
                         key={item.href}
@@ -898,7 +883,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             >
               {([
                 { id: 'scan', label: 'Live Scan', href: '/app', tip: 'Live browser scan (Ctrl+1)' },
-                { id: 'code', label: 'Code Review', href: '/app/code-review', tip: 'AST & GitHub code review (Ctrl+2)' },
+                { id: 'code', label: 'Code Review', href: '/app?mode=code', tip: 'AST & GitHub code review (Ctrl+2)' },
               ] as const).map((tab) => {
                 const active = activeMode === tab.id;
                 return (

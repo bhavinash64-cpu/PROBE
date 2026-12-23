@@ -578,3 +578,12 @@
 - Chrome and `Probe.exe` now automatically derive the exact same workspace identity from the signed-in user's email and sync every run, screenshot, entered draft, pin, fix toggle, agent config, automation, and review history automatically every 15s and on window focus.
 - **Rebuilt & Verified:** `@probe/web` (`30/30` routes, `/app/settings` `16.5 kB`) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,201` bytes, `23-12-2026 18:26:49`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Permanent Apple-Clean Code Review Canvas & Minimal Scrollbars (PR `feat/windows-desktop-and-code-review` — 2026-12-23)
+- **Global Apple-Thin Scrollbars (`apps/web/src/app/globals.css`):** Replaced clunky 15px Windows scrollbars with arrows (`▲`/`▼`) with sleek `6px` rounded pill scrollbars on transparent tracks (Light & True Black Dark theme aware).
+- **Permanent Screenshot 2 Code Review UI (`apps/web/src/app/app/code-review/page.tsx`, `apps/web/src/app/app/page.tsx`, `apps/web/src/components/probe/precision-shell.tsx`):**
+  - Removed the old bulky Code Review launch card and the `Code Review | CLI & Code Fixer` hub tab bar completely.
+  - Made the calm centered **`What should we review?`** composer permanent on both `/app?mode=code` and `/app/code-review` (with instant `autoRun`, drag-and-drop file support, subtle recent pills, and `← New review` when viewing a report).
+  - Routed topbar **`Code Review`** toggle & `Ctrl+2` directly to `/app?mode=code` and stopped `Target Bay` from highlighting while in Code Review mode.
+- **Rebuilt & Verified:** `@probe/web` (`30/30` routes, `/app/code-review` `14.3 kB`, `136 kB` First Load JS) and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,975,273` bytes, `23-12-2026 18:34:13`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

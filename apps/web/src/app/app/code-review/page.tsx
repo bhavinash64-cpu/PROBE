@@ -1,25 +1,32 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeReviewFinding, CodeReviewReport } from '@probe/reviewer';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowUp,
   Check,
   ClipboardCopy,
   Code2,
   Download,
   FileCode2,
   FolderOpen,
+  GitBranch,
   Globe,
   Laptop,
+  Loader2,
   Play,
+  Plus,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { ProbeMark } from '@/components/probe/logo';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -63,6 +70,15 @@ export default function CodeReviewPage() {
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   const [recentReports, setRecentReports] = useState<CodeReviewReport[]>([]);
 
+  const autoRunTriggeredRef = useRef(false);
+  const [pendingAutoRun, setPendingAutoRun] = useState<{
+    mode: 'directory' | 'github' | 'snippet';
+    dirPath?: string;
+    repoUrl?: string;
+    code?: string;
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+  } | null>(null);
+
   useEffect(() => {
     setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
     try {
@@ -80,18 +96,24 @@ export default function CodeReviewPage() {
           repoUrl?: string;
           code?: string;
           aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+          autoRun?: boolean;
         };
-        if (draft.mode === 'github') {
-          setMode('github');
-          if (draft.repoUrl) setRepoUrl(draft.repoUrl);
-        } else if (draft.mode === 'snippet') {
-          setMode('snippet');
-          if (draft.code) setSnippetCode(draft.code);
-        } else if (draft.mode === 'directory') {
-          setMode('directory');
-          if (draft.dirPath) setDirPath(draft.dirPath);
-        }
+        const resolvedMode = draft.mode === 'github' || draft.mode === 'snippet' ? draft.mode : 'directory';
+        setMode(resolvedMode);
+        if (draft.repoUrl) setRepoUrl(draft.repoUrl);
+        if (draft.code) setSnippetCode(draft.code);
+        if (draft.dirPath) setDirPath(draft.dirPath);
         if (draft.aiProvider) setAiProvider(draft.aiProvider);
+        if (draft.autoRun && !autoRunTriggeredRef.current) {
+          autoRunTriggeredRef.current = true;
+          setPendingAutoRun({
+            mode: resolvedMode,
+            dirPath: draft.dirPath,
+            repoUrl: draft.repoUrl,
+            code: draft.code,
+            aiProvider: draft.aiProvider,
+          });
+        }
       }
     } catch { /* ignore */ }
   }, []);
@@ -155,26 +177,38 @@ export default function CodeReviewPage() {
     }
   }
 
-  async function runReview() {
+  async function runReview(override?: {
+    mode: 'directory' | 'github' | 'snippet';
+    dirPath?: string;
+    repoUrl?: string;
+    code?: string;
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+  }) {
+    const activeMode = override?.mode ?? mode;
+    const activeDir = (override?.dirPath ?? dirPath).trim() || '.';
+    const activeRepo = (override?.repoUrl ?? repoUrl).trim();
+    const activeCode = override?.code ?? snippetCode;
+    const activeAiProvider = override?.aiProvider ?? aiProvider;
+
     setRunning(true);
     setError(null);
     try {
       let result: CodeReviewReport;
-      if (mode === 'directory' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
-        result = await window.probeDesktop.runCodeReview(dirPath.trim() || '.', {
+      if (activeMode === 'directory' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
+        result = await window.probeDesktop.runCodeReview(activeDir, {
           aiReview,
-          aiProvider,
+          aiProvider: activeAiProvider,
         });
       } else {
         const res = await fetch('/api/code-review', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
-            mode === 'directory'
-              ? { mode: 'directory', dirPath: dirPath.trim() || '.', aiReview, aiProvider }
-              : mode === 'github'
-                ? { mode: 'github', repoUrl: repoUrl.trim(), aiReview, aiProvider }
-                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: snippetCode, aiReview, aiProvider }
+            activeMode === 'directory'
+              ? { mode: 'directory', dirPath: activeDir, aiReview, aiProvider: activeAiProvider }
+              : activeMode === 'github'
+                ? { mode: 'github', repoUrl: activeRepo, aiReview, aiProvider: activeAiProvider }
+                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: activeCode, aiReview, aiProvider: activeAiProvider }
           ),
         });
         const data = (await res.json()) as { report?: CodeReviewReport; message?: string };
@@ -190,6 +224,7 @@ export default function CodeReviewPage() {
         const next = [result, ...prev.filter((r) => r.id !== result.id)].slice(0, 6);
         try {
           window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+          window.dispatchEvent(new Event('probe-local-changed'));
         } catch { /* ignore */ }
         return next;
       });
@@ -202,6 +237,14 @@ export default function CodeReviewPage() {
       setRunning(false);
     }
   }
+
+  useEffect(() => {
+    if (!pendingAutoRun) return;
+    const job = pendingAutoRun;
+    setPendingAutoRun(null);
+    void runReview(job);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAutoRun]);
 
   const visibleFindings = useMemo(() => {
     if (!report) return [];
@@ -369,26 +412,10 @@ export default function CodeReviewPage() {
     toast.success('Copied GitHub PR Review Markdown comment');
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
-            Code Review &amp; Static Security Auditor
-          </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Inspect repositories or snippets for credential leaks, client env exposure, SQL injection, dead handlers, SSR crashes, and accessibility gaps.
-          </p>
-        </div>
-
-        <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs text-muted-foreground shrink-0">
-          <Laptop className="size-3.5 text-primary" />
-          {isDesktopApp ? 'Windows Desktop IPC Ready' : 'Local Workspace & Snippet Mode'}
-        </span>
-      </div>
-
-      {/* Controls Card with Drag-and-Drop File Support */}
-      <section
+  // Permanent Apple-clean "What should we review?" canvas when no report is active
+  if (!report) {
+    return (
+      <div
         onDragOver={(e) => {
           e.preventDefault();
           setDragActive(true);
@@ -399,193 +426,235 @@ export default function CodeReviewPage() {
           setDragActive(false);
           void handleDroppedFile(e.dataTransfer.files?.[0]);
         }}
-        className={cn(
-          'rounded-xl border bg-card p-5 shadow-soft space-y-4 transition-colors',
-          dragActive ? 'border-primary border-dashed bg-primary/5' : 'border-border'
-        )}
+        className="flex flex-1 flex-col items-center justify-center px-4 sm:px-6 py-10 min-h-[calc(100vh-48px)]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-secondary p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setMode('directory')}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
-                mode === 'directory' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+        <div className="flex w-full max-w-[700px] flex-col items-center gap-8 -mt-6">
+          <div className="flex flex-col items-center text-center gap-3">
+            <div className="flex size-12 items-center justify-center rounded-2xl text-muted-foreground/80">
+              {running ? (
+                <Loader2 className="size-8 animate-spin text-primary" />
+              ) : (
+                <ProbeMark size={38} className="text-muted-foreground/85" />
               )}
-            >
-              <FolderOpen className="size-3.5 shrink-0" /> Directory
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('github')}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
-                mode === 'github' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Globe className="size-3.5 shrink-0" /> GitHub Repo
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('snippet')}
-              className={cn(
-                'inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 font-medium transition-colors',
-                mode === 'snippet' ? 'bg-card text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Code2 className="size-3.5 shrink-0" /> Snippet
-            </button>
+            </div>
+            <h1 className="text-[28px] sm:text-[34px] font-medium tracking-[-0.03em] text-foreground">
+              {running ? 'Auditing source…' : 'What should we review?'}
+            </h1>
+            <p className="text-[13px] text-muted-foreground">
+              {running
+                ? 'Running AST v2, cross-file graph & secret redaction checks'
+                : 'AST v2 engine · 1-request GitHub tarball · zero full-repo uploads'}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-2">
-              <Switch id="cr-ai-toggle" checked={aiReview} onCheckedChange={setAiReview} />
-              <Label htmlFor="cr-ai-toggle" className="text-xs font-medium flex items-center gap-1 cursor-pointer">
-                <Sparkles className="size-3.5 text-primary" /> NVIDIA / OpenRouter Deep Review
-              </Label>
+          <div className="w-full max-w-[680px]">
+            {/* Minimal Attached Source Tabs */}
+            <div
+              role="tablist"
+              aria-label="Code review source"
+              className="mx-3 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border border-b-0 border-border/70 bg-secondary/75 px-1.5 py-1.5 text-[12px]"
+            >
+              {([
+                { id: 'directory' as const, label: 'This computer', shortLabel: 'Local', icon: Laptop },
+                { id: 'folder' as const, label: 'Choose folder', shortLabel: 'Folder', icon: FolderOpen },
+                { id: 'github' as const, label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
+                { id: 'snippet' as const, label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
+              ]).map((t) => {
+                const active = t.id === 'folder' ? false : mode === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      if (t.id === 'folder') {
+                        if (isDesktopApp) {
+                          void handleBrowseDesktopFolder();
+                        } else {
+                          setMode('directory');
+                          toast.info('Desktop app opens native folder picker — enter path directly on web.');
+                        }
+                        return;
+                      }
+                      setMode(t.id);
+                      setError(null);
+                    }}
+                    className={cn(
+                      'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-[11px] sm:text-[12px] font-medium transition-colors duration-100',
+                      active
+                        ? 'bg-card text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <t.icon className="size-3.5 shrink-0" />
+                    <span className="sm:hidden">{t.shortLabel}</span>
+                    <span className="hidden sm:inline">{t.label}</span>
+                  </button>
+                );
+              })}
             </div>
-            {aiReview && (
-              <select
-                value={aiProvider}
-                onChange={(e) => setAiProvider(e.target.value as 'auto' | 'openrouter' | 'nvidia')}
-                aria-label="AI provider"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-              >
-                <option value="auto">Auto (NVIDIA → OpenRouter)</option>
-                <option value="openrouter">OpenRouter</option>
-                <option value="nvidia">NVIDIA NIM</option>
-              </select>
+
+            {/* Clean Apple-style Composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runReview();
+              }}
+              className={cn(
+                'rounded-[20px] border bg-card shadow-lift p-3.5 space-y-3 transition-colors focus-within:border-foreground/25',
+                dragActive ? 'border-primary border-dashed bg-primary/5' : 'border-border'
+              )}
+            >
+              {mode === 'snippet' ? (
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={filename}
+                    onChange={(e) => setFilename(e.target.value)}
+                    aria-label="Filename"
+                    className="h-7 w-48 rounded-md bg-secondary/60 px-2 font-mono text-[11px] text-foreground outline-hidden"
+                  />
+                  <textarea
+                    value={snippetCode}
+                    onChange={(e) => setSnippetCode(e.target.value)}
+                    rows={5}
+                    spellCheck={false}
+                    placeholder="Paste TypeScript, React, or API handler code to audit..."
+                    className="w-full resize-none bg-transparent px-1 font-mono text-[12.5px] leading-relaxed text-foreground outline-hidden placeholder:text-muted-foreground"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={mode === 'github' ? repoUrl : dirPath}
+                  onChange={(e) => (mode === 'github' ? setRepoUrl(e.target.value) : setDirPath(e.target.value))}
+                  spellCheck={false}
+                  placeholder={
+                    mode === 'github'
+                      ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
+                      : 'Local path (e.g. . or apps/web/src)'
+                  }
+                  aria-label="Code review target"
+                  className="h-9 w-full bg-transparent px-1 text-[14px] text-foreground outline-hidden placeholder:text-muted-foreground"
+                />
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isDesktopApp) void handleBrowseDesktopFolder();
+                      else setMode('snippet');
+                    }}
+                    aria-label="Pick folder or paste snippet"
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                  >
+                    <Plus className="size-4" />
+                  </button>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
+                    <ShieldCheck className="size-3.5" />
+                    Read-only review
+                  </span>
+                  <label className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={aiReview}
+                      onChange={(e) => setAiReview(e.target.checked)}
+                      className="size-3.5 accent-primary"
+                    />
+                    AI Deep
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={aiProvider}
+                    onChange={(e) => setAiProvider(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
+                    aria-label="AI review engine"
+                    className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
+                  >
+                    <option value="auto">Auto · NIM/OR</option>
+                    <option value="nvidia">NVIDIA NIM</option>
+                    <option value="openrouter">OpenRouter</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={running}
+                    aria-label="Run Code Review"
+                    className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {running ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {error && (
+              <div role="alert" className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
+                {error}
+              </div>
+            )}
+
+            <p className="mt-3 text-center text-[11px] text-muted-foreground">
+              Never uploads your full repository · Secrets redacted automatically · Drop any file to audit
+            </p>
+
+            {recentReports.length > 0 && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+                  Recent
+                </span>
+                {recentReports.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setReport(item);
+                      setSelectedId(item.findings[0]?.id ?? null);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-foreground hover:bg-secondary transition-colors"
+                  >
+                    <span className="max-w-[140px] truncate">{item.targetName}</span>
+                    <span className="font-semibold text-muted-foreground">{item.overallScore}</span>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
+      </div>
+    );
+  }
 
-        {mode === 'directory' ? (
-          <div className="space-y-2">
-            <Label htmlFor="cr-dir-input" className="text-xs font-medium">
-              Repository Folder Path (excludes .env*, private keys, node_modules, .next automatically)
-            </Label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                id="cr-dir-input"
-                type="text"
-                value={dirPath}
-                onChange={(e) => setDirPath(e.target.value)}
-                placeholder=". or C:\Users\...\my-app"
-                className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm text-foreground outline-hidden focus:border-ring"
-              />
-              {isDesktopApp && (
-                <Button type="button" variant="outline" onClick={handleBrowseDesktopFolder} className="h-10">
-                  <FolderOpen className="size-4" /> Browse Folder
-                </Button>
-              )}
-              <Button
-                type="button"
-                disabled={running}
-                onClick={runReview}
-                className="h-10 bg-primary px-5 text-primary-foreground"
-              >
-                <Play className="size-4" /> {running ? 'Reviewing...' : 'Run Code Review'}
-              </Button>
-            </div>
-          </div>
-        ) : mode === 'github' ? (
-          <div className="space-y-2">
-            <Label htmlFor="cr-gh-input" className="text-xs font-medium">
-              Public GitHub Repo, Branch, PR, Subfolder, or File URL (single-request tarball · up to 250 source files)
-            </Label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                id="cr-gh-input"
-                type="url"
-                value={repoUrl}
-                onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo, .../pull/42, or .../tree/branch/src"
-                className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-sm text-foreground outline-hidden focus:border-ring"
-              />
-              <Button
-                type="button"
-                disabled={running || !repoUrl.trim()}
-                onClick={runReview}
-                className="h-10 bg-primary px-5 text-primary-foreground"
-              >
-                <Play className="size-4" /> {running ? 'Downloading tarball & analyzing...' : 'Review GitHub Repo'}
-              </Button>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Zero manual download needed — streams <span className="font-mono">codeload.github.com</span> <span className="font-mono">.tar.gz</span> in memory with zip-bomb &amp; path-traversal protection. Supports <span className="font-mono">/tree/</span>, <span className="font-mono">/blob/</span>, <span className="font-mono">/commit/</span>, and <span className="font-mono">/pull/&lt;n&gt;</span>.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <input
-                type="text"
-                value={filename}
-                onChange={(e) => setFilename(e.target.value)}
-                aria-label="Filename"
-                className="h-9 w-full sm:w-64 rounded-md border border-input bg-background px-3 font-mono text-xs text-foreground"
-              />
-              <Button
-                type="button"
-                disabled={running || !snippetCode.trim()}
-                onClick={runReview}
-                className="h-9 bg-primary px-5 text-xs text-primary-foreground"
-              >
-                <Play className="size-3.5" /> {running ? 'Reviewing...' : 'Analyze Code Snippet'}
-              </Button>
-            </div>
-            <textarea
-              value={snippetCode}
-              onChange={(e) => setSnippetCode(e.target.value)}
-              rows={9}
-              spellCheck={false}
-              aria-label="Code snippet input"
-              className="w-full rounded-lg border border-input bg-terminal p-3 font-mono text-xs leading-relaxed text-terminal-foreground outline-hidden focus:border-ring"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <Upload className="size-3.5 text-primary" />
-                Drag &amp; drop any <span className="font-mono">.ts/.tsx/.js/.py</span> file onto this card to load it instantly.
-              </span>
-              <span className="font-mono">{snippetCode.split('\n').length} lines</span>
-            </div>
-          </div>
-        )}
+  return (
+    <div className="space-y-5">
+      {/* Quiet Top Action Bar when viewing a Review Report */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setReport(null)}
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary transition-colors"
+        >
+          <ArrowLeft className="size-3.5" /> New review
+        </button>
 
-        {error && (
-          <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
-            {error}
-          </div>
-        )}
-
-        {recentReports.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              Recent:
-            </span>
-            {recentReports.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setReport(item);
-                  setSelectedId(item.findings[0]?.id ?? null);
-                }}
-                className={cn(
-                  'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors',
-                  report?.id === item.id
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-secondary/60 text-foreground hover:bg-secondary'
-                )}
-              >
-                <span className="max-w-[160px] truncate">{item.targetName}</span>
-                <span className="font-semibold">{item.overallScore}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => void runReview()}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+          >
+            <Play className="size-3" /> {running ? 'Re-running…' : 'Re-run'}
+          </button>
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-secondary/50 px-3 font-mono text-[11px] text-muted-foreground">
+            <Laptop className="size-3 text-primary" />
+            {isDesktopApp ? 'Desktop IPC' : 'Local / Web'}
+          </span>
+        </div>
+      </div>
 
       {/* Review Report Output */}
       {report && (
