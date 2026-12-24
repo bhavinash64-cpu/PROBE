@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { acquireProviderKey, getAiPoolStatus } from '@probe/ai';
 import { SeveritySchema, type Severity } from '@probe/schemas';
 import { analyzeFileWithAst, type FileComplexityStats } from './ast-analyzer.js';
 import {
@@ -177,9 +178,10 @@ async function runAiCodeReview(params: {
   nvidiaKey?: string;
   openRouterKey?: string;
 }): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number }> {
-  const nvidiaKey = params.nvidiaKey ?? process.env.NVIDIA_API_KEY;
-  const openRouterKey = params.openRouterKey ?? process.env.OPENROUTER_API_KEY;
-  if ((!nvidiaKey && !openRouterKey) || params.snippets.length === 0) {
+  const pool = getAiPoolStatus();
+  const hasNvidia = Boolean(params.nvidiaKey?.trim()) || pool.nvidiaTotalKeys > 0;
+  const hasOpenRouter = Boolean(params.openRouterKey?.trim()) || pool.openRouterTotalKeys > 0;
+  if ((!hasNvidia && !hasOpenRouter) || params.snippets.length === 0) {
     return { findings: [], tokens: 0 };
   }
 
@@ -198,7 +200,7 @@ async function runAiCodeReview(params: {
     apiKey: string,
     model: string,
     useResponseFormat = prov === 'openrouter'
-  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number } | null> => {
+  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number; status?: number } | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45_000);
     try {
@@ -220,7 +222,7 @@ async function runAiCodeReview(params: {
       if (res.status === 400 && useResponseFormat) {
         return tryCall(prov, endpoint, apiKey, model, false);
       }
-      if (!res.ok) return null;
+      if (!res.ok) return { findings: [], tokens: 0, status: res.status };
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -266,27 +268,43 @@ async function runAiCodeReview(params: {
     }
   };
 
-  if (params.provider !== 'openrouter' && nvidiaKey) {
-    const res = await tryCall(
-      'nvidia',
-      'https://integrate.api.nvidia.com/v1/chat/completions',
-      nvidiaKey,
-      process.env.NVIDIA_CODE_MODEL ?? 'meta/llama-3.1-70b-instruct'
-    );
-    if (res) return res;
+  if (params.provider !== 'openrouter' && hasNvidia) {
+    const model = process.env.NVIDIA_CODE_MODEL ?? 'meta/llama-3.1-70b-instruct';
+    const tried = new Set<string>();
+    const maxAttempts = params.nvidiaKey ? 1 : 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const acq = acquireProviderKey('nvidia', params.nvidiaKey, tried);
+      if (!acq.ok) break;
+      tried.add(acq.slot.key);
+      try {
+        const res = await tryCall('nvidia', 'https://integrate.api.nvidia.com/v1/chat/completions', acq.slot.key, model);
+        if (res?.summary) return res;
+        if (res?.status === 429 || res?.status === 503) {
+          acq.slot.reportRateLimit();
+          continue;
+        }
+        acq.slot.reportTransientError();
+        break;
+      } finally {
+        acq.slot.release();
+      }
+    }
   }
-  if (params.provider !== 'nvidia' && openRouterKey) {
+  if (params.provider !== 'nvidia' && hasOpenRouter) {
     const models = process.env.OPENROUTER_CODE_MODEL
       ? [process.env.OPENROUTER_CODE_MODEL]
       : ['nvidia/nemotron-3.5-super-vl:free', 'meta-llama/llama-3.3-70b-instruct:free'];
-    for (const model of models) {
-      const res = await tryCall(
-        'openrouter',
-        'https://openrouter.ai/api/v1/chat/completions',
-        openRouterKey,
-        model
-      );
-      if (res) return res;
+    const acq = acquireProviderKey('openrouter', params.openRouterKey);
+    if (acq.ok) {
+      try {
+        for (const model of models) {
+          const res = await tryCall('openrouter', 'https://openrouter.ai/api/v1/chat/completions', acq.slot.key, model);
+          if (res?.summary) return res;
+          if (res?.status === 429 || res?.status === 503) acq.slot.reportRateLimit();
+        }
+      } finally {
+        acq.slot.release();
+      }
     }
   }
   return { findings: [], tokens: 0 };

@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
+import { getAiPoolStatus, type AiKeyPoolStatus } from '@probe/ai';
 import { estimateAuditCostUsd } from '@probe/worker';
 import { getUsageSummary, isDbConfigured } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
-const HEALTH_CACHE_TTL_MS = 15_000;
+const HEALTH_CACHE_TTL_MS = 10_000;
 
 interface HealthPayload {
   ok: boolean;
@@ -17,6 +18,7 @@ interface HealthPayload {
     nvidiaConfigured: boolean;
     openRouterConfigured: boolean;
     primaryProvider: 'nvidia' | 'openrouter' | 'none';
+    pool: AiKeyPoolStatus;
   };
   cached?: boolean;
   timestamp: string;
@@ -28,9 +30,14 @@ const g = globalThis as unknown as {
 
 export async function GET() {
   const now = Date.now();
+  const pool = getAiPoolStatus();
   if (g.__probeHealthCache && g.__probeHealthCache.expiresAt > now) {
     return NextResponse.json(
-      { ...g.__probeHealthCache.payload, cached: true },
+      {
+        ...g.__probeHealthCache.payload,
+        ai: { ...g.__probeHealthCache.payload.ai, pool },
+        cached: true,
+      },
       { status: g.__probeHealthCache.payload.ok ? 200 : 503 }
     );
   }
@@ -56,6 +63,9 @@ export async function GET() {
       })
     : 0;
 
+  const nvidiaConfigured = pool.nvidiaTotalKeys > 0;
+  const openRouterConfigured = pool.openRouterTotalKeys > 0;
+
   const payload: HealthPayload = {
     ok: dbStatus !== 'error',
     service: 'probe-web',
@@ -64,13 +74,14 @@ export async function GET() {
     usage,
     estimatedCostUsd,
     ai: {
-      nvidiaConfigured: Boolean(process.env.NVIDIA_API_KEY),
-      openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
-      primaryProvider: process.env.NVIDIA_API_KEY
+      nvidiaConfigured,
+      openRouterConfigured,
+      primaryProvider: nvidiaConfigured
         ? 'nvidia'
-        : process.env.OPENROUTER_API_KEY
+        : openRouterConfigured
           ? 'openrouter'
           : 'none',
+      pool,
     },
     timestamp: new Date().toISOString(),
   };

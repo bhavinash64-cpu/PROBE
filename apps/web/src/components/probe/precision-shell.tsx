@@ -707,24 +707,37 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                 )}
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-56">
-              <DropdownMenuLabel className="font-normal">
-                <p className="truncate text-xs font-medium text-foreground">{displayName}</p>
-                <p className="truncate text-[11px] text-muted-foreground">{displayEmail}</p>
-              </DropdownMenuLabel>
+            <DropdownMenuContent side="top" align="start" className="w-64 p-1.5 rounded-xl shadow-lift">
+              <div className="flex items-center gap-2.5 px-2.5 py-2">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+                  {getInitials(displayName)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-semibold text-foreground">{displayName}</p>
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        health?.database === 'connected' ? 'bg-success' : 'bg-warning'
+                      )}
+                    />
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">{displayEmail}</p>
+                </div>
+              </div>
               <DropdownMenuSeparator />
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
+                <DropdownMenuSubTrigger className="rounded-lg whitespace-nowrap">
                   <Sun className="size-3.5 dark:hidden" />
                   <Moon className="hidden size-3.5 dark:block" />
-                  Theme
+                  <span>Theme</span>
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-36">
+                <DropdownMenuSubContent className="w-36 rounded-xl">
                   {(['light', 'dark', 'system'] as Theme[]).map((mode) => (
                     <DropdownMenuItem
                       key={mode}
                       onSelect={() => setTheme(mode)}
-                      className="justify-between capitalize"
+                      className="justify-between capitalize rounded-lg"
                     >
                       <span className="flex items-center gap-2">
                         {mode === 'light' ? (
@@ -743,28 +756,43 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               </DropdownMenuSub>
               <DropdownMenuItem
                 onSelect={() => router.push('/app/billing')}
-                className="justify-between py-2"
+                className="justify-between gap-2 rounded-lg whitespace-nowrap"
               >
                 <span className="flex items-center gap-2">
-                  <CreditCard className="size-3.5" />
-                  <span>Plan &amp; billing</span>
+                  <CreditCard className="size-3.5 shrink-0" />
+                  <span>Plans &amp; billing</span>
                 </span>
-                <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
-                  {activePlan.name} · {usageStats.cloudRuns30d + usageStats.cliRuns30d} runs
+                <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                  {activePlan.name}
+                  {activePlan.monthlyPriceUsd > 0 ? ` · $${activePlan.monthlyPriceUsd}` : ''}
                 </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => router.push('/app/settings')}>
-                <Settings className="size-3.5" /> Settings
+              <DropdownMenuItem
+                onSelect={() => router.push('/app/settings')}
+                className="justify-between rounded-lg whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2">
+                  <Settings className="size-3.5 shrink-0" />
+                  <span>Settings</span>
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {usageStats.totalRuns30d} runs
+                </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => router.push('/app/cli')}>
-                <Terminal className="size-3.5" /> CLI &amp; local setup
+              <DropdownMenuItem
+                onSelect={() => router.push('/app/cli')}
+                className="rounded-lg whitespace-nowrap"
+              >
+                <Terminal className="size-3.5 shrink-0" />
+                <span>CLI runner</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={handleSignOut}
-                className="text-destructive focus:text-destructive"
+                className="rounded-lg whitespace-nowrap text-destructive focus:text-destructive"
               >
-                <LogOut className="size-3.5" /> Sign out
+                <LogOut className="size-3.5 shrink-0" />
+                <span>Sign out</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

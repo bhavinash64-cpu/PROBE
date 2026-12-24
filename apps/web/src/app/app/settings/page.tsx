@@ -705,7 +705,7 @@ function SettingsInner() {
                 control={<span className="tabular font-mono text-xs text-foreground">${usage.estimatedCostUsd.toFixed(4)}</span>}
               />
               <Link href="/app/billing" className="flex items-center justify-between py-4 hover:text-primary transition-colors">
-                <span className="text-[13.5px] font-medium text-foreground">Compare plans (Free · Pro $19 · Team $49)</span>
+                <span className="text-[13.5px] font-medium text-foreground">Compare plans (Free · Pro $5 · Team $10)</span>
                 <ChevronRight className="size-4 text-muted-foreground" />
               </Link>
             </div>

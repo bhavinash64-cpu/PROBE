@@ -33,7 +33,7 @@ const QUOTA_MATRIX_ROWS: Array<{
   { label: 'Max pages per scan', render: (p) => `${p.limits.maxPagesPerScan}` },
   { label: 'Max concurrent browsers', render: (p) => `${p.limits.maxConcurrentBrowsers}` },
   { label: 'Report history retention', render: (p) => `${p.limits.historyDays} days` },
-  { label: 'Seats included', render: (p) => `${p.limits.seats}${p.id === 'team' ? ' (+$12/seat)' : ''}` },
+  { label: 'Seats included', render: (p) => `${p.limits.seats}${p.id === 'team' ? ' (+$4/seat)' : ''}` },
 ];
 
 export default function BillingPage() {

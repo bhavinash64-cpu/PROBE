@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { SeveritySchema } from '@probe/schemas';
+import { acquireProviderKey, getAiPoolStatus, type AiKeyPoolStatus } from './key-pool.js';
+
+export { acquireProviderKey, getAiPoolStatus, type AiKeyPoolStatus };
 
 export const VisualCritiqueItemSchema = z.object({
   title: z.string().min(1),
@@ -24,6 +27,7 @@ export interface AiAnalysisResult {
   modelUsed?: string;
   inputTokens: number;
   outputTokens: number;
+  overcrowded?: boolean;
   skippedReason?: string;
 }
 
@@ -117,7 +121,6 @@ async function callOpenAiCompatibleVision(params: {
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    // Some OpenRouter vision models reject response_format: json_object — retry once without it
     if (res.status === 400 && params.useResponseFormat) {
       return callOpenAiCompatibleVision({ ...params, useResponseFormat: false });
     }
@@ -127,6 +130,7 @@ async function callOpenAiCompatibleVision(params: {
       modelUsed: params.model,
       inputTokens: 0,
       outputTokens: 0,
+      ...(res.status === 429 || res.status === 503 ? { overcrowded: true } : {}),
       skippedReason: `${params.provider} HTTP ${res.status}: ${body.slice(0, 120)}`,
     };
   }
@@ -163,16 +167,17 @@ export async function analyzeScreenshotWithVision(params: {
   provider?: AiProviderChoice;
   model?: string;
 }): Promise<AiAnalysisResult> {
-  const nvidiaKey = params.nvidiaApiKey ?? process.env.NVIDIA_API_KEY;
-  const openRouterKey = params.openRouterApiKey ?? process.env.OPENROUTER_API_KEY;
   const preferred = params.provider ?? 'auto';
+  const pool = getAiPoolStatus();
+  const hasNvidia = Boolean(params.nvidiaApiKey?.trim()) || pool.nvidiaTotalKeys > 0;
+  const hasOpenRouter = Boolean(params.openRouterApiKey?.trim()) || pool.openRouterTotalKeys > 0;
 
-  if (!nvidiaKey && !openRouterKey) {
+  if (!hasNvidia && !hasOpenRouter) {
     return {
       critique: null,
       inputTokens: 0,
       outputTokens: 0,
-      skippedReason: 'Neither NVIDIA_API_KEY nor OPENROUTER_API_KEY is configured.',
+      skippedReason: 'Neither NVIDIA_API_KEYS/NVIDIA_API_KEY nor OPENROUTER_API_KEY is configured.',
     };
   }
 
@@ -191,47 +196,85 @@ export async function analyzeScreenshotWithVision(params: {
   ].join('\n');
 
   const errors: string[] = [];
+  let sawOvercrowded = false;
 
   const runNvidia = async () => {
-    if (!nvidiaKey) return null;
+    if (!hasNvidia) return null;
     const model = params.model ?? process.env.NVIDIA_VISION_MODEL ?? 'meta/llama-3.2-90b-vision-instruct';
-    const result = await callOpenAiCompatibleVision({
-      provider: 'nvidia',
-      endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
-      apiKey: nvidiaKey,
-      model,
-      prompt,
-      screenshotBase64: params.screenshotBase64,
-      useResponseFormat: false,
-    });
-    if (result.critique) return result;
-    if (result.skippedReason) errors.push(result.skippedReason);
+    const tried = new Set<string>();
+    const maxAttempts = params.nvidiaApiKey ? 1 : 3;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const acq = acquireProviderKey('nvidia', params.nvidiaApiKey, tried);
+      if (!acq.ok) {
+        if (acq.reason === 'OVERCROWDED') sawOvercrowded = true;
+        errors.push(acq.message);
+        break;
+      }
+      tried.add(acq.slot.key);
+      try {
+        const result = await callOpenAiCompatibleVision({
+          provider: 'nvidia',
+          endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+          apiKey: acq.slot.key,
+          model,
+          prompt,
+          screenshotBase64: params.screenshotBase64,
+          useResponseFormat: false,
+        });
+        if (result.critique) return result;
+        if (result.overcrowded) {
+          sawOvercrowded = true;
+          acq.slot.reportRateLimit();
+          continue;
+        }
+        acq.slot.reportTransientError();
+        if (result.skippedReason) errors.push(result.skippedReason);
+        break;
+      } finally {
+        acq.slot.release();
+      }
+    }
     return null;
   };
 
   const runOpenRouter = async () => {
-    if (!openRouterKey) return null;
+    if (!hasOpenRouter) return null;
     const candidates = params.model
       ? [params.model]
       : process.env.OPENROUTER_VISION_MODEL
         ? [process.env.OPENROUTER_VISION_MODEL]
         : ['nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'];
-    for (const model of candidates) {
-      const result = await callOpenAiCompatibleVision({
-        provider: 'openrouter',
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        apiKey: openRouterKey,
-        model,
-        prompt,
-        screenshotBase64: params.screenshotBase64,
-        useResponseFormat: true,
-        extraHeaders: {
-          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
-          'X-Title': 'Probe QA',
-        },
-      });
-      if (result.critique) return result;
-      if (result.skippedReason) errors.push(result.skippedReason);
+    const acq = acquireProviderKey('openrouter', params.openRouterApiKey);
+    if (!acq.ok) {
+      if (acq.reason === 'OVERCROWDED') sawOvercrowded = true;
+      errors.push(acq.message);
+      return null;
+    }
+    try {
+      for (const model of candidates) {
+        const result = await callOpenAiCompatibleVision({
+          provider: 'openrouter',
+          endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: acq.slot.key,
+          model,
+          prompt,
+          screenshotBase64: params.screenshotBase64,
+          useResponseFormat: true,
+          extraHeaders: {
+            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+            'X-Title': 'Probe QA',
+          },
+        });
+        if (result.critique) return result;
+        if (result.overcrowded) {
+          sawOvercrowded = true;
+          acq.slot.reportRateLimit();
+        }
+        if (result.skippedReason) errors.push(result.skippedReason);
+      }
+    } finally {
+      acq.slot.release();
     }
     return null;
   };
@@ -243,11 +286,11 @@ export async function analyzeScreenshotWithVision(params: {
     const r = await runOpenRouter();
     if (r) return r;
   } else {
-    if (nvidiaKey) {
+    if (hasNvidia) {
       const r = await runNvidia();
       if (r) return r;
     }
-    if (openRouterKey) {
+    if (hasOpenRouter) {
       const r = await runOpenRouter();
       if (r) return r;
     }
@@ -255,9 +298,10 @@ export async function analyzeScreenshotWithVision(params: {
 
   return {
     critique: null,
-    provider: preferred === 'openrouter' ? 'openrouter' : nvidiaKey ? 'nvidia' : 'openrouter',
+    provider: preferred === 'openrouter' ? 'openrouter' : hasNvidia ? 'nvidia' : 'openrouter',
     inputTokens: 0,
     outputTokens: 0,
+    ...(sawOvercrowded ? { overcrowded: true } : {}),
     skippedReason: errors.join('; ') || 'AI visual critique skipped.',
   };
 }

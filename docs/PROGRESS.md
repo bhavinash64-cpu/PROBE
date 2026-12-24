@@ -702,3 +702,13 @@
   - Added `Cross-Origin-Resource-Policy: same-site`, `X-Permitted-Cross-Domain-Policies: none`, `Origin-Agent-Cluster: ?1`, and CSP `frame-src 'none'`.
 - **Verified Zero Top-Right Settings Icon:** Confirmed no topbar header anywhere renders the Settings gear icon (accessible cleanly via bottom-left menu and `Ctrl+K`).
 - **Rebuilt & Verified:** `@probe/runner`, `@probe/worker`, `@probe/cli`, `tsc --noEmit`, `@probe/web` (`31/31` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`93,007,946` bytes, `24-12-2026 19:18:35`).
+
+### Launch Readiness: 10-Key NVIDIA Pool, Startup Pricing ($5 / $10), Local Operator Popup & 404 (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Clean Local Operator Popup (`apps/web/src/components/probe/precision-shell.tsx`):** Upgraded to `w-64` popover with avatar, online DB indicator, and single-line `whitespace-nowrap` menu rows (zero awkward badge wrapping).
+- **Startup Pricing (`apps/web/src/lib/probe/plans.ts`, `settings/page.tsx`, `billing/page.tsx`):** Set **Pro** to **`$5/mo`** (`$4/mo` annual) and **Team** to **`$10/mo`** (`$8/mo` annual, 3 seats + `+$4/seat`).
+- **10-Key NVIDIA NIM Smart Pool & Overcrowded Protection (`packages/ai/src/key-pool.ts`, `packages/ai/src/index.ts`, `packages/reviewer/src/index.ts`, `/api/health`):**
+  - Reads `NVIDIA_API_KEYS` (comma/newline/semicolon CSV) plus `NVIDIA_API_KEY` and `NVIDIA_API_KEY_1..20`.
+  - Routes parallel traffic evenly across keys using **lowest active requests + least-recently-used**, trips automatic `45s` `429` cooldown circuit breakers with 3-key failover, and returns a clean `OVERCROWDED` status when saturated without crashing deterministic scans.
+- **Branded `404` & Docker Launch Hardening (`apps/web/src/app/not-found.tsx`, `infrastructure/docker/Dockerfile.web`, `.env.example`):** Added Probe-branded `404 · Route Not Found` screen, added `NODE_OPTIONS` + non-root `USER node` to `Dockerfile.web`, and documented `NVIDIA_API_KEYS` + `PROBE_TRUST_PROXY` in `.env.example`.
+- **Rebuilt & Verified:** `@probe/ai`, `@probe/reviewer`, `@probe/runner`, `@probe/worker`, `@probe/cli`, `tsc --noEmit`, `@probe/web` (`31/31` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`93,023,893` bytes, `24-12-2026 19:32:17`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified via multi-package TypeScript builds, Next.js production build, live `/api/health` + `404` checks, and `electron-builder` packaging.

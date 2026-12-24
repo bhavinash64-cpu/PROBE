@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@probe/ai": "*",
     "@probe/schemas": "*",
     "typescript": "^5.7.0",
     "zod": "^3.24.0"

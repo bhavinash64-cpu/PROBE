@@ -62,9 +62,9 @@ export const PROBE_PLANS: ProbePlanSpec[] = [
   {
     id: 'pro',
     name: 'Pro',
-    tagline: 'For builders shipping daily with Cursor, Antigravity & Claude Code.',
-    monthlyPriceUsd: 19,
-    annualPriceUsd: 15,
+    tagline: 'Built for indie founders & daily shippers launching fast.',
+    monthlyPriceUsd: 5,
+    annualPriceUsd: 4,
     popular: true,
     ctaLabel: 'Preview Pro limits',
     limits: {
@@ -78,23 +78,23 @@ export const PROBE_PLANS: ProbePlanSpec[] = [
       maxConcurrentBrowsers: 3,
       historyDays: 90,
       seats: 1,
-      maxGithubFiles: 250,
+      maxGithubFiles: 400,
     },
     features: [
       'Everything in Free, plus:',
       '100 cloud swarm runs / month & unlimited CLI',
-      'Deep Soak (5–10 min) heap & polling audits',
-      'Full 250-file GitHub tarball & PR diff review',
+      'Deep multi-viewport passes & leak checks',
+      'Full 400-file GitHub tarball & PR diff review',
       'Private reports, source mapping & diff compare',
-      '90-day report history & priority worker pool',
+      '90-day report history & multi-key AI priority',
     ],
   },
   {
     id: 'team',
     name: 'Team',
-    tagline: 'For agencies & startups gating every PR before production.',
-    monthlyPriceUsd: 49,
-    annualPriceUsd: 39,
+    tagline: 'Startup team tier—gate every PR before production.',
+    monthlyPriceUsd: 10,
+    annualPriceUsd: 8,
     ctaLabel: 'Preview Team limits',
     limits: {
       cloudRunsPerMonth: 400,
@@ -107,15 +107,15 @@ export const PROBE_PLANS: ProbePlanSpec[] = [
       maxConcurrentBrowsers: 6,
       historyDays: 365,
       seats: 3,
-      maxGithubFiles: 250,
+      maxGithubFiles: 400,
     },
     features: [
       'Everything in Pro, plus:',
-      '3 seats included (+$12/seat/mo)',
-      'Shared projects & team audit history (1 year)',
+      '3 seats included (+$4/seat/mo)',
+      'Shared projects & 1-year team audit history',
       'GitHub Actions PR Quality Gate automation',
       'Up to 6 parallel browser workers',
-      'Exportable compliance & CSV spend reports',
+      'Exportable CSV spend & compliance reports',
     ],
   },
 ];
@@ -125,11 +125,11 @@ export const SYSTEM_RATE_LIMITS: Array<{
   limit: string;
   guard: string;
 }> = [
-  { surface: 'POST /api/runs', limit: '20 req / min / IP', guard: 'SSRF + DNS rebinding + egress firewall' },
-  { surface: 'POST /api/cli/telemetry', limit: '30 req / min / IP', guard: 'Zod payload validation & secret redaction' },
+  { surface: 'POST /api/runs', limit: '20 req / min / IP', guard: 'SSRF + 6to4/NAT64 DNS rebinding + egress firewall' },
+  { surface: 'POST /api/cli/telemetry', limit: '30 req / min / IP', guard: 'Zod schema validation & secret redaction' },
   { surface: 'POST /api/code-review (GitHub)', limit: '15 req / min / IP', guard: 'github.com only · 25 MB / 60 MB zip-bomb cap' },
-  { surface: 'Browser Worker Pool', limit: 'Max 3 concurrent', guard: 'Watchdog timeout: 90s std · 600s Deep Soak' },
-  { surface: 'GitHub Tarball Stream', limit: 'Up to 250 source files', guard: 'Path-traversal, symlink & .env* exclusion' },
+  { surface: 'NVIDIA NIM AI Key Pool', limit: 'Up to 10+ keys balanced', guard: 'Least-loaded routing · 429 cooldown · graceful overcrowded fallback' },
+  { surface: 'GitHub Tarball Stream', limit: 'Up to 400 source files', guard: 'Path-traversal, symlink & .env* exclusion' },
   { surface: 'Screenshot Artifact TTL', limit: '30 days auto-purge', guard: 'Purged asynchronously from Neon PostgreSQL' },
 ];
 
