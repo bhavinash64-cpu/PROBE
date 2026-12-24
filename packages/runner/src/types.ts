@@ -1,4 +1,16 @@
 import type { ExecutionMode, Viewport } from '@probe/schemas';
+import type { SiteIntelligenceProfile } from './site-brain.js';
+import type { VisualDepthMetrics } from './visual-depth.js';
+import type { VibeCoderAuditMetrics } from './vibe-audit.js';
+
+export type { SiteArchetype, SiteIntelligenceProfile } from './site-brain.js';
+export type {
+  ImageSizingIssue,
+  LogoAuditResult,
+  TypographyAuditResult,
+  VisualDepthMetrics,
+} from './visual-depth.js';
+export type { LeakedPlaceholderHit, VibeCoderAuditMetrics } from './vibe-audit.js';
 
 export type SwarmAgentId = 'explorer' | 'clicker' | 'forms' | 'layout' | 'network' | 'a11y';
 
@@ -17,6 +29,9 @@ export interface AgentFindingEvent {
   agentId: SwarmAgentId;
   severity: 'critical' | 'warning' | 'polish';
   message: string;
+  detail?: string;
+  x?: number;
+  y?: number;
   timestamp: string;
 }
 
@@ -64,6 +79,7 @@ export interface ScanOptions {
   captureLiveFrames?: boolean;
   skipSecurity?: boolean;
   stressMode?: boolean;
+  deepSoak?: boolean;
   storageStatePath?: string;
   signal?: AbortSignal;
   onProgress?: (event: ScanProgressEvent) => void;
@@ -96,6 +112,15 @@ export interface NetworkRecord {
   isCorsError: boolean;
 }
 
+export interface ElementBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
 export interface ViewportMetrics {
   viewport: Viewport['name'];
   width: number;
@@ -106,6 +131,10 @@ export interface ViewportMetrics {
   brokenImages: string[];
   smallTapTargets: number;
   screenshotBase64?: string;
+  firstOverflowBox?: ElementBox;
+  firstClippedBox?: ElementBox;
+  firstSmallTapBox?: ElementBox;
+  firstBrokenImageBox?: ElementBox;
 }
 
 export interface DeadControlRecord {
@@ -113,6 +142,7 @@ export interface DeadControlRecord {
   selector: string;
   url: string;
   reason: string;
+  boundingBox?: ElementBox;
 }
 
 export interface OverlapRecord {
@@ -120,6 +150,7 @@ export interface OverlapRecord {
   secondLabel: string;
   url: string;
   viewport: Viewport['name'];
+  boundingBox?: ElementBox;
 }
 
 export interface HeavyAssetRecord {
@@ -165,6 +196,36 @@ export interface PerformanceMetrics {
   domContentLoadedMs: number | null;
 }
 
+export interface DeepSoakMetrics {
+  assertionsExecuted: number;
+  heapStartMb: number | null;
+  heapEndMb: number | null;
+  heapDeltaMb: number | null;
+  domNodesStart: number | null;
+  domNodesEnd: number | null;
+  domNodesDelta: number | null;
+  consoleWarningsCount: number;
+  duplicateApiCalls: Array<{ key: string; count: number }>;
+  brokenInternalLinks: Array<{ url: string; status: number }>;
+  unlabeledInputs: number;
+  duplicateIds: number;
+  missingMainLandmark: boolean;
+  stuckSpinners: number;
+  oversizedScripts: Array<{ url: string; sizeKb: number }>;
+  reverseTabnabbingLinks?: number;
+  insecureForms?: number;
+  missingHtmlLang?: boolean;
+  missingViewportMeta?: boolean;
+  zoomDisabledMeta?: boolean;
+  buttonsMissingType?: number;
+  giantInlineSvgs?: number;
+  nonLazyBelowFoldImages?: number;
+  oversizedStickyHeaderPx?: number;
+  redirectHops?: number;
+  outlineNoneControls?: number;
+  blockingOverlayDetected?: boolean;
+}
+
 export interface RawScanEvidence {
   targetUrl: string;
   finalUrl: string;
@@ -192,4 +253,8 @@ export interface RawScanEvidence {
   blockedEgressUrls: string[];
   seo: SeoMetrics | null;
   performance: PerformanceMetrics | null;
+  deepSoakMetrics?: DeepSoakMetrics;
+  siteIntelligence?: SiteIntelligenceProfile;
+  visualDepth?: VisualDepthMetrics;
+  vibeAudit?: VibeCoderAuditMetrics;
 }

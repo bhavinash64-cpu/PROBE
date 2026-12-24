@@ -1,8 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import { PrecisionShell } from '@/components/probe/precision-shell';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return <PrecisionShell>{children}</PrecisionShell>;
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-card" />}>
+      <PrecisionShell>{children}</PrecisionShell>
+    </Suspense>
+  );
 }

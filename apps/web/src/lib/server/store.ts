@@ -73,6 +73,16 @@ export function newId(prefix: string): string {
 export function checkRateLimit(key: string, maxRequests = 30, windowMs = 60_000): boolean {
   const mem = getMem();
   const now = Date.now();
+  // Prune stale buckets periodically so attackers cannot exhaust memory with unique keys
+  if (mem.rateHits.size > 2_500) {
+    for (const [k, list] of mem.rateHits.entries()) {
+      const fresh = list.filter((ts) => now - ts < windowMs);
+      if (fresh.length === 0) mem.rateHits.delete(k);
+      else mem.rateHits.set(k, fresh);
+      if (mem.rateHits.size <= 1_800) break;
+    }
+    if (mem.rateHits.size > 2_500) mem.rateHits.clear();
+  }
   const hits = (mem.rateHits.get(key) ?? []).filter((ts) => now - ts < windowMs);
   if (hits.length >= maxRequests) {
     mem.rateHits.set(key, hits);
@@ -578,7 +588,11 @@ export async function listRecentFindings(limit = 12): Promise<RecentFindingRecor
   }
 
   const cache = getReadCache();
-  if (cache.recentFindings && Date.now() - cache.recentFindings.ts < CACHE_TTL_MS) {
+  if (
+    cache.recentFindings &&
+    Date.now() - cache.recentFindings.ts < CACHE_TTL_MS &&
+    cache.recentFindings.data.length >= limit
+  ) {
     return cache.recentFindings.data.slice(0, limit);
   }
 
@@ -598,7 +612,7 @@ export async function listRecentFindings(limit = 12): Promise<RecentFindingRecor
     .innerJoin(runs, eq(issues.runId, runs.id))
     .where(eq(runs.status, 'completed'))
     .orderBy(desc(issues.createdAt))
-    .limit(Math.max(limit, 24));
+    .limit(Math.max(limit, 100));
 
   const order = { critical: 0, warning: 1, polish: 2 } as const;
   const data: RecentFindingRecord[] = rows

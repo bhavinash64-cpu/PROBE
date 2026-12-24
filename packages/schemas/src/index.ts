@@ -91,6 +91,8 @@ export const EvidenceSchema = z.object({
       y: z.number(),
       width: z.number(),
       height: z.number(),
+      viewportWidth: z.number().optional(),
+      viewportHeight: z.number().optional(),
     })
     .optional(),
 });
@@ -134,6 +136,120 @@ export const ArtifactSchema = z.object({
 });
 export type Artifact = z.infer<typeof ArtifactSchema>;
 
+export const DeepSoakMetricsSchema = z.object({
+  assertionsExecuted: z.number().int().min(0),
+  heapStartMb: z.number().nullable(),
+  heapEndMb: z.number().nullable(),
+  heapDeltaMb: z.number().nullable(),
+  domNodesStart: z.number().int().nullable(),
+  domNodesEnd: z.number().int().nullable(),
+  domNodesDelta: z.number().int().nullable(),
+  consoleWarningsCount: z.number().int().min(0),
+  duplicateApiCalls: z.array(z.object({ key: z.string(), count: z.number().int() })),
+  brokenInternalLinks: z.array(z.object({ url: z.string(), status: z.number().int() })),
+  unlabeledInputs: z.number().int().min(0),
+  duplicateIds: z.number().int().min(0),
+  missingMainLandmark: z.boolean(),
+  stuckSpinners: z.number().int().min(0),
+  oversizedScripts: z.array(z.object({ url: z.string(), sizeKb: z.number() })),
+  reverseTabnabbingLinks: z.number().int().min(0).optional(),
+  insecureForms: z.number().int().min(0).optional(),
+  missingHtmlLang: z.boolean().optional(),
+  missingViewportMeta: z.boolean().optional(),
+  zoomDisabledMeta: z.boolean().optional(),
+  buttonsMissingType: z.number().int().min(0).optional(),
+  giantInlineSvgs: z.number().int().min(0).optional(),
+  nonLazyBelowFoldImages: z.number().int().min(0).optional(),
+  oversizedStickyHeaderPx: z.number().int().min(0).optional(),
+  redirectHops: z.number().int().min(0).optional(),
+  outlineNoneControls: z.number().int().min(0).optional(),
+  blockingOverlayDetected: z.boolean().optional(),
+});
+export type DeepSoakMetricsSummary = z.infer<typeof DeepSoakMetricsSchema>;
+
+export const SiteArchetypeSchema = z.enum([
+  'video_search_platform',
+  'search_directory',
+  'ecommerce_store',
+  'docs_knowledge',
+  'social_community',
+  'saas_marketing',
+  'web_app_dashboard',
+  'portfolio_creative',
+  'auth_gate',
+  'generic_web',
+]);
+
+export const SiteIntelligenceSchema = z.object({
+  archetype: SiteArchetypeSchema,
+  label: z.string().min(1),
+  purpose: z.string().min(1),
+  confidence: z.number().min(0).max(1),
+  signals: z.array(z.string()),
+  playbookSteps: z.array(z.string()),
+  emptyInitialReason: z.string().optional(),
+  searchTriggered: z.boolean(),
+  searchQuery: z.string().optional(),
+  searchResultCount: z.number().int().min(0).optional(),
+});
+export type SiteIntelligenceSummary = z.infer<typeof SiteIntelligenceSchema>;
+
+export const VisualDepthSchema = z.object({
+  logo: z.object({
+    found: z.boolean(),
+    kind: z.enum(['img', 'svg']).optional(),
+    width: z.number(),
+    height: z.number(),
+    naturalWidth: z.number().optional(),
+    naturalHeight: z.number().optional(),
+    issues: z.array(z.string()),
+    selector: z.string().optional(),
+  }),
+  typography: z.object({
+    fontFamilies: z.array(z.string()),
+    fontFamilyCount: z.number().int().min(0),
+    h1SizePx: z.number().nullable(),
+    h2SizePx: z.number().nullable(),
+    bodySizePx: z.number().nullable(),
+    minTextSizePx: z.number().nullable(),
+    tinyTextCount: z.number().int().min(0),
+    hierarchyInverted: z.boolean(),
+    crampedLineHeightCount: z.number().int().min(0),
+    overlongLineCount: z.number().int().min(0),
+    lowContrastCount: z.number().int().min(0),
+    lowContrastSamples: z.array(z.string()),
+    mobileSmallInputs: z.number().int().min(0),
+  }),
+  imageIssues: z.array(
+    z.object({
+      src: z.string(),
+      kind: z.enum(['distorted', 'oversized', 'blurry']),
+      detail: z.string(),
+    })
+  ),
+});
+export type VisualDepthSummary = z.infer<typeof VisualDepthSchema>;
+
+export const VibeCoderAuditSchema = z.object({
+  leakedPlaceholders: z.array(z.object({ token: z.string(), excerpt: z.string() })),
+  emptyHashLinks: z.number().int().min(0),
+  missingFavicon: z.boolean(),
+  missingAuthAutocomplete: z.number().int().min(0),
+  nestedScrollTraps: z.number().int().min(0),
+  duplicateButtonLabels: z.array(z.string()),
+  hiddenErrorElements: z.number().int().min(0),
+  nonSemanticClickDivs: z.number().int().min(0),
+  consoleLogNoiseCount: z.number().int().min(0),
+  betterAlternatives: z.array(
+    z.object({
+      area: z.string(),
+      current: z.string(),
+      recommended: z.string(),
+    })
+  ),
+});
+export type VibeCoderAuditSummary = z.infer<typeof VibeCoderAuditSchema>;
+
 export const AuditReportSchema = z.object({
   schemaVersion: z.literal('1.0'),
   runId: z.string().min(1),
@@ -149,6 +265,10 @@ export const AuditReportSchema = z.object({
   issues: z.array(IssueSchema),
   artifacts: z.array(ArtifactSchema),
   summary: z.string().optional(),
+  deepSoakMetrics: DeepSoakMetricsSchema.optional(),
+  siteIntelligence: SiteIntelligenceSchema.optional(),
+  visualDepth: VisualDepthSchema.optional(),
+  vibeAudit: VibeCoderAuditSchema.optional(),
 });
 export type AuditReport = z.infer<typeof AuditReportSchema>;
 

@@ -10,6 +10,16 @@ import {
   isSkippedCrawlUrl,
   scanClientSecrets,
 } from './detectors.js';
+import {
+  captureFrame,
+  inspectViewportDom,
+  removeBotCursor,
+  runDeepDomAudit,
+  waitForDomStability,
+} from './dom-probes.js';
+import { classifySiteIntent, executeSitePlaybook } from './site-brain.js';
+import { runVisualDepthAudit } from './visual-depth.js';
+import { buildBetterAlternatives, runVibeCoderAudit } from './vibe-audit.js';
 import type {
   ConsoleRecord,
   CookieFinding,
@@ -23,9 +33,12 @@ import type {
   ScanOptions,
   SecretFinding,
   SeoMetrics,
+  SiteIntelligenceProfile,
   SwarmAgentId,
   SwarmCursorPoint,
+  VibeCoderAuditMetrics,
   ViewportMetrics,
+  VisualDepthMetrics,
 } from './types.js';
 
 export interface SwarmAgentSpec {
@@ -99,213 +112,6 @@ function checkAborted(signal?: AbortSignal): void {
   }
 }
 
-async function waitForDomStability(page: Page, quietMs = 450, maxWaitMs = 3_000): Promise<void> {
-  await page
-    .evaluate(
-      ({ quiet, max }) =>
-        new Promise<void>((resolve) => {
-          let timer: ReturnType<typeof setTimeout>;
-          const hard = setTimeout(() => {
-            observer.disconnect();
-            resolve();
-          }, max);
-          const reset = () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => {
-              clearTimeout(hard);
-              observer.disconnect();
-              resolve();
-            }, quiet);
-          };
-          const observer = new MutationObserver(reset);
-          if (document.documentElement) {
-            observer.observe(document.documentElement, {
-              childList: true,
-              subtree: true,
-              attributes: true,
-            });
-          }
-          reset();
-        }),
-      { quiet: quietMs, max: maxWaitMs }
-    )
-    .catch(() => {});
-}
-
-async function syncSwarmCursorsDom(page: Page, cursors: SwarmCursorPoint[]): Promise<void> {
-  await page
-    .evaluate((points) => {
-      let layer = document.getElementById('__probe_swarm_cursors__');
-      if (!layer) {
-        layer = document.createElement('div');
-        layer.id = '__probe_swarm_cursors__';
-        layer.setAttribute('aria-hidden', 'true');
-        layer.style.cssText =
-          'position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden;';
-        document.documentElement.appendChild(layer);
-      }
-      for (const p of points) {
-        const id = `__probe_cursor_${p.agentId}__`;
-        let node = document.getElementById(id);
-        if (!node) {
-          node = document.createElement('div');
-          node.id = id;
-          node.style.cssText =
-            'position:fixed;left:0;top:0;pointer-events:none;transition:transform 220ms cubic-bezier(0.22,1,0.36,1);will-change:transform;';
-          node.innerHTML = `
-            <div data-role="ring" style="position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:999px;opacity:0;transform:scale(0.5);transition:all 180ms ease;"></div>
-            <svg width="20" height="20" viewBox="0 0 24 24" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));display:block;">
-              <path d="M3 2l7.2 19.2 2.9-7.9 7.9-2.9L3 2z" fill="${p.color}" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
-            </svg>
-            <div data-role="tag" style="position:absolute;left:16px;top:14px;background:${p.color};color:#0B0F17;font:700 10px/1 ui-monospace,monospace;padding:3px 6px;border-radius:6px;white-space:nowrap;border:1.5px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.28);"></div>
-          `;
-          layer.appendChild(node);
-        }
-        node.style.transform = `translate3d(${Math.round(p.x)}px, ${Math.round(p.y)}px, 0)`;
-        const ring = node.querySelector('[data-role="ring"]') as HTMLDivElement | null;
-        if (ring) {
-          if (p.alert) {
-            ring.style.border = '2.5px solid #F43F5E';
-            ring.style.background = 'rgba(244,63,94,0.26)';
-            ring.style.opacity = '1';
-            ring.style.transform = 'scale(1.45)';
-          } else if (p.clicking) {
-            ring.style.border = `2px solid ${p.color}`;
-            ring.style.background = `${p.color}40`;
-            ring.style.opacity = '1';
-            ring.style.transform = 'scale(1.35)';
-          } else {
-            ring.style.opacity = '0';
-            ring.style.transform = 'scale(0.6)';
-          }
-        }
-        const tag = node.querySelector('[data-role="tag"]') as HTMLDivElement | null;
-        if (tag) {
-          const textColor = p.agentId === 'clicker' || p.agentId === 'forms' || p.agentId === 'layout' ? '#0B0F17' : '#FFFFFF';
-          tag.style.color = textColor;
-          tag.textContent = `${p.label}${p.action ? ` · ${p.action.slice(0, 22)}` : ''}`;
-        }
-      }
-    }, cursors)
-    .catch(() => {});
-}
-
-async function removeBotCursor(page: Page): Promise<void> {
-  await page
-    .evaluate(() => {
-      document.getElementById('__probe_swarm_cursors__')?.remove();
-    })
-    .catch(() => {});
-}
-
-async function captureFrame(page: Page, quality = 56): Promise<string | undefined> {
-  try {
-    const buf = await page.screenshot({ fullPage: false, type: 'jpeg', quality });
-    return buf.toString('base64');
-  } catch {
-    return undefined;
-  }
-}
-
-async function inspectViewportDom(
-  page: Page,
-  vpName: ViewportMetrics['viewport'],
-  currentUrl: string
-): Promise<{
-  metrics: Omit<ViewportMetrics, 'viewport' | 'width' | 'height' | 'screenshotBase64'>;
-  overlaps: OverlapRecord[];
-}> {
-  return page.evaluate(
-    ({ viewport, pageUrl }) => {
-      const scrollWidth = document.documentElement.scrollWidth;
-      const overflowX = Math.max(0, scrollWidth - window.innerWidth);
-      const brokenImages = Array.from(document.querySelectorAll('img'))
-        .filter((img) => img.complete && img.naturalWidth === 0)
-        .map((img) => img.getAttribute('src') ?? '(empty src)');
-      const smallTapTargets =
-        window.innerWidth <= 768
-          ? Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
-              const r = el.getBoundingClientRect();
-              return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
-            }).length
-          : 0;
-      const clippedElements = Array.from(
-        document.querySelectorAll('p, span, a, button, h1, h2, h3, h4, td, th, li, label')
-      )
-        .slice(0, 180)
-        .filter((el) => {
-          const style = window.getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden') return false;
-          if (style.textOverflow === 'ellipsis') return false;
-          if (style.overflowX !== 'hidden' && style.overflow !== 'hidden') return false;
-          const r = el.getBoundingClientRect();
-          if (r.width < 20 || r.height < 12) return false;
-          return el.scrollWidth > el.clientWidth + 8;
-        }).length;
-
-      // Detect overlapping interactive controls using per-line client rects so multi-line wrapped inline links are not falsely flagged
-      const interactive = Array.from(
-        document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')
-      )
-        .filter((el) => {
-          const style = window.getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-          const r = el.getBoundingClientRect();
-          return r.width >= 10 && r.height >= 10 && r.bottom > 0 && r.top < window.innerHeight;
-        })
-        .slice(0, 60)
-        .map((el) => {
-          const rects = Array.from(el.getClientRects()).filter(
-            (r) => r.width >= 4 && r.height >= 4 && r.bottom > 0 && r.top < window.innerHeight
-          );
-          return {
-            el,
-            rects: rects.length > 0 ? rects : [el.getBoundingClientRect()],
-            label: (el.textContent || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 32),
-          };
-        });
-
-      const overlaps: OverlapRecord[] = [];
-      for (let i = 0; i < interactive.length && overlaps.length < 5; i++) {
-        const a = interactive[i]!;
-        for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
-          const b = interactive[j]!;
-          if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-          let foundOverlap = false;
-          for (const ra of a.rects) {
-            if (foundOverlap) break;
-            for (const rb of b.rects) {
-              const ix = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
-              const iy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
-              const interArea = ix * iy;
-              if (interArea <= 0) continue;
-              const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
-              if (minArea > 0 && interArea / minArea > 0.35) {
-                foundOverlap = true;
-                break;
-              }
-            }
-          }
-          if (foundOverlap) {
-            overlaps.push({
-              firstLabel: a.label,
-              secondLabel: b.label,
-              url: pageUrl,
-              viewport,
-            });
-          }
-        }
-      }
-
-      return {
-        metrics: { scrollWidth, overflowX, clippedElements, brokenImages, smallTapTargets },
-        overlaps,
-      };
-    },
-    { viewport: vpName, pageUrl: currentUrl }
-  );
-}
-
 async function lookupHostIps(host: string): Promise<string[]> {
   const records = await dns.lookup(host, { all: true });
   return records.map((r) => r.address);
@@ -322,7 +128,22 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const viewports = options.viewports ?? DEFAULT_VIEWPORTS;
   const maxActions = options.maxActions ?? 18;
   const maxPages = options.maxPages ?? 3;
-  const timeoutMs = options.timeoutMs ?? 90_000;
+  const isDeepSoak = Boolean(options.deepSoak || maxPages >= 10 || maxActions >= 60);
+  // Deep mode gets 6–10 min for multi-route/multi-viewport inspection; finishes early once all checks complete
+  const timeoutMs = Math.min(600_000, options.timeoutMs ?? (isDeepSoak ? 360_000 : 90_000));
+  const apiHitCounts = new Map<string, number>();
+  const brokenInternalLinks: Array<{ url: string; status: number }> = [];
+  let heapStartMb: number | null = null;
+  let domNodesStart: number | null = null;
+  let unlabeledInputs = 0;
+  let duplicateIds = 0;
+  let missingMainLandmark = false;
+  let stuckSpinners = 0;
+  let assertionsExecuted = 0;
+  let consoleLogNoiseCount = 0;
+  let siteIntelligence: SiteIntelligenceProfile | undefined;
+  let visualDepth: VisualDepthMetrics | undefined;
+  let vibeAudit: VibeCoderAuditMetrics | undefined;
 
   const consoleRecords: ConsoleRecord[] = [];
   const pageErrors: PageErrorRecord[] = [];
@@ -331,8 +152,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const overlaps: OverlapRecord[] = [];
   const heavyAssets: HeavyAssetRecord[] = [];
   const heavySeen = new Set<string>();
-  const requestStart = new Map<string, number>();
+  const requestStart = new WeakMap<object, number>();
   let totalRequestsObserved = 0;
+  let redirectHops = 0;
   const mixedContentUrls = new Set<string>();
   const sourceMapUrls = new Set<string>();
   const blockedEgressUrls = new Set<string>();
@@ -446,15 +268,27 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     emit('connecting', `Launching headless Chromium for ${validation.hostname}`, 6);
     browser = await chromium.launch({
       headless: true,
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      args: [
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-extensions',
+        '--disable-sync',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-background-networking',
+        '--disable-client-side-phishing-detection',
+        '--mute-audio',
+      ],
     });
 
     const context = await browser.newContext({
       viewport: { width: viewports[0]?.width ?? 1440, height: viewports[0]?.height ?? 900 },
       userAgent: USER_AGENT,
       ignoreHTTPSErrors: mode !== 'safe_cloud',
+      permissions: [],
       ...(options.storageStatePath && mode !== 'safe_cloud' ? { storageState: options.storageStatePath } : {}),
     });
+    await context.clearPermissions().catch(() => {});
     context.setDefaultTimeout(ACTION_TIMEOUT_MS);
     await context.addInitScript(() => {
       let maxDelta = 0;
@@ -499,6 +333,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     page.on('console', (msg) => {
       const text = msg.text();
       const type = msg.type();
+      if (type === 'log' || type === 'debug') {
+        consoleLogNoiseCount++;
+      }
       if (type === 'error' || type === 'warning' || isHydrationError(text)) {
         consoleRecords.push({
           type,
@@ -521,8 +358,16 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('request', (req) => {
       totalRequestsObserved++;
-      requestStart.set(req.url(), Date.now());
+      requestStart.set(req, Date.now());
       const reqUrl = req.url();
+      const rType = req.resourceType();
+      if ((rType === 'fetch' || rType === 'xhr') && !isBackgroundPrefetch(reqUrl, req.headers())) {
+        try {
+          const parsed = new URL(reqUrl);
+          const apiKey = `${req.method().toUpperCase()} ${parsed.origin}${parsed.pathname}`;
+          apiHitCounts.set(apiKey, (apiHitCounts.get(apiKey) ?? 0) + 1);
+        } catch { /* ignore malformed request url */ }
+      }
       if (validation.url.startsWith('https://') && reqUrl.startsWith('http://')) {
         mixedContentUrls.add(reqUrl);
       }
@@ -533,8 +378,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('requestfailed', (req) => {
       const failure = req.failure()?.errorText ?? 'unknown_failure';
-      if (failure === 'net::ERR_ABORTED') return;
-      const start = requestStart.get(req.url()) ?? Date.now();
+      // Skip our own intentional firewall/media aborts and normal SPA route cancellations
+      if (
+        failure === 'net::ERR_ABORTED' ||
+        failure === 'net::ERR_BLOCKED_BY_CLIENT'
+      ) {
+        return;
+      }
+      const start = requestStart.get(req) ?? Date.now();
       networkRecords.push({
         url: req.url(),
         method: req.method(),
@@ -550,7 +401,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
 
     page.on('response', async (res) => {
       const req = res.request();
-      const start = requestStart.get(req.url()) ?? Date.now();
+      const start = requestStart.get(req) ?? Date.now();
       const durationMs = Date.now() - start;
       const status = res.status();
       const type = req.resourceType();
@@ -596,6 +447,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       waitUntil: 'domcontentloaded',
       timeout: Math.min(30_000, timeoutMs),
     });
+    // Count exact HTTP redirect hops on the entry navigation chain
+    let cursorReq = navResponse?.request().redirectedFrom() ?? null;
+    while (cursorReq && redirectHops < 15) {
+      redirectHops++;
+      cursorReq = cursorReq.redirectedFrom();
+    }
     await waitForDomStability(page);
     pagesVisited.push(page.url());
 
@@ -642,10 +499,52 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     }
 
     checkAborted(runController.signal);
+    siteIntelligence = await classifySiteIntent(page);
+    assertionsExecuted += 1;
+    emit(
+      'exploring',
+      `Agent 1/6 (Explorer): Classified target as ${siteIntelligence.label} (${Math.round(siteIntelligence.confidence * 100)}%)${siteIntelligence.emptyInitialReason ? ` — ${siteIntelligence.emptyInitialReason}` : ''}`,
+      18,
+      {
+        currentUrl: page.url(),
+        agentId: 'explorer',
+        action: `Archetype: ${siteIntelligence.label}`,
+      }
+    );
+
+    if (
+      siteIntelligence.archetype === 'video_search_platform' ||
+      siteIntelligence.archetype === 'search_directory' ||
+      siteIntelligence.emptyInitialReason
+    ) {
+      checkAborted(runController.signal);
+      siteIntelligence = await executeSitePlaybook(page, siteIntelligence);
+      if (siteIntelligence.searchTriggered) {
+        await waitForDomStability(page, 350, 1_800);
+        if (!pagesVisited.includes(page.url())) {
+          pagesVisited.push(page.url());
+        }
+        actionsExecuted.push(
+          `Site playbook search "${siteIntelligence.searchQuery}" (${siteIntelligence.searchResultCount ?? 0} result items)`
+        );
+        emit(
+          'exploring',
+          `Playbook searched "${siteIntelligence.searchQuery}" — found ${siteIntelligence.searchResultCount ?? 0} result item(s) to inspect`,
+          20,
+          {
+            currentUrl: page.url(),
+            agentId: 'forms',
+            action: `Searched "${siteIntelligence.searchQuery}"`,
+          }
+        );
+      }
+    }
+
+    checkAborted(runController.signal);
     const errCountInit = consoleRecords.filter((c) => c.type === 'error' || c.isHydration).length + pageErrors.length;
     const netFailInit = networkRecords.filter((n) => n.failed).length;
     await setSwarmCursor(page, 'network', 1240, 120, errCountInit > 0 || netFailInit > 0 ? `${errCountInit} err / ${netFailInit} fail` : 'Monitoring HTTP & console', { alert: errCountInit > 0 || netFailInit > 0 });
-    emit('console_network', `Errors agent active — ${errCountInit} console/crash, ${netFailInit} failed requests`, 22, {
+    emit('console_network', `Agent 2/6 (Errors): ${errCountInit} console/crash, ${netFailInit} failed requests`, 22, {
       currentUrl: page.url(),
       agentId: 'network',
       cursor: { x: 1240, y: 120 },
@@ -700,7 +599,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       })
       .catch(() => ({ x: 720, y: 180 }));
     await setSwarmCursor(page, 'a11y', a11yTarget.x, a11yTarget.y, 'Auditing H1, alt & CWV');
-    emit('performance_seo', 'A11y agent auditing Core Web Vitals, headings & image alt text', 35, {
+    emit('performance_seo', 'Agent 5/6 (A11y): Auditing Core Web Vitals, contrast, headings & alt text', 35, {
       currentUrl: page.url(),
       agentId: 'a11y',
       cursor: { x: Math.round(a11yTarget.x), y: Math.round(a11yTarget.y) },
@@ -759,7 +658,27 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       .catch(() => null);
 
     // Clean Multi-Viewport Inspection & Report Screenshots FIRST (no overlay)
-    emit('screenshots', 'Layout agent sweeping Desktop, Tablet & Mobile viewports', 48, {
+    const initialMem = await page
+      .evaluate(() => {
+        const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+        return {
+          heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+          domNodes: document.querySelectorAll('*').length,
+        };
+      })
+      .catch(() => ({ heapMb: null, domNodes: null }));
+    heapStartMb = initialMem.heapMb;
+    domNodesStart = initialMem.domNodes;
+
+    // Deep DOM Accessibility & Stuck Spinner Inspection
+    const deepDomAudit = await runDeepDomAudit(page);
+    unlabeledInputs = deepDomAudit.unlabeled;
+    duplicateIds = deepDomAudit.dupIds;
+    missingMainLandmark = deepDomAudit.missingMain;
+    stuckSpinners = deepDomAudit.spinners;
+    assertionsExecuted += 16;
+
+    emit('screenshots', 'Agent 3/6 (Layout): Hardcore UI sweep across Desktop, Tablet & Mobile', 48, {
       currentUrl: page.url(),
       agentId: 'layout',
     });
@@ -772,6 +691,29 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         overlaps: [],
       }));
       overlaps.push(...inspected.overlaps);
+      if (vp.name === 'desktop') {
+        visualDepth = await runVisualDepthAudit(page, false);
+        vibeAudit = await runVibeCoderAudit(page);
+        vibeAudit.consoleLogNoiseCount = consoleLogNoiseCount;
+        vibeAudit.betterAlternatives = buildBetterAlternatives(vibeAudit, {
+          hasBlurryOrBrokenLogo: visualDepth.logo.issues.length > 0,
+          hasManyFonts: visualDepth.typography.fontFamilyCount >= 5,
+          hasLowContrast: visualDepth.typography.lowContrastCount > 0,
+          hasOversizedImages: visualDepth.imageIssues.some((i) => i.kind === 'oversized'),
+          hasMissingCspOrHsts: securityHeaders.some(
+            (h) => h.header === 'Content-Security-Policy' || h.header === 'Strict-Transport-Security'
+          ),
+        });
+        assertionsExecuted += 12;
+      } else if (vp.name === 'mobile') {
+        const mobileDepth = await runVisualDepthAudit(page, true);
+        if (visualDepth) {
+          visualDepth.typography.mobileSmallInputs = mobileDepth.typography.mobileSmallInputs;
+        } else {
+          visualDepth = mobileDepth;
+        }
+        assertionsExecuted += 1;
+      }
       const shot =
         options.captureScreenshots || options.captureLiveFrames
           ? await captureFrame(page, 68)
@@ -941,6 +883,56 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         }
         const routeCheck = await inspectViewportDom(page, 'desktop', page.url()).catch(() => null);
         if (routeCheck) overlaps.push(...routeCheck.overlaps);
+
+        // Recursive BFS discovery: gather new internal links on every visited page up to maxPages
+        if (routesQueue.length < maxPages) {
+          const freshLinks = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 60)
+            )
+            .catch(() => []);
+          for (const raw of freshLinks) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) {
+              routesQueue.push(safeUrl);
+            }
+          }
+        }
+        // In Deep Soak mode, scroll mid/bottom on every visited route to trigger lazy loads, infinite feeds & heap leaks
+        if (isDeepSoak) {
+          await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.45))).catch(() => {});
+          await waitForDomStability(page, 220, 800);
+          await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.85))).catch(() => {});
+          await waitForDomStability(page, 220, 800);
+          await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+        }
+      } else if (isDeepSoak) {
+        // Hydrate lazy sections and discover additional below-the-fold links on entry route
+        for (const frac of [0.4, 0.85, 0]) {
+          await page
+            .evaluate((f) => window.scrollTo(0, Math.round((document.body?.scrollHeight ?? 0) * f)), frac)
+            .catch(() => {});
+          await waitForDomStability(page, 220, 700);
+        }
+        if (routesQueue.length < maxPages) {
+          const lazyLinks = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 80)
+            )
+            .catch(() => []);
+          for (const raw of lazyLinks) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) {
+              routesQueue.push(safeUrl);
+            }
+          }
+        }
       }
 
       if (options.captureLiveFrames) {
@@ -965,10 +957,10 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         }
       }
 
-      // Safe Read-Only Search / Text Input Probe
-      const inputCandidates = await page
-        .evaluate(() =>
-          Array.from(
+      // Smart Forms & Input Audit: probes safe search/filter inputs, checks labels, and detects modal search triggers
+      const formInventory = await page
+        .evaluate(() => {
+          const safeInputs = Array.from(
             document.querySelectorAll(
               'input[type="search"], input[name*="search" i], input[placeholder*="search" i], input[placeholder*="filter" i]'
             )
@@ -982,9 +974,100 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                 visible: r.width > 20 && r.height > 15 && r.top >= 0 && r.bottom <= window.innerHeight,
                 placeholder: el.getAttribute('placeholder') ?? 'search',
               };
+            });
+
+          const allVisibleInputs = Array.from(
+            document.querySelectorAll(
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]), textarea'
+            )
+          ).filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 20 && r.height > 15 && r.bottom > 0 && r.top < window.innerHeight;
+          });
+
+          const unlabeled = allVisibleInputs
+            .filter((el) => {
+              const id = el.getAttribute('id');
+              const hasLabelFor = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+              const wrappedLabel = Boolean(el.closest('label'));
+              const hasAria = Boolean(el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'));
+              const hasPlaceholder = Boolean(el.getAttribute('placeholder'));
+              return !hasLabelFor && !wrappedLabel && !hasAria && !hasPlaceholder;
             })
-        )
-        .catch(() => []);
+            .slice(0, 2)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                tag: el.tagName.toLowerCase(),
+              };
+            });
+
+          const modalSearch = Array.from(document.querySelectorAll('button, [role="button"]'))
+            .filter((el) => {
+              const txt = (el.textContent || el.getAttribute('aria-label') || '').trim();
+              if (!/(search|filter|cmd\+k|ctrl\+k|⌘k)/i.test(txt)) return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 12 && r.height > 12 && r.bottom > 0 && r.top < window.innerHeight;
+            })
+            .slice(0, 2)
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                label: (el.textContent || el.getAttribute('aria-label') || 'Search').replace(/\s+/g, ' ').trim().slice(0, 28),
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+              };
+            });
+
+          return {
+            safeInputs,
+            totalVisibleInputs: allVisibleInputs.length,
+            unlabeled,
+            modalSearch,
+          };
+        })
+        .catch(() => ({ safeInputs: [], totalVisibleInputs: 0, unlabeled: [], modalSearch: [] }));
+
+      const inputCandidates = formInventory.safeInputs;
+      if (rIdx === 0 || formInventory.totalVisibleInputs > 0 || formInventory.modalSearch.length > 0) {
+        if (formInventory.unlabeled.length > 0) {
+          const u = formInventory.unlabeled[0]!;
+          await setSwarmCursor(page, 'forms', u.x, u.y, 'Unlabeled input!', { alert: true });
+          emit('exploring', `Forms flagged ${formInventory.unlabeled.length} unlabeled input(s)`, 62, {
+            currentUrl: page.url(),
+            viewport: 'desktop',
+            agentId: 'forms',
+            cursor: { x: u.x, y: u.y },
+            action: `Flagged ${formInventory.unlabeled.length} unlabeled ${u.tag} field(s)`,
+            finding: {
+              agentId: 'forms',
+              severity: 'polish',
+              message: `${formInventory.unlabeled.length} form input(s) missing accessible label`,
+              detail: 'Add <label htmlFor>, aria-label, or descriptive placeholder for screen readers.',
+              x: u.x,
+              y: u.y,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        } else if (inputCandidates.filter((i) => i.visible).length === 0) {
+          const modalInfo = formInventory.modalSearch[0];
+          const fx = modalInfo?.x ?? 740;
+          const fy = modalInfo?.y ?? 210;
+          const msg = modalInfo
+            ? `${formInventory.totalVisibleInputs} inline input(s) · modal trigger "${modalInfo.label}"`
+            : `${formInventory.totalVisibleInputs} visible input(s) · no search bar on page`;
+          await setSwarmCursor(page, 'forms', fx, fy, modalInfo ? `Modal: ${modalInfo.label}` : 'No inline inputs');
+          emit('exploring', `Forms checked page — ${msg}`, 62, {
+            currentUrl: page.url(),
+            viewport: 'desktop',
+            agentId: 'forms',
+            cursor: { x: fx, y: fy },
+            action: msg,
+          });
+        }
+      }
 
       for (const inp of inputCandidates) {
         if (!inp.visible || actionsExecuted.length >= maxActions) break;
@@ -1021,7 +1104,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         if (Date.now() - startedAt.getTime() > timeoutMs - 5_000) break;
 
         const targets = await page
-          .evaluate(() => {
+          .evaluate((deep) => {
             const list = Array.from(
               document.querySelectorAll('button, [role="button"], [role="tab"], summary, a[href]')
             );
@@ -1068,11 +1151,19 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                   alreadyActive,
                   x: r.left + r.width / 2,
                   y: r.top + r.height / 2,
+                  box: {
+                    x: Math.max(0, Math.round(r.left)),
+                    y: Math.max(0, Math.round(r.top)),
+                    width: Math.max(12, Math.round(r.width)),
+                    height: Math.max(12, Math.round(r.height)),
+                    viewportWidth: window.innerWidth,
+                    viewportHeight: window.innerHeight,
+                  },
                 };
               })
               .filter((x): x is NonNullable<typeof x> => x !== null)
-              .slice(0, 35);
-          })
+              .slice(0, deep ? 65 : 35);
+          }, isDeepSoak)
           .catch(() => []);
 
         const eligibleTargets = targets.filter((t) => {
@@ -1141,6 +1232,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             selector: `${nextTarget.tag}[aria/text="${nextTarget.label}"]`,
             url: beforeClickUrl,
             reason: 'Clicking button produced no URL, DOM, dialog/state, or network change.',
+            boundingBox: nextTarget.box,
           });
         }
 
@@ -1172,6 +1264,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         // If a dialog was opened cleanly, close with Escape after recording frame
         const liveProgress = Math.min(88, 58 + Math.round((actionsExecuted.length / maxActions) * 30));
         const flaggedAlert = errsAfter > errsBefore || (isButtonLike && hadNoEffect && !nextTarget.alreadyActive);
+        const latestErrorDetail =
+          errsAfter > errsBefore
+            ? (pageErrors[pageErrors.length - 1]?.message ??
+               consoleRecords.filter((c) => c.type === 'error').slice(-1)[0]?.text ??
+               'Runtime error triggered').slice(0, 180)
+            : undefined;
         if (errsAfter > errsBefore) {
           await setSwarmCursor(page, 'network', nextTarget.x + 22, nextTarget.y - 16, 'Error caught!', { alert: true });
         } else if (flaggedAlert) {
@@ -1191,6 +1289,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                   agentId: 'network',
                   severity: 'critical',
                   message: `Error triggered after clicking "${nextTarget.label.slice(0, 32)}"`,
+                  detail: latestErrorDetail,
+                  x: Math.round(nextTarget.x),
+                  y: Math.round(nextTarget.y),
                   timestamp: new Date().toISOString(),
                 },
               }
@@ -1200,6 +1301,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                     agentId: 'clicker',
                     severity: 'warning',
                     message: `Unresponsive button: "${nextTarget.label.slice(0, 36)}"`,
+                    detail: 'No URL, DOM, scroll, class, or network delta after click.',
+                    x: Math.round(nextTarget.x),
+                    y: Math.round(nextTarget.y),
                     timestamp: new Date().toISOString(),
                   },
                 }
@@ -1230,12 +1334,184 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
+    // Deep Multi-Viewport & Responsive Stress Pass across routes and breakpoints
+    if (isDeepSoak && routesQueue.length > 0) {
+      const soakViewports = viewports.length > 0 ? viewports : [{ name: 'desktop' as const, width: 1440, height: 900 }];
+      const maxSoakRounds = Math.min(12, Math.max(5, routesQueue.length * soakViewports.length));
+      const testedPairs = new Set<string>();
+      let soakRound = 0;
+      let cursorIdx = 0;
+      while (
+        !runController.signal.aborted &&
+        Date.now() - startedAt.getTime() < timeoutMs - 15_000 &&
+        soakRound < maxSoakRounds
+      ) {
+        const vp = soakViewports[cursorIdx % soakViewports.length]!;
+        const targetRoute = routesQueue[Math.floor(cursorIdx / soakViewports.length) % routesQueue.length]!;
+        cursorIdx++;
+        const pairKey = `${targetRoute}::${vp.name}`;
+        if (testedPairs.has(pairKey) && cursorIdx > routesQueue.length * soakViewports.length) break;
+        testedPairs.add(pairKey);
+        soakRound++;
+
+        checkAborted(runController.signal);
+        await page.setViewportSize({ width: vp.width, height: vp.height }).catch(() => {});
+        await page.goto(targetRoute, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => null);
+        await waitForDomStability(page, 300, 1_500);
+
+        // Progressive vertical scroll sweep (triggers lazy-loads, infinite feeds, and memory growth)
+        for (const frac of [0.35, 0.7, 1.0, 0]) {
+          checkAborted(runController.signal);
+          await page
+            .evaluate((f) => {
+              const y = Math.round((document.body?.scrollHeight ?? 0) * f);
+              window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+            }, frac)
+            .catch(() => {});
+          await waitForDomStability(page, 200, 750);
+        }
+
+        // Discover any newly revealed internal links across SPA states
+        if (routesQueue.length < maxPages) {
+          const fresh = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 75)
+            )
+            .catch(() => []);
+          for (const raw of fresh) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) routesQueue.push(safeUrl);
+          }
+        }
+
+        const soakCheck = await inspectViewportDom(page, vp.name, page.url()).catch(() => null);
+        if (soakCheck) overlaps.push(...soakCheck.overlaps);
+        const soakDom = await runDeepDomAudit(page);
+        if (soakDom.spinners > stuckSpinners) stuckSpinners = soakDom.spinners;
+        if (soakDom.unlabeled > unlabeledInputs) unlabeledInputs = soakDom.unlabeled;
+        if (soakDom.dupIds > duplicateIds) duplicateIds = soakDom.dupIds;
+        if (vp.name === 'mobile') {
+          const mobDepth = await runVisualDepthAudit(page, true).catch(() => null);
+          if (mobDepth && visualDepth) {
+            visualDepth.typography.mobileSmallInputs = Math.max(
+              visualDepth.typography.mobileSmallInputs,
+              mobDepth.typography.mobileSmallInputs
+            );
+          }
+        }
+        assertionsExecuted += 8;
+
+        const memSnap = await page
+          .evaluate(() => {
+            const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+            return {
+              heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+              domNodes: document.querySelectorAll('*').length,
+            };
+          })
+          .catch(() => ({ heapMb: null, domNodes: 0 }));
+
+        const elapsedMs = Date.now() - startedAt.getTime();
+        const elapsedSec = Math.floor(elapsedMs / 1000);
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const budgetMin = Math.round(timeoutMs / 60_000);
+        const pct = Math.min(91, 65 + Math.round((soakRound / Math.max(1, maxSoakRounds)) * 26));
+        const frame = options.captureLiveFrames ? await captureFrame(page, 48) : undefined;
+        const msg = `Deep Pass ${soakRound}/${maxSoakRounds} (${vp.name}) · ${mm}:${ss}/${budgetMin}:00 · DOM ${memSnap.domNodes}${memSnap.heapMb !== null ? ` · Heap ${memSnap.heapMb}MB` : ''}`;
+        actionsExecuted.push(msg);
+
+        await setSwarmCursor(null, 'layout', Math.round(vp.width * 0.5), Math.round(vp.height * 0.4), `Deep ${soakRound}/${maxSoakRounds} · ${vp.name}`);
+        emit('exploring', msg, pct, {
+          currentUrl: page.url(),
+          viewport: vp.name,
+          agentId: soakRound % 2 === 0 ? 'layout' : 'explorer',
+          action: msg,
+          ...(frame ? { screenshotBase64: frame } : {}),
+        });
+
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 250);
+          const onAb = () => {
+            clearTimeout(t);
+            resolve();
+          };
+          runController.signal.addEventListener('abort', onAb, { once: true });
+        });
+      }
+    }
+
     if (performance && worstInpMs !== null) {
       performance.inpMs = worstInpMs;
     }
 
+    // Read-only SSRF-safe broken internal link probe (up to 30 links in deep mode)
+    const linkProbeTargets: string[] = [];
+    const seenProbe = new Set<string>();
+    for (const raw of discoveredLinks) {
+      if (linkProbeTargets.length >= (isDeepSoak ? 30 : 10)) break;
+      const safeUrl = isSkippedCrawlUrl(raw, origin);
+      if (!safeUrl || seenProbe.has(safeUrl) || pagesVisited.includes(safeUrl)) continue;
+      seenProbe.add(safeUrl);
+      linkProbeTargets.push(safeUrl);
+    }
+    for (const linkUrl of linkProbeTargets) {
+      if (!(await checkEgressAllowed(linkUrl))) continue;
+      assertionsExecuted++;
+      try {
+        const resp = await page.request.head(linkUrl, { timeout: 5_000 });
+        let status = resp.status();
+        if (status === 405 || status === 403) {
+          const getResp = await page.request.get(linkUrl, { timeout: 5_000 });
+          status = getResp.status();
+        }
+        if (status >= 400 && status !== 401 && status !== 403) {
+          brokenInternalLinks.push({ url: linkUrl, status });
+        }
+      } catch {
+        // Ignore transient network abort during read-only link probe
+      }
+    }
+
+    // Final heap & DOM node growth sample for SPA memory leak detection
+    const finalMem = await page
+      .evaluate(() => {
+        const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
+        return {
+          heapMb: mem?.usedJSHeapSize ? Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null,
+          domNodes: document.querySelectorAll('*').length,
+        };
+      })
+      .catch(() => ({ heapMb: null, domNodes: null }));
+
+    const duplicateApiCalls = Array.from(apiHitCounts.entries())
+      .filter(([, count]) => count >= 6)
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const oversizedScripts = heavyAssets
+      .filter((a) => a.resourceType === 'script' && a.sizeKb >= 500)
+      .map((a) => ({ url: a.url, sizeKb: a.sizeKb }));
+
+    assertionsExecuted +=
+      pagesVisited.length +
+      actionsExecuted.length +
+      viewportMetrics.length * 3 +
+      networkRecords.length;
+
+    const consoleWarningsCount = consoleRecords.filter((c) => c.type === 'warning').length;
+
+    swarmCursors.clear();
+    if (options.captureLiveFrames) {
+      await removeBotCursor(page);
+    }
     emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
       currentUrl: page.url(),
+      cursors: [],
     });
     const completedAt = new Date();
     return {
@@ -1264,6 +1540,44 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       blockedEgressUrls: Array.from(blockedEgressUrls),
       seo,
       performance,
+      deepSoakMetrics: {
+        assertionsExecuted,
+        heapStartMb,
+        heapEndMb: finalMem.heapMb,
+        heapDeltaMb:
+          heapStartMb !== null && finalMem.heapMb !== null
+            ? Math.round((finalMem.heapMb - heapStartMb) * 10) / 10
+            : null,
+        domNodesStart,
+        domNodesEnd: finalMem.domNodes,
+        domNodesDelta:
+          domNodesStart !== null && finalMem.domNodes !== null
+            ? finalMem.domNodes - domNodesStart
+            : null,
+        consoleWarningsCount,
+        duplicateApiCalls,
+        brokenInternalLinks,
+        unlabeledInputs,
+        duplicateIds,
+        missingMainLandmark,
+        stuckSpinners,
+        oversizedScripts,
+        reverseTabnabbingLinks: deepDomAudit.reverseTabnabbingLinks,
+        insecureForms: deepDomAudit.insecureForms,
+        missingHtmlLang: deepDomAudit.missingHtmlLang,
+        missingViewportMeta: deepDomAudit.missingViewportMeta,
+        zoomDisabledMeta: deepDomAudit.zoomDisabledMeta,
+        buttonsMissingType: deepDomAudit.buttonsMissingType,
+        giantInlineSvgs: deepDomAudit.giantInlineSvgs,
+        nonLazyBelowFoldImages: deepDomAudit.nonLazyBelowFoldImages,
+        oversizedStickyHeaderPx: deepDomAudit.oversizedStickyHeaderPx,
+        redirectHops,
+        outlineNoneControls: deepDomAudit.outlineNoneControls,
+        blockingOverlayDetected: deepDomAudit.blockingOverlayDetected,
+      },
+      ...(siteIntelligence ? { siteIntelligence } : {}),
+      ...(visualDepth ? { visualDepth } : {}),
+      ...(vibeAudit ? { vibeAudit } : {}),
     };
   } finally {
     clearTimeout(watchdogTimer);

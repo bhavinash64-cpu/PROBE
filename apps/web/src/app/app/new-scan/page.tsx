@@ -70,7 +70,9 @@ function NewScanInner() {
     /localhost|127\.0\.0\.1/i.test(initialUrl) ? 'local_dev' : 'safe_cloud'
   );
   const [viewports, setViewports] = useState<Device[]>(['desktop', 'tablet', 'mobile']);
-  const [modules, setModules] = useState<CategoryKey[]>(CATEGORIES);
+  const [modules, setModules] = useState<CategoryKey[]>(
+    CATEGORIES.filter((c) => c !== 'security')
+  );
   const [aiCritic, setAiCritic] = useState(true);
   const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
   const [maxPages, setMaxPages] = useState(3);
@@ -122,7 +124,7 @@ function NewScanInner() {
     const stressFlag = mode === 'local_stress' ? ' --stress' : '';
     const aiFlag = aiCritic ? '' : ' --no-ai';
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-    return `npx @probe/cli scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
+    return `node packages/cli/dist/index.js scan ${target}${stressFlag}${aiFlag} --max-pages ${maxPages} --max-actions ${maxActions} --repo . --upload ${origin}`;
   }, [urlCheck, mode, aiCritic, maxPages, maxActions]);
 
   async function handleStartInspection(e: FormEvent) {
@@ -140,9 +142,11 @@ function NewScanInner() {
       if (isDesktopApp && window.probeDesktop?.runLocalScan) {
         setDesktopScanning(true);
         try {
+          const isDeepPreset = maxPages >= 10 || maxActions >= 60;
           const report = await window.probeDesktop.runLocalScan({
             url: urlCheck.url,
             stress: mode === 'local_stress',
+            deepSoak: isDeepPreset,
             maxPages,
             maxActions,
           });
@@ -168,6 +172,7 @@ function NewScanInner() {
       return;
     }
 
+    const isDeepPreset = maxPages >= 10 || maxActions >= 60;
     const qs = new URLSearchParams({
       url: urlCheck.url,
       viewports: viewports.join(','),
@@ -175,6 +180,7 @@ function NewScanInner() {
       maxActions: String(maxActions),
       skipAi: aiCritic ? '0' : '1',
       aiProvider,
+      ...(isDeepPreset ? { deepSoak: '1' } : {}),
     });
     router.push(`/app/live?${qs.toString()}`);
   }
@@ -356,22 +362,44 @@ function NewScanInner() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {CATEGORIES.map((cat) => (
-              <label
-                key={cat}
-                className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3 hover:bg-secondary/40 transition-colors"
-              >
-                <Checkbox
-                  className="mt-0.5"
-                  checked={modules.includes(cat)}
-                  onCheckedChange={() => toggleModule(cat)}
-                />
-                <span className="space-y-0.5">
-                  <span className="block text-sm font-medium text-foreground">{CATEGORY_LABEL[cat]}</span>
-                  <span className="block text-xs text-muted-foreground">{MODULE_DESCRIPTIONS[cat]}</span>
-                </span>
-              </label>
-            ))}
+            {CATEGORIES.map((cat) => {
+              const isPausedSecurity = cat === 'security' && mode === 'safe_cloud';
+              return (
+                <label
+                  key={cat}
+                  className={cn(
+                    'flex items-start gap-3 rounded-lg border border-border bg-background p-3 transition-colors',
+                    isPausedSecurity
+                      ? 'opacity-65 cursor-not-allowed'
+                      : 'cursor-pointer hover:bg-secondary/40'
+                  )}
+                >
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={!isPausedSecurity && modules.includes(cat)}
+                    disabled={isPausedSecurity}
+                    onCheckedChange={() => {
+                      if (!isPausedSecurity) toggleModule(cat);
+                    }}
+                  />
+                  <span className="space-y-0.5 flex-1">
+                    <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      {CATEGORY_LABEL[cat]}
+                      {isPausedSecurity && (
+                        <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                          Paused
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {isPausedSecurity
+                        ? 'Security checks paused during current preview — reported honestly as Not Tested.'
+                        : MODULE_DESCRIPTIONS[cat]}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
           </div>
 
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-secondary/40 p-3.5">
@@ -412,7 +440,36 @@ function NewScanInner() {
           </button>
 
           {advancedOpen && (
-            <div className="border-t border-border p-5 grid gap-5 sm:grid-cols-3">
+            <div className="border-t border-border p-5 space-y-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground mr-1">Depth Preset:</span>
+                {[
+                  { label: 'Quick (~45s)', pages: 2, actions: 10 },
+                  { label: 'Standard (~2m)', pages: 5, actions: 24 },
+                  { label: 'Deep Soak (5–10m)', pages: 20, actions: 100 },
+                ].map((preset) => {
+                  const active = maxPages === preset.pages && maxActions === preset.actions;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setMaxPages(preset.pages);
+                        setMaxActions(preset.actions);
+                      }}
+                      className={cn(
+                        'cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                        active
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-background text-foreground hover:bg-secondary'
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid gap-5 sm:grid-cols-3">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-medium">
                   <Label htmlFor="max-pages-range">Max Pages</Label>
@@ -422,12 +479,12 @@ function NewScanInner() {
                   id="max-pages-range"
                   type="range"
                   min={1}
-                  max={8}
+                  max={25}
                   value={maxPages}
                   onChange={(e) => setMaxPages(Number(e.target.value))}
                   className="w-full accent-primary cursor-pointer"
                 />
-                <p className="text-[11px] text-muted-foreground">Same-origin routes explored (1–8).</p>
+                <p className="text-[11px] text-muted-foreground">Same-origin routes explored (1–25).</p>
               </div>
 
               <div className="space-y-2">
@@ -439,13 +496,13 @@ function NewScanInner() {
                   id="max-actions-range"
                   type="range"
                   min={4}
-                  max={40}
+                  max={120}
                   step={2}
                   value={maxActions}
                   onChange={(e) => setMaxActions(Number(e.target.value))}
                   className="w-full accent-primary cursor-pointer"
                 />
-                <p className="text-[11px] text-muted-foreground">Interactive controls tested (4–40).</p>
+                <p className="text-[11px] text-muted-foreground">Interactive controls tested (4–120).</p>
               </div>
 
               <div className="space-y-2">
@@ -463,6 +520,7 @@ function NewScanInner() {
                   <option value="nvidia">NVIDIA NIM only</option>
                 </select>
                 <p className="text-[11px] text-muted-foreground">Used only when AI Visual Critic is enabled.</p>
+              </div>
               </div>
             </div>
           )}

@@ -123,13 +123,18 @@ export function ScoreRing({ score, size = 132, stroke = 9 }: { score: number | n
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         {score === null ? (
-          <span className="text-sm font-medium text-muted-foreground">Not tested</span>
+          <span className={cn("font-medium text-muted-foreground", size < 72 ? "text-[11px]" : "text-sm")}>
+            {size < 72 ? "—" : "Not tested"}
+          </span>
         ) : (
           <>
-            <span className="tabular font-semibold tracking-tight" style={{ fontSize: size * 0.3, lineHeight: 1 }}>
+            <span
+              className="tabular font-semibold tracking-tight"
+              style={{ fontSize: Math.max(11, Math.round(size * (size < 72 ? 0.32 : 0.3))), lineHeight: 1 }}
+            >
               {score}
             </span>
-            <span className="mt-1 text-[11px] text-muted-foreground">out of 100</span>
+            {size >= 72 && <span className="mt-1 text-[11px] text-muted-foreground">out of 100</span>}
           </>
         )}
       </div>

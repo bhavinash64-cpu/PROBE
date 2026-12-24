@@ -18,7 +18,20 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: 'Probe — Find what breaks before your users do.',
   description:
-    'Independent AI-assisted application QA platform. Run hosted Safe Mode inspections or local CLI scans to catch runtime errors, responsive defects, performance bottlenecks, and security issues.',
+    'Independent AI-assisted application QA platform. Watch 6 color-coded specialist agents test your web app live, catch runtime crashes and mobile glitches, review source code, and copy targeted fix prompts.',
+  openGraph: {
+    title: 'Probe — Find what breaks before your users do.',
+    description:
+      'Watch 6 color-coded AI QA agents test any URL or localhost app live. Real browser evidence, Replay timeline, Bug Spotlights, Code Review, and Copy Fix Prompts.',
+    type: 'website',
+    siteName: 'Probe',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Probe — 6-Agent Live QA & Code Review',
+    description:
+      'Drop any URL or scan localhost with zero tunnels. Catch real crashes, mobile overflow, dead buttons, and copy exact fix prompts.',
+  },
 };
 
 export default function RootLayout({

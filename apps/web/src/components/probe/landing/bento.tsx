@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils";
 
 function Card({ icon, title, body, children, className, delay = 0 }: { icon: ReactNode; title: string; body: string; children: ReactNode; className?: string; delay?: number }) {
   return (
-    <Reveal delay={delay} {...(className ? { className } : {})}>
-      <Spotlight className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-soft transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lift">
+    <Reveal delay={delay} className={cn("min-w-0", className)}>
+      <Spotlight className="group flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-soft transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lift">
         <div className="p-6 pb-4">
           <span className="flex size-9 items-center justify-center rounded-lg border border-border bg-surface text-primary transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 [&_svg]:size-4">{icon}</span>
           <h3 className="mt-4 text-base font-semibold">{title}</h3>
@@ -232,7 +232,7 @@ function AltDemo() {
 /** Feature grid where every card is a small working example. */
 export function FeatureBento() {
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
       <Card icon={<Zap />} title="Reliability" body="Uncaught errors, failed requests and broken links, captured with the stack trace and the request behind them.">
         <LogDemo />
       </Card>

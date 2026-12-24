@@ -43,10 +43,25 @@ describe('@probe/runner detectors', () => {
         'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'strict-origin-when-cross-origin',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+        'cross-origin-opener-policy': 'same-origin',
       },
       true
     );
     expect(ok).toHaveLength(0);
+
+    const weak = auditSecurityHeaders(
+      {
+        'strict-transport-security': 'max-age=63072000',
+        'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-eval'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'strict-origin-when-cross-origin',
+        'permissions-policy': 'camera=()',
+        'cross-origin-opener-policy': 'same-origin',
+      },
+      true
+    );
+    expect(weak.map((f) => f.header)).toContain('Content-Security-Policy (Weak)');
   });
 
   it('distinguishes private secrets from expected public client keys', () => {

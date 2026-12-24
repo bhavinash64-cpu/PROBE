@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { subscribeToLiveRun } from '@/lib/server/live-runner';
-import { getRun } from '@/lib/server/store';
+import { getTrustedClientIp, isValidResourceId } from '@/lib/server/request-security';
+import { checkRateLimit, getRun } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,7 +10,21 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const clientIp = getTrustedClientIp(req);
+  if (!checkRateLimit(`sse:${clientIp}`, 35, 60_000)) {
+    return new Response(JSON.stringify({ error: 'RATE_LIMITED', message: 'Too many stream connections.' }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   const { id } = await context.params;
+  if (!isValidResourceId(id)) {
+    return new Response(JSON.stringify({ error: 'INVALID_ID', message: 'Invalid run ID format.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   const run = await getRun(id);
   if (!run) {
     return new Response(JSON.stringify({ error: 'NOT_FOUND', message: 'Run not found.' }), {
@@ -116,6 +131,7 @@ export async function GET(
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
+      'X-Content-Type-Options': 'nosniff',
       Connection: 'keep-alive',
     },
   });

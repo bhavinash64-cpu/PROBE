@@ -156,10 +156,17 @@ async function executeRemoteWorkerJob(
       const line = buf.slice(0, nlIdx).trim();
       buf = buf.slice(nlIdx + 1);
       if (line) {
-        const msg = JSON.parse(line) as
+        let msg:
           | { type: 'progress'; event: ScanProgressEvent }
           | { type: 'result'; result: ProbeWorkerResult }
           | { type: 'error'; message: string };
+        try {
+          msg = JSON.parse(line) as typeof msg;
+        } catch {
+          // Ignore malformed/partial NDJSON frame from worker stream
+          nlIdx = buf.indexOf('\n');
+          continue;
+        }
         if (msg.type === 'progress') onProgress(msg.event);
         else if (msg.type === 'error') throw new Error(msg.message);
         else if (msg.type === 'result') finalResult = msg.result;
@@ -182,6 +189,8 @@ export function dispatchCloudRun(
     viewports?: Array<'desktop' | 'tablet' | 'mobile'>;
     skipAi?: boolean;
     skipSecurity?: boolean;
+    deepSoak?: boolean;
+    timeoutMs?: number;
     aiProvider?: 'auto' | 'openrouter' | 'nvidia';
     agentRole?: string;
   }
@@ -226,7 +235,9 @@ export function dispatchCloudRun(
         maxPages: options?.maxPages ?? 3,
         viewports: options?.viewports,
         skipAi: options?.skipAi,
-        skipSecurity: options?.skipSecurity ?? true,
+        skipSecurity: options?.skipSecurity ?? false,
+        deepSoak: options?.deepSoak ?? false,
+        timeoutMs: options?.timeoutMs,
         aiProvider: options?.aiProvider,
         agentRole: options?.agentRole,
         captureLiveFrames: true,
@@ -241,6 +252,9 @@ export function dispatchCloudRun(
         }
         if (ev.action) {
           state.recentActions.push(ev.action);
+          if (state.recentActions.length > 60) {
+            state.recentActions = state.recentActions.slice(-60);
+          }
         }
         if (ev.agentId) {
           const list = state.agentLogs[ev.agentId] ?? [];
@@ -343,6 +357,8 @@ export function dispatchCloudRun(
         });
       }
     } finally {
+      // Release large JPEG frame buffer promptly after run finishes & artifacts are persisted
+      state.lastFrameBase64 = null;
       setTimeout(() => {
         hub.delete(run.id);
       }, 10 * 60_000).unref?.();

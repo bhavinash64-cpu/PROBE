@@ -133,7 +133,7 @@ export function ScrollStory() {
   };
 
   return (
-    <div ref={ref} className="relative h-[280vh]">
+    <div ref={ref} className="relative h-[280vh] overflow-x-clip">
       <div className="sticky top-0 flex h-dvh items-center">
         <div className="mx-auto grid w-full max-w-6xl items-center gap-6 px-4 sm:px-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-14">
           <div>

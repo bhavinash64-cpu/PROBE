@@ -17,6 +17,8 @@ export interface ProbeWorkerJob {
   viewports?: Viewport['name'][];
   skipAi?: boolean;
   skipSecurity?: boolean;
+  deepSoak?: boolean;
+  timeoutMs?: number;
   aiProvider?: AiProviderChoice;
   agentRole?: string;
   captureLiveFrames?: boolean;
@@ -54,9 +56,11 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
     viewports: selectedViewports.length > 0 ? selectedViewports : DEFAULT_VIEWPORTS,
     captureScreenshots: true,
     captureLiveFrames: job.captureLiveFrames ?? false,
-    skipSecurity: job.skipSecurity,
-    maxActions: job.maxActions ?? 18,
-    maxPages: job.maxPages ?? 3,
+    skipSecurity: job.skipSecurity ?? false,
+    deepSoak: job.deepSoak ?? false,
+    ...(job.timeoutMs ? { timeoutMs: Math.min(1_800_000, Math.max(30_000, job.timeoutMs)) } : {}),
+    maxActions: Math.max(1, Math.min(500, Math.round(job.maxActions ?? 18))),
+    maxPages: Math.max(1, Math.min(60, Math.round(job.maxPages ?? 3))),
     signal: job.signal,
     onProgress: job.onProgress,
   });
@@ -94,6 +98,12 @@ export async function executeProbeJob(job: ProbeWorkerJob): Promise<ProbeWorkerR
             brokenImages: vp.brokenImages.length,
             smallTapTargets: vp.smallTapTargets,
           },
+          siteArchetype: evidence.siteIntelligence
+            ? `${evidence.siteIntelligence.label} — ${evidence.siteIntelligence.purpose}`
+            : undefined,
+          visualSummary: evidence.visualDepth
+            ? `logo=${evidence.visualDepth.logo.found ? `${evidence.visualDepth.logo.width}x${evidence.visualDepth.logo.height} (${evidence.visualDepth.logo.issues.length} issues)` : 'none'}, H1=${evidence.visualDepth.typography.h1SizePx ?? 'n/a'}px, body=${evidence.visualDepth.typography.bodySizePx ?? 'n/a'}px, lowContrast=${evidence.visualDepth.typography.lowContrastCount}, iosZoomInputs=${evidence.visualDepth.typography.mobileSmallInputs}`
+            : undefined,
           screenshotBase64: vp.screenshotBase64,
           provider: job.aiProvider ?? 'auto',
         });

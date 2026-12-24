@@ -126,7 +126,14 @@ export function normalizeAndScore(
       timestamp: now,
       confidence: 0.9,
       source: 'deterministic',
-      evidence: [{ type: 'dead_control', summary: dead.reason, selector: dead.selector }],
+      evidence: [
+        {
+          type: 'dead_control',
+          summary: dead.reason,
+          selector: dead.selector,
+          ...(dead.boundingBox ? { boundingBox: dead.boundingBox } : {}),
+        },
+      ],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,
@@ -305,6 +312,55 @@ export function normalizeAndScore(
   }
 
   // 6. Viewport UI / Overflow / Overlaps / Broken Images / Tap Targets
+  // Deduplicate broken images across all viewports so 1 broken asset never triggers 3x score penalty
+  const brokenImgMap = new Map<string, { src: string; viewports: string[]; boundingBox?: typeof evidence.viewportMetrics[number]['firstBrokenImageBox'] }>();
+  for (const vp of evidence.viewportMetrics) {
+    for (const src of vp.brokenImages) {
+      const existing = brokenImgMap.get(src);
+      if (existing) {
+        if (!existing.viewports.includes(vp.viewport)) existing.viewports.push(vp.viewport);
+        if (!existing.boundingBox && vp.firstBrokenImageBox) existing.boundingBox = vp.firstBrokenImageBox;
+      } else {
+        brokenImgMap.set(src, { src, viewports: [vp.viewport], boundingBox: vp.firstBrokenImageBox });
+      }
+    }
+  }
+  for (const entry of Array.from(brokenImgMap.values()).slice(0, 8)) {
+    const key = `broken_img:${entry.src}`;
+    const vpLabel = entry.viewports.join(', ');
+    const title = `Broken image (${vpLabel}): ${safePathname(entry.src)}`;
+    const fix = 'Ensure the image URL resolves with HTTP 200 and a valid image MIME type across all viewports.';
+    pushUnique(issuesMap, key, {
+      id: issueId(key),
+      category: 'ui_ux',
+      severity: 'warning',
+      title,
+      description: `Image failed to load (${entry.src}) on viewport(s): ${vpLabel}.`,
+      url: evidence.targetUrl,
+      viewport: entry.viewports[0] as 'desktop' | 'tablet' | 'mobile',
+      timestamp: now,
+      confidence: 1,
+      source: 'deterministic',
+      evidence: [
+        {
+          type: 'dom_metric',
+          summary: `brokenImage on ${vpLabel}: ${entry.src}`,
+          requestUrl: entry.src,
+          ...(entry.boundingBox ? { boundingBox: entry.boundingBox } : {}),
+        },
+      ],
+      suggestedFix: fix,
+      copyFixPrompt: buildCopyFixPrompt({
+        title,
+        severity: 'warning',
+        url: evidence.targetUrl,
+        viewport: vpLabel,
+        evidenceSummary: entry.src,
+        suggestedFix: fix,
+      }),
+    });
+  }
+
   for (const vp of evidence.viewportMetrics) {
     if (vp.overflowX > 2) {
       const key = `overflow:${vp.viewport}`;
@@ -321,7 +377,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 1,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `scrollWidth=${vp.scrollWidth}px vs innerWidth=${vp.width}px` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `scrollWidth=${vp.scrollWidth}px vs innerWidth=${vp.width}px`,
+            ...(vp.firstOverflowBox ? { boundingBox: vp.firstOverflowBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -329,33 +391,6 @@ export function normalizeAndScore(
           url: evidence.targetUrl,
           viewport: `${vp.width}×${vp.height}`,
           evidenceSummary: `overflowX=+${vp.overflowX}px`,
-          suggestedFix: fix,
-        }),
-      });
-    }
-    if (vp.brokenImages.length > 0) {
-      const key = `broken_img:${vp.viewport}:${vp.brokenImages[0]}`;
-      const title = `${vp.brokenImages.length} broken image(s) on ${vp.viewport}`;
-      const fix = 'Ensure all image URLs resolve with HTTP 200 and valid MIME types.';
-      pushUnique(issuesMap, key, {
-        id: issueId(key),
-        category: 'ui_ux',
-        severity: 'warning',
-        title,
-        description: `Failed images: ${vp.brokenImages.slice(0, 5).join(', ')}`,
-        url: evidence.targetUrl,
-        viewport: vp.viewport,
-        timestamp: now,
-        confidence: 1,
-        source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `brokenImages: ${vp.brokenImages.slice(0, 5).join(', ')}` }],
-        suggestedFix: fix,
-        copyFixPrompt: buildCopyFixPrompt({
-          title,
-          severity: 'warning',
-          url: evidence.targetUrl,
-          viewport: `${vp.width}×${vp.height}`,
-          evidenceSummary: vp.brokenImages.slice(0, 3).join(', '),
           suggestedFix: fix,
         }),
       });
@@ -375,7 +410,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 1,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `${vp.smallTapTargets} controls < 44x44px` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `${vp.smallTapTargets} controls < 44x44px`,
+            ...(vp.firstSmallTapBox ? { boundingBox: vp.firstSmallTapBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -404,7 +445,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 0.9,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `${clipped} elements with scrollWidth > clientWidth` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `${clipped} elements with scrollWidth > clientWidth`,
+            ...(vp.firstClippedBox ? { boundingBox: vp.firstClippedBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -433,7 +480,13 @@ export function normalizeAndScore(
       timestamp: now,
       confidence: 0.9,
       source: 'deterministic',
-      evidence: [{ type: 'dom_metric', summary: `Overlap between "${ov.firstLabel}" and "${ov.secondLabel}"` }],
+      evidence: [
+        {
+          type: 'dom_metric',
+          summary: `Overlap between "${ov.firstLabel}" and "${ov.secondLabel}"`,
+          ...(ov.boundingBox ? { boundingBox: ov.boundingBox } : {}),
+        },
+      ],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,
@@ -557,6 +610,396 @@ export function normalizeAndScore(
     });
   }
 
+  // 8. Deep Soak Telemetry (memory/DOM leaks, polling storms, broken links, stuck spinners, deep a11y)
+  const soak = evidence.deepSoakMetrics;
+  if (soak) {
+    if (soak.heapDeltaMb !== null && soak.heapDeltaMb >= 25) {
+      const title = `Possible SPA memory leak (+${soak.heapDeltaMb} MB JS heap)`;
+      const fix = 'Audit unmounted React effects, event listeners, timers, and growing module-level caches across route changes.';
+      pushUnique(issuesMap, 'soak:heap', {
+        id: issueId('soak:heap'),
+        category: 'performance',
+        severity: soak.heapDeltaMb >= 60 ? 'critical' : 'warning',
+        title,
+        description: `JS heap grew from ${soak.heapStartMb} MB to ${soak.heapEndMb} MB (+${soak.heapDeltaMb} MB) during navigation.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'cwv_metric', summary: `heapStart=${soak.heapStartMb}MB, heapEnd=${soak.heapEndMb}MB` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.domNodesDelta !== null && soak.domNodesDelta >= 1200) {
+      const title = `Unbounded DOM growth (+${soak.domNodesDelta} nodes)`;
+      const fix = 'Virtualize large lists and confirm detached portals/modals unmount cleanly on route changes.';
+      pushUnique(issuesMap, 'soak:dom', {
+        id: issueId('soak:dom'),
+        category: 'performance',
+        severity: 'warning',
+        title,
+        description: `Total DOM node count grew from ${soak.domNodesStart} to ${soak.domNodesEnd} (+${soak.domNodesDelta}).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `domNodesStart=${soak.domNodesStart}, domNodesEnd=${soak.domNodesEnd}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    for (const poll of soak.duplicateApiCalls.slice(0, 3)) {
+      const title = `API polling storm (${poll.count}× calls): ${safePathname(poll.key.split(' ')[1] ?? poll.key)}`;
+      const fix = 'Check `useEffect` dependency arrays, add request deduplication/caching (React Query/SWR), or debounce repeated fetches.';
+      pushUnique(issuesMap, `soak:poll:${poll.key}`, {
+        id: issueId(`soak:poll:${poll.key}`),
+        category: 'performance',
+        severity: poll.count >= 12 ? 'critical' : 'warning',
+        title,
+        description: `Endpoint \`${poll.key}\` was called ${poll.count} times during a single audit session.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `${poll.count}× ${poll.key}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${poll.count}× ${poll.key}`, suggestedFix: fix }),
+      });
+    }
+    for (const broken of soak.brokenInternalLinks.slice(0, 6)) {
+      const title = `Broken internal link (HTTP ${broken.status}): ${safePathname(broken.url)}`;
+      const fix = 'Update the `<a href>` target or restore the missing route handler.';
+      pushUnique(issuesMap, `soak:link:${broken.url}`, {
+        id: issueId(`soak:link:${broken.url}`),
+        category: 'reliability',
+        severity: broken.status >= 500 ? 'critical' : 'warning',
+        title,
+        description: `Internal link \`${broken.url}\` returned HTTP ${broken.status} on read-only probe.`,
+        url: broken.url,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `HEAD/GET ${broken.url} → HTTP ${broken.status}`, requestUrl: broken.url, statusCode: broken.status }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: broken.status >= 500 ? 'critical' : 'warning', url: broken.url, evidenceSummary: `HTTP ${broken.status}`, suggestedFix: fix }),
+      });
+    }
+    if (soak.consoleWarningsCount >= 15) {
+      const title = `Console warning burst (${soak.consoleWarningsCount} warnings)`;
+      const fix = 'Resolve repeated React/runtime console warnings to prevent noisy production diagnostics.';
+      pushUnique(issuesMap, 'soak:warnburst', {
+        id: issueId('soak:warnburst'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Page emitted ${soak.consoleWarningsCount} console.warn messages during exploration.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'console_error', summary: `${soak.consoleWarningsCount} console warnings` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.unlabeledInputs > 0) {
+      const title = `${soak.unlabeledInputs} form input(s) missing accessible label`;
+      const fix = 'Pair every visible input/select/textarea with a `<label htmlFor="...">`, wrapping `<label>`, or `aria-label`.';
+      pushUnique(issuesMap, 'soak:unlabeled', {
+        id: issueId('soak:unlabeled'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Detected ${soak.unlabeledInputs} visible form field(s) lacking any label or ARIA name.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.unlabeledInputs} unlabeled input(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.duplicateIds > 0) {
+      const title = `${soak.duplicateIds} duplicate DOM id attribute(s)`;
+      const fix = 'Ensure every HTML `id` attribute on a rendered page is unique to preserve label linking and ARIA references.';
+      pushUnique(issuesMap, 'soak:dupid', {
+        id: issueId('soak:dupid'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: `Found ${soak.duplicateIds} duplicated DOM \`id\` value(s) which break \`<label for>\` and anchor targets.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.duplicateIds} duplicate id(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingMainLandmark) {
+      const title = 'Missing semantic <main> landmark';
+      const fix = 'Wrap primary page content inside `<main>` (or `role="main"`) for screen-reader navigation.';
+      pushUnique(issuesMap, 'soak:nomain', {
+        id: issueId('soak:nomain'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: 'No visible `<main>` or `[role="main"]` landmark was found on the landing view.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'No <main> landmark detected' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.stuckSpinners > 0) {
+      const title = `${soak.stuckSpinners} loading indicator(s) still active after stability wait`;
+      const fix = 'Verify async loading states resolve cleanly on success/error and clear `aria-busy` / skeleton nodes.';
+      pushUnique(issuesMap, 'soak:spinner', {
+        id: issueId('soak:spinner'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found ${soak.stuckSpinners} visible \`aria-busy="true"\` or \`role="progressbar"\` element(s) still mounted after initial render stabilized.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.8,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${soak.stuckSpinners} active busy/progressbar indicator(s)` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.reverseTabnabbingLinks ?? 0) > 0) {
+      const n = soak.reverseTabnabbingLinks!;
+      const title = `${n} external target="_blank" link(s) missing rel="noopener"`;
+      const fix = 'Add `rel="noopener noreferrer"` to every external `<a target="_blank">` link to prevent reverse tabnabbing and opener process sharing.';
+      pushUnique(issuesMap, 'soak:tabnabbing', {
+        id: issueId('soak:tabnabbing'),
+        category: 'security',
+        severity: 'warning',
+        title,
+        description: `Found ${n} cross-origin anchor(s) opening in a new tab without \`noopener\`.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.98,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} cross-origin target="_blank" links missing rel="noopener"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.insecureForms ?? 0) > 0) {
+      const n = soak.insecureForms!;
+      const title = `${n} form(s) submit to plaintext HTTP from an HTTPS page`;
+      const fix = 'Upgrade all `<form action="...">` URLs to HTTPS immediately so submitted data is encrypted in transit.';
+      pushUnique(issuesMap, 'soak:insecure_form', {
+        id: issueId('soak:insecure_form'),
+        category: 'security',
+        severity: 'critical',
+        title,
+        description: `Detected ${n} form(s) posting over unencrypted \`http://\` from a secure HTTPS page.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} form(s) with http:// action on HTTPS origin` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'critical', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingHtmlLang) {
+      const title = 'Missing lang attribute on <html> element';
+      const fix = 'Add an explicit language attribute such as `<html lang="en">` so screen readers pronounce content accurately.';
+      pushUnique(issuesMap, 'soak:html_lang', {
+        id: issueId('soak:html_lang'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: 'Document root `<html>` is missing a non-empty `lang` attribute.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'document.documentElement.lang is empty' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.missingViewportMeta) {
+      const title = 'Missing responsive <meta name="viewport"> tag';
+      const fix = 'Add `<meta name="viewport" content="width=device-width, initial-scale=1">` inside `<head>`.';
+      pushUnique(issuesMap, 'soak:vp_meta', {
+        id: issueId('soak:vp_meta'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: 'No `<meta name="viewport">` element was found, causing mobile browsers to zoom out desktop layouts.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'meta[name="viewport"] missing' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    } else if (soak.zoomDisabledMeta) {
+      const title = 'Pinch-to-zoom disabled in viewport meta (WCAG 1.4.4)';
+      const fix = 'Remove `user-scalable=no` and `maximum-scale=1` from `<meta name="viewport">` so users can zoom freely.';
+      pushUnique(issuesMap, 'soak:vp_zoom', {
+        id: issueId('soak:vp_zoom'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: 'Viewport meta restricts user scaling/zoom, blocking low-vision accessibility.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'user-scalable=no or maximum-scale=1 detected' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.buttonsMissingType ?? 0) > 0) {
+      const n = soak.buttonsMissingType!;
+      const title = `${n} <button> element(s) inside <form> missing explicit type`;
+      const fix = 'Add `type="button"` for non-submit actions or `type="submit"` explicitly so pressing Enter or clicking does not accidentally submit forms.';
+      pushUnique(issuesMap, 'soak:btn_type', {
+        id: issueId('soak:btn_type'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Found ${n} button(s) nested inside \`<form>\` without an explicit \`type\` attribute (defaults to \`submit\`).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} form <button> without type attribute` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.giantInlineSvgs ?? 0) > 0) {
+      const n = soak.giantInlineSvgs!;
+      const title = `${n} oversized inline <svg> element(s) (>250 shapes)`;
+      const fix = 'Move complex illustrations to external compressed `.svg`/`.webp` assets or `<img loading="lazy">` to shrink DOM size and improve hydration/INP.';
+      pushUnique(issuesMap, 'soak:giant_svg', {
+        id: issueId('soak:giant_svg'),
+        category: 'performance',
+        severity: 'polish',
+        title,
+        description: `Detected ${n} inline SVG(s) containing more than 250 vector primitives, inflating DOM weight.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} inline SVG(s) > 250 primitives` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.nonLazyBelowFoldImages ?? 0) >= 3) {
+      const n = soak.nonLazyBelowFoldImages!;
+      const title = `${n} below-the-fold image(s) missing loading="lazy"`;
+      const fix = 'Add `loading="lazy"` (and `decoding="async"`) to images positioned well below the initial viewport to speed up first load.';
+      pushUnique(issuesMap, 'soak:non_lazy', {
+        id: issueId('soak:non_lazy'),
+        category: 'performance',
+        severity: 'polish',
+        title,
+        description: `${n} images located >1.5× viewport height below the top lack \`loading="lazy"\`.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} below-fold images missing loading="lazy"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if ((soak.oversizedStickyHeaderPx ?? 0) > 0) {
+      const px = soak.oversizedStickyHeaderPx!;
+      const title = `Oversized fixed/sticky header (${px}px tall)`;
+      const fix = 'Compact sticky top navigation bars (typically 52–72px tall) so users keep ample vertical reading area.';
+      pushUnique(issuesMap, 'soak:sticky_header', {
+        id: issueId('soak:sticky_header'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `A fixed/sticky header consumes ${px}px (>22% of the viewport height).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `sticky/fixed header height=${px}px` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${px}px tall sticky header`, suggestedFix: fix }),
+      });
+    }
+    if ((soak.redirectHops ?? 0) >= 3) {
+      const hops = soak.redirectHops!;
+      const title = `Excessive redirect chain (${hops} hops) on initial load`;
+      const fix = 'Point canonical/incoming links directly to the final HTTPS destination URL to eliminate extra network round-trips.';
+      pushUnique(issuesMap, 'soak:redirects', {
+        id: issueId('soak:redirects'),
+        category: 'performance',
+        severity: 'warning',
+        title,
+        description: `Entry navigation followed ${hops} HTTP redirects before reaching ${evidence.finalUrl}.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 1,
+        source: 'deterministic',
+        evidence: [{ type: 'network_response', summary: `${hops} redirect hops → ${evidence.finalUrl}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `${hops} HTTP redirects`, suggestedFix: fix }),
+      });
+    }
+    if ((soak.outlineNoneControls ?? 0) > 0) {
+      const n = soak.outlineNoneControls!;
+      const title = `${n} interactive control(s) suppress keyboard focus outline`;
+      const fix = 'Replace inline `outline: none` with visible `:focus-visible` ring styles so keyboard users can see where focus lands (WCAG 2.4.7).';
+      pushUnique(issuesMap, 'soak:focus_outline', {
+        id: issueId('soak:focus_outline'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Detected ${n} visible control(s) disabling focus outlines inline without a shadow fallback.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${n} control(s) with inline outline: none` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (soak.blockingOverlayDetected) {
+      const title = 'Large fixed/modal overlay obscuring viewport (>28% screen)';
+      const fix = 'Keep cookie banners and promotional overlays compact (bottom bar) so primary content remains readable immediately on load.';
+      pushUnique(issuesMap, 'soak:blocking_overlay', {
+        id: issueId('soak:blocking_overlay'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: 'A fixed/sticky consent banner or modal covers over 28% of the initial viewport area.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'Fixed/modal overlay > 28% viewport area' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+  }
+
   if ((evidence.blockedEgressUrls?.length ?? 0) > 0) {
     const blockedList = evidence.blockedEgressUrls ?? [];
     const title = `${blockedList.length} blocked private/SSRF subrequest(s) detected`;
@@ -630,6 +1073,24 @@ export function normalizeAndScore(
         copyFixPrompt: buildCopyFixPrompt({ title: 'Missing primary <h1> heading', severity: 'polish', url: evidence.targetUrl, evidenceSummary: 'h1Count=0', suggestedFix: fix }),
       });
     }
+    if (evidence.seo.ogImage && !/^https?:\/\//i.test(evidence.seo.ogImage.trim())) {
+      const title = 'Social preview og:image uses a relative URL';
+      const fix = 'Use a full absolute `https://` URL for `meta[property="og:image"]` so X, LinkedIn, Slack, and Discord unfurl previews reliably.';
+      pushUnique(issuesMap, 'seo:og_relative', {
+        id: issueId('seo:og_relative'),
+        category: 'seo_a11y',
+        severity: 'polish',
+        title,
+        description: `Detected relative og:image path "${evidence.seo.ogImage.slice(0, 80)}".`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `og:image="${evidence.seo.ogImage.slice(0, 80)}"` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: evidence.seo.ogImage, suggestedFix: fix }),
+      });
+    }
     if (evidence.seo.imagesMissingAlt > 0) {
       const fix = 'Add meaningful alt attributes to informative images (or alt="" for decorative images).';
       pushUnique(issuesMap, 'a11y:alt', {
@@ -645,6 +1106,350 @@ export function normalizeAndScore(
         evidence: [{ type: 'dom_metric', summary: `imagesMissingAlt=${evidence.seo.imagesMissingAlt}` }],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({ title: `${evidence.seo.imagesMissingAlt} image(s) missing alt text`, severity: 'polish', url: evidence.targetUrl, evidenceSummary: `count=${evidence.seo.imagesMissingAlt}`, suggestedFix: fix }),
+      });
+    }
+  }
+
+  // 9. Ultra-Core Visual Depth (Logo verification, Typography scale, WCAG contrast, iOS zoom trap, Image sizing)
+  const vd = evidence.visualDepth;
+  if (vd) {
+    for (const logoIssue of vd.logo.issues) {
+      const isBroken = /failed to load/i.test(logoIssue);
+      const sev: Severity = isBroken ? 'warning' : 'polish';
+      const key = `vd:logo:${logoIssue.slice(0, 64)}`;
+      const title = `Brand logo issue: ${logoIssue}`;
+      const fix = isBroken
+        ? 'Verify the logo asset path returns HTTP 200 and consider an inline crisp SVG logo mark.'
+        : 'Use a vector SVG logo or 2x high-DPI raster matching its rendered aspect ratio, sized cleanly between 20px and 48px tall in headers.';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: 'ui_ux',
+        severity: sev,
+        title,
+        description: `${logoIssue}${vd.logo.selector ? ` (${vd.logo.selector})` : ''} — rendered ${vd.logo.width}×${vd.logo.height}px${vd.logo.naturalWidth ? ` (native ${vd.logo.naturalWidth}×${vd.logo.naturalHeight}px)` : ''}.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: logoIssue,
+            ...(vd.logo.selector ? { selector: vd.logo.selector } : {}),
+          },
+        ],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({
+          title,
+          severity: sev,
+          url: evidence.targetUrl,
+          viewport: '1440×900',
+          evidenceSummary: `${vd.logo.width}×${vd.logo.height}px${vd.logo.naturalWidth ? ` (native ${vd.logo.naturalWidth}×${vd.logo.naturalHeight}px)` : ''}`,
+          suggestedFix: fix,
+        }),
+      });
+    }
+
+    const ty = vd.typography;
+    if (ty.hierarchyInverted) {
+      const title = 'Inverted heading hierarchy detected';
+      const fix = 'Ensure semantic visual hierarchy flows clearly: H1 > H2 > body text (e.g. 28–48px H1, 20–24px H2, 14–16px body).';
+      pushUnique(issuesMap, 'vd:ty:hierarchy', {
+        id: issueId('vd:ty:hierarchy'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Measured sizes break top-down hierarchy (H1=${ty.h1SizePx ?? 'n/a'}px, H2=${ty.h2SizePx ?? 'n/a'}px, Body=${ty.bodySizePx ?? 'n/a'}px).`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `H1=${ty.h1SizePx ?? 'none'}px, H2=${ty.h2SizePx ?? 'none'}px, Body=${ty.bodySizePx ?? 'none'}px` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: `H1=${ty.h1SizePx}px / H2=${ty.h2SizePx}px / Body=${ty.bodySizePx}px`, suggestedFix: fix }),
+      });
+    }
+    if (ty.tinyTextCount >= 3) {
+      const title = `${ty.tinyTextCount} text element(s) below 10.5px readability floor`;
+      const fix = 'Raise captions, badges, and metadata labels to at least 11–12px for crisp cross-display legibility.';
+      pushUnique(issuesMap, 'vd:ty:tiny', {
+        id: issueId('vd:ty:tiny'),
+        category: 'ui_ux',
+        severity: ty.tinyTextCount >= 10 ? 'warning' : 'polish',
+        title,
+        description: `Smallest readable element measured ${ty.minTextSizePx}px; ${ty.tinyTextCount} element(s) rendered smaller than 10.5px.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `minTextSizePx=${ty.minTextSizePx}, tinyTextCount=${ty.tinyTextCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: ty.tinyTextCount >= 10 ? 'warning' : 'polish', url: evidence.targetUrl, evidenceSummary: `min=${ty.minTextSizePx}px, count=${ty.tinyTextCount}`, suggestedFix: fix }),
+      });
+    }
+    if (ty.fontFamilyCount >= 5) {
+      const title = `Fragmented typography (${ty.fontFamilyCount} font families loaded)`;
+      const fix = 'Consolidate UI typography down to 1 primary sans family + 1 monospace family to sharpen brand identity and reduce webfont transfer.';
+      pushUnique(issuesMap, 'vd:ty:fonts', {
+        id: issueId('vd:ty:fonts'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `Detected fonts: ${ty.fontFamilies.join(', ')}.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${ty.fontFamilyCount} families: ${ty.fontFamilies.join(', ')}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: ty.fontFamilies.join(', '), suggestedFix: fix }),
+      });
+    }
+    if (ty.crampedLineHeightCount > 0) {
+      const title = `${ty.crampedLineHeightCount} paragraph(s) with cramped line-height (<1.18)`;
+      const fix = 'Set body paragraph line-height between 1.45 and 1.65 (`leading-relaxed`) to improve scanning comfort.';
+      pushUnique(issuesMap, 'vd:ty:lh', {
+        id: issueId('vd:ty:lh'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `${ty.crampedLineHeightCount} multi-word paragraph(s) use a line-height ratio under 1.18.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `crampedLineHeightCount=${ty.crampedLineHeightCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (ty.overlongLineCount >= 2) {
+      const title = `${ty.overlongLineCount} paragraph(s) exceed comfortable reading width`;
+      const fix = 'Constrain long-form paragraphs to `max-w-prose` (~60–75 characters per line) for effortless reading.';
+      pushUnique(issuesMap, 'vd:ty:measure', {
+        id: issueId('vd:ty:measure'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `${ty.overlongLineCount} body paragraph(s) span wider than ~62× font-size on desktop.`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `overlongLineCount=${ty.overlongLineCount}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (ty.lowContrastCount > 0) {
+      const sev: Severity = ty.lowContrastCount >= 6 ? 'warning' : 'polish';
+      const title = `${ty.lowContrastCount} low-contrast text element(s) below WCAG AA`;
+      const sampleText = ty.lowContrastSamples.length > 0 ? ` Samples: ${ty.lowContrastSamples.join('; ')}.` : '';
+      const fix = 'Darken light-mode muted text (or lighten dark-mode text) until normal copy hits >=4.5:1 contrast and large text hits >=3.0:1.';
+      pushUnique(issuesMap, 'vd:ty:contrast', {
+        id: issueId('vd:ty:contrast'),
+        category: 'seo_a11y',
+        severity: sev,
+        title,
+        description: `Relative luminance contrast check found ${ty.lowContrastCount} element(s) under WCAG AA.${sampleText}`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: ty.lowContrastSamples.join(' | ') || `${ty.lowContrastCount} low-contrast nodes` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: sev, url: evidence.targetUrl, evidenceSummary: ty.lowContrastSamples.join('; ') || title, suggestedFix: fix }),
+      });
+    }
+    if (ty.mobileSmallInputs > 0) {
+      const title = `${ty.mobileSmallInputs} mobile input(s) under 16px (iOS auto-zoom trap)`;
+      const fix = 'Set `text-base` (16px) on `<input>`, `<select>`, and `<textarea>` on mobile viewports so Safari/iOS does not unexpectedly zoom on focus.';
+      pushUnique(issuesMap, 'vd:ty:ios_zoom', {
+        id: issueId('vd:ty:ios_zoom'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `${ty.mobileSmallInputs} visible form control(s) render smaller than 16px at 390×844 mobile width.`,
+        url: evidence.targetUrl,
+        viewport: 'mobile',
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `mobileSmallInputs=${ty.mobileSmallInputs}` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, viewport: '390×844', evidenceSummary: `${ty.mobileSmallInputs} input(s) < 16px`, suggestedFix: fix }),
+      });
+    }
+
+    for (const imgIssue of vd.imageIssues.slice(0, 6)) {
+      const sev: Severity = imgIssue.kind === 'distorted' ? 'warning' : 'polish';
+      const label =
+        imgIssue.kind === 'distorted'
+          ? 'Distorted image aspect ratio'
+          : imgIssue.kind === 'blurry'
+            ? 'Blurry upscaled image'
+            : 'Oversized raster image';
+      const key = `vd:img:${imgIssue.kind}:${imgIssue.src.slice(0, 64)}`;
+      const fix =
+        imgIssue.kind === 'distorted'
+          ? 'Add `object-cover` or `object-contain` and match container aspect ratio to the natural image dimensions.'
+          : imgIssue.kind === 'blurry'
+            ? 'Serve a higher-resolution source (at least 1x–2x rendered display width) or use an SVG for graphics.'
+            : 'Resize/compress the source image or supply responsive `srcset` sizes to cut wasted bytes.';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: imgIssue.kind === 'oversized' ? 'performance' : 'ui_ux',
+        severity: sev,
+        title: `${label}: ${safePathname(imgIssue.src)}`,
+        description: `${imgIssue.detail} (${imgIssue.src})`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.92,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: imgIssue.detail, requestUrl: imgIssue.src }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title: `${label}: ${safePathname(imgIssue.src)}`, severity: sev, url: evidence.targetUrl, evidenceSummary: imgIssue.detail, suggestedFix: fix }),
+      });
+    }
+  }
+
+  // 10. Vibe-Coder Hidden Mistakes & Hardcore UI Findings
+  const vibe = evidence.vibeAudit;
+  if (vibe) {
+    for (const hit of vibe.leakedPlaceholders.slice(0, 6)) {
+      const key = `vibe:placeholder:${hit.token}`;
+      const title = `Hidden/leaked "${hit.token}" text visible on live page`;
+      const fix = 'Replace placeholder/debug strings with real copy and guard nullable template expressions (`value ?? "—"`).';
+      pushUnique(issuesMap, key, {
+        id: issueId(key),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found "${hit.token}" in live rendered text: "...${hit.excerpt}..."`,
+        url: evidence.targetUrl,
+        viewport: 'desktop',
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: hit.excerpt }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: hit.excerpt, suggestedFix: fix }),
+      });
+    }
+    if (vibe.emptyHashLinks > 0) {
+      const title = `${vibe.emptyHashLinks} dead <a href="#"> or empty link(s)`;
+      const fix = 'Replace stub `<a href="#">` tags with native `<button type="button">` for actions or real `<Link href="/route">` paths for navigation.';
+      pushUnique(issuesMap, 'vibe:hash_links', {
+        id: issueId('vibe:hash_links'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Detected ${vibe.emptyHashLinks} visible anchor element(s) pointing to "#", "", or javascript:void(0).`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.96,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${vibe.emptyHashLinks} dead hash/empty links` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.missingFavicon) {
+      const title = 'Missing favicon / app icon declaration';
+      const fix = 'Add `<link rel="icon" href="/favicon.ico">` (or App Router `icon.svg`/`apple-icon.png`) so browser tabs and bookmarks look finished.';
+      pushUnique(issuesMap, 'vibe:favicon', {
+        id: issueId('vibe:favicon'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: 'No `<link rel="icon">`, `shortcut icon`, or `apple-touch-icon` was declared in `<head>`.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.95,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: 'No favicon link tag found' }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.missingAuthAutocomplete > 0) {
+      const title = `${vibe.missingAuthAutocomplete} auth/email input(s) missing autocomplete`;
+      const fix = 'Add `autoComplete="email"`, `"current-password"`, or `"new-password"` for password managers and smoother sign-in UX.';
+      pushUnique(issuesMap, 'vibe:auth_ac', {
+        id: issueId('vibe:auth_ac'),
+        category: 'ui_ux',
+        severity: 'polish',
+        title,
+        description: `Found ${vibe.missingAuthAutocomplete} visible email/password field(s) lacking an \`autocomplete\` attribute.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.94,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: title }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.nestedScrollTraps > 0) {
+      const title = `${vibe.nestedScrollTraps} nested horizontal scroll trap(s) detected`;
+      const fix = 'Allow content to wrap cleanly or use responsive grid/stack layouts on smaller screens instead of hiding overflow inside nested scroll boxes.';
+      pushUnique(issuesMap, 'vibe:nested_scroll', {
+        id: issueId('vibe:nested_scroll'),
+        category: 'ui_ux',
+        severity: 'warning',
+        title,
+        description: `Found ${vibe.nestedScrollTraps} visible container(s) silently overflowing horizontally inside ` + '`overflow-x: auto/scroll`.',
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.88,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: `${vibe.nestedScrollTraps} nested horizontal scroll traps` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.nonSemanticClickDivs >= 2) {
+      const title = `${vibe.nonSemanticClickDivs} clickable <div>/<span> element(s) missing button semantics`;
+      const fix = 'Replace clickable `<div>`/`<span>` wrappers with native `<button type="button">` for free keyboard navigation and accessibility.';
+      pushUnique(issuesMap, 'vibe:nonsemantic_btn', {
+        id: issueId('vibe:nonsemantic_btn'),
+        category: 'seo_a11y',
+        severity: 'warning',
+        title,
+        description: `Found ${vibe.nonSemanticClickDivs} elements styled with \`cursor: pointer\` lacking native \`<button>\`/\`<a>\` or ARIA role.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.85,
+        source: 'deterministic',
+        evidence: [{ type: 'dom_metric', summary: title }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'warning', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
+      });
+    }
+    if (vibe.consoleLogNoiseCount >= 5) {
+      const title = `${vibe.consoleLogNoiseCount} console.log debug message(s) left in production`;
+      const fix = 'Remove stray `console.log`/`console.debug` calls or guard them behind `NODE_ENV === "development"`.';
+      pushUnique(issuesMap, 'vibe:console_noise', {
+        id: issueId('vibe:console_noise'),
+        category: 'reliability',
+        severity: 'polish',
+        title,
+        description: `Page emitted ${vibe.consoleLogNoiseCount} verbose console.log/debug messages during live load.`,
+        url: evidence.targetUrl,
+        timestamp: now,
+        confidence: 0.9,
+        source: 'deterministic',
+        evidence: [{ type: 'console_error', summary: `${vibe.consoleLogNoiseCount} console.log/debug calls` }],
+        suggestedFix: fix,
+        copyFixPrompt: buildCopyFixPrompt({ title, severity: 'polish', url: evidence.targetUrl, evidenceSummary: title, suggestedFix: fix }),
       });
     }
   }
@@ -685,7 +1490,12 @@ export function normalizeAndScore(
 
     const catIssues = issues.filter((i) => i.category === cat);
     let score = 100;
+    let heavyPolishPenalty = 0;
     for (const i of catIssues) {
+      if (cat === 'performance' && i.severity === 'polish' && /^Heavy /.test(i.title)) {
+        if (heavyPolishPenalty >= 15) continue;
+        heavyPolishPenalty += 3;
+      }
       score -= i.severity === 'critical' ? 25 : i.severity === 'warning' ? 10 : 3;
     }
     return {
@@ -729,7 +1539,19 @@ export function normalizeAndScore(
     categoryScores,
     issues,
     artifacts: [],
-    summary: `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
+    summary: [
+      evidence.siteIntelligence ? `[${evidence.siteIntelligence.label}]` : '',
+      `Audited ${evidence.pagesVisited?.length ?? 1} page(s), ran ${evidence.actionsExecuted.length} bot interaction(s), found ${issues.length} deduplicated issue(s).`,
+      evidence.siteIntelligence?.searchTriggered
+        ? `Playbook searched "${evidence.siteIntelligence.searchQuery}" (${evidence.siteIntelligence.searchResultCount ?? 0} result items).`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    ...(evidence.deepSoakMetrics ? { deepSoakMetrics: evidence.deepSoakMetrics } : {}),
+    ...(evidence.siteIntelligence ? { siteIntelligence: evidence.siteIntelligence } : {}),
+    ...(evidence.visualDepth ? { visualDepth: evidence.visualDepth } : {}),
+    ...(evidence.vibeAudit ? { vibeAudit: evidence.vibeAudit } : {}),
   };
 }
 

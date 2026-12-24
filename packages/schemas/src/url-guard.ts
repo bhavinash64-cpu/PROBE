@@ -11,9 +11,22 @@ const BLOCKED_HOSTNAMES = new Set([
   'localhost.localdomain',
 ]);
 
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+}
+
 function isLocalHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.localhost');
+  const h = normalizeHost(hostname);
+  return (
+    h === 'localhost' ||
+    h === '::1' ||
+    h === '0:0:0:0:0:0:0:1' ||
+    h === '0.0.0.0' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.arpa')
+  );
 }
 
 function parseIPv4(ip: string): [number, number, number, number] | null {
@@ -24,21 +37,65 @@ function parseIPv4(ip: string): [number, number, number, number] | null {
   return nums as [number, number, number, number];
 }
 
-export function isPrivateOrReservedIp(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+function decodeHexMappedIpv4(h: string): string | null {
+  const m = h.match(/(?:^|:)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (!m?.[1] || !m?.[2]) return null;
+  const hi = parseInt(m[1], 16);
+  const lo = parseInt(m[2], 16);
+  if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
 
-  // IPv6 loopback, unique local (fc00::/7), link-local (fe80::/10), IPv4-mapped loopback/private
+export function isMetadataAddress(hostname: string): boolean {
+  const h = normalizeHost(hostname);
+  if (BLOCKED_HOSTNAMES.has(h)) return true;
+  if (h === '169.254.169.254' || h.startsWith('169.254.')) return true;
+  if (h === 'fd00:ec2::254') return true;
+  const mappedDec = h.match(/(?:^|:)ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
+  if (mappedDec && mappedDec.startsWith('169.254.')) return true;
+  const mappedHex = decodeHexMappedIpv4(h);
+  if (mappedHex && mappedHex.startsWith('169.254.')) return true;
+  return false;
+}
+
+export function isPrivateOrReservedIp(hostname: string): boolean {
+  const h = normalizeHost(hostname);
+
+  // IPv6 loopback, unspecified, ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8),
+  // NAT64 (64:ff9b::), 6to4 tunneling (2002::/16), EC2 IMDSv6, and IPv4-mapped/translated forms
   if (h.includes(':')) {
-    if (h === '::1' || h === '::') return true;
-    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;
-    const mapped = h.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (
+      h === '::1' ||
+      h === '::' ||
+      h === '0:0:0:0:0:0:0:1' ||
+      h === '0:0:0:0:0:0:0:0'
+    ) {
+      return true;
+    }
+    if (/^(?:fc|fd|fe[89ab]|ff)/i.test(h)) return true;
+    if (/^64:ff9b:(?:1:)?/i.test(h)) return true;
+    if (h.includes('::ffff:') || h.startsWith('::ffff:')) {
+      const dec = h.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
+      if (dec) return isPrivateOrReservedIp(dec);
+    }
+    // 6to4 embeds IPv4 in groups 2 & 3: 2002:<hi>:<lo>::
+    const sixToFour = h.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i);
+    if (sixToFour?.[1] && sixToFour?.[2]) {
+      const hi = parseInt(sixToFour[1], 16);
+      const lo = parseInt(sixToFour[2], 16);
+      const embedded = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+      if (isPrivateOrReservedIp(embedded)) return true;
+    }
+    const mapped = h.match(/(?:^|:)ffff:(\d+\.\d+\.\d+\.\d+)$/i);
     if (mapped?.[1]) return isPrivateOrReservedIp(mapped[1]);
+    const mappedHex = decodeHexMappedIpv4(h);
+    if (mappedHex) return isPrivateOrReservedIp(mappedHex);
     return false;
   }
 
   const ipv4 = parseIPv4(h);
   if (!ipv4) return false;
-  const [a, b] = ipv4;
+  const [a, b, c] = ipv4;
 
   if (a === 0) return true; // 0.0.0.0/8
   if (a === 10) return true; // 10.0.0.0/8 (RFC1918)
@@ -46,8 +103,12 @@ export function isPrivateOrReservedIp(hostname: string): boolean {
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local & cloud metadata)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
-  if (a >= 224) return true; // multicast & reserved
+  if (a >= 224) return true; // multicast & reserved (240.0.0.0/4)
   return false;
 }
 
@@ -90,12 +151,12 @@ export function validateTargetUrl(
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
-  if (BLOCKED_HOSTNAMES.has(host)) {
+  const host = normalizeHost(parsed.hostname);
+  if (BLOCKED_HOSTNAMES.has(host) || isMetadataAddress(host)) {
     return {
       ok: false,
       code: 'SSRF_BLOCKED',
-      message: 'Internal cloud metadata hostnames are blocked.',
+      message: 'Internal cloud metadata hostnames and link-local endpoints are blocked.',
     };
   }
 
@@ -114,15 +175,6 @@ export function validateTargetUrl(
         ok: false,
         code: 'SSRF_BLOCKED',
         message: 'Private, loopback, and reserved IP ranges are blocked for cloud scans.',
-      };
-    }
-  } else {
-    // Even in local_dev / local_only modes, block cloud metadata endpoints.
-    if (host === '169.254.169.254' || host.startsWith('169.254.')) {
-      return {
-        ok: false,
-        code: 'SSRF_BLOCKED',
-        message: 'Link-local metadata addresses are always blocked.',
       };
     }
   }

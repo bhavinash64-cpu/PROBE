@@ -12,6 +12,10 @@ export interface Preferences {
   strictSafeMode: boolean;
   usageAnalytics: boolean;
   retentionDays: string;
+  liveBugToasts: boolean;
+  autoExpandRoast: boolean;
+  includeUnifiedDiffs: boolean;
+  showShortcutHints: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -25,6 +29,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   strictSafeMode: true,
   usageAnalytics: false,
   retentionDays: '30',
+  liveBugToasts: true,
+  autoExpandRoast: true,
+  includeUnifiedDiffs: true,
+  showShortcutHints: true,
 };
 
 const KEY = 'probe-preferences';

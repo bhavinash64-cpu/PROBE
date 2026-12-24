@@ -109,9 +109,9 @@ export function LiveScanDemo() {
             <span className="hidden rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground sm:block">Sample scan</span>
           </div>
 
-          <div className="grid gap-px bg-border lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-px bg-border lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
             {/* The page being inspected */}
-            <div className="relative bg-card p-4 sm:p-5">
+            <div className="relative min-w-0 bg-card p-4 sm:p-5">
               <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-border bg-background bg-dots">
                 <div className="flex h-[9%] items-center gap-2 border-b border-border bg-card px-3">
                   <span className="h-2 w-10 rounded-full bg-foreground/25" />

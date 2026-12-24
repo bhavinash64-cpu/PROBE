@@ -14,11 +14,12 @@ export interface ProbeDesktopBridge {
   pickFolder: () => Promise<string | null>;
   runCodeReview: (
     folderPath: string,
-    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' }
+    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia'; deepMode?: boolean }
   ) => Promise<CodeReviewReport>;
   runLocalScan: (params: {
     url: string;
     stress?: boolean;
+    deepSoak?: boolean;
     maxPages?: number;
     maxActions?: number;
   }) => Promise<AuditReport>;
