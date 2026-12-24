@@ -172,12 +172,20 @@ async function collectDirectoryFiles(
   };
 }
 
-async function runAiCodeReview(params: {
+async function runAiCodeReviewBatch(params: {
   snippets: Array<{ relPath: string; content: string }>;
   provider: 'auto' | 'openrouter' | 'nvidia';
   nvidiaKey?: string;
   openRouterKey?: string;
-}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number }> {
+  charLimit: number;
+  deepMode?: boolean;
+}): Promise<{
+  summary?: string;
+  findings: CodeReviewFinding[];
+  provider?: 'nvidia' | 'openrouter';
+  tokens: number;
+  overcrowded?: boolean;
+}> {
   const pool = getAiPoolStatus();
   const hasNvidia = Boolean(params.nvidiaKey?.trim()) || pool.nvidiaTotalKeys > 0;
   const hasOpenRouter = Boolean(params.openRouterKey?.trim()) || pool.openRouterTotalKeys > 0;
@@ -186,12 +194,14 @@ async function runAiCodeReview(params: {
   }
 
   const prompt = [
-    `You are Probe's Staff Security & Code Reviewer. Roast ONLY real engineering defects in the sanitized excerpts below.`,
-    `Hunt for genuine concurrency races, IDOR/auth bypasses, SQL/command injection, null dereferences, state corruption, or UX traps.`,
+    `You are Probe's Principal Security & Code Reviewer. Audit ONLY real engineering defects in the sanitized excerpts below.`,
+    params.deepMode
+      ? `Deep Review Mode: inspect every line carefully for auth/IDOR bypasses, SSRF, injection, concurrency/race conditions, null dereferences, swallowed errors, memory leaks, React hook bugs, and UX dead-ends.`
+      : `Hunt for genuine concurrency races, IDOR/auth bypasses, SQL/command injection, null dereferences, state corruption, or UX traps.`,
     `Ignore formatting nitpicks and NEVER invent files or lines not shown below.`,
     `Return strict JSON: { "summary": string, "findings": [{ "title": string, "description": string, "category": "security"|"reliability"|"accessibility"|"maintainability", "severity": "critical"|"warning"|"polish", "filePath": string, "line": number, "confidence": number, "suggestedFix": string }] }.`,
     ``,
-    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, 4_200)}`),
+    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, params.charLimit)}`),
   ].join('\n\n');
 
   const tryCall = async (
@@ -268,19 +278,24 @@ async function runAiCodeReview(params: {
     }
   };
 
+  let hitOvercrowded = false;
   if (params.provider !== 'openrouter' && hasNvidia) {
     const model = process.env.NVIDIA_CODE_MODEL ?? 'meta/llama-3.1-70b-instruct';
     const tried = new Set<string>();
     const maxAttempts = params.nvidiaKey ? 1 : 3;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const acq = acquireProviderKey('nvidia', params.nvidiaKey, tried);
-      if (!acq.ok) break;
+      if (!acq.ok) {
+        if (acq.reason === 'OVERCROWDED') hitOvercrowded = true;
+        break;
+      }
       tried.add(acq.slot.key);
       try {
         const res = await tryCall('nvidia', 'https://integrate.api.nvidia.com/v1/chat/completions', acq.slot.key, model);
         if (res?.summary) return res;
         if (res?.status === 429 || res?.status === 503) {
           acq.slot.reportRateLimit();
+          hitOvercrowded = true;
           continue;
         }
         acq.slot.reportTransientError();
@@ -300,14 +315,96 @@ async function runAiCodeReview(params: {
         for (const model of models) {
           const res = await tryCall('openrouter', 'https://openrouter.ai/api/v1/chat/completions', acq.slot.key, model);
           if (res?.summary) return res;
-          if (res?.status === 429 || res?.status === 503) acq.slot.reportRateLimit();
+          if (res?.status === 429 || res?.status === 503) {
+            acq.slot.reportRateLimit();
+            hitOvercrowded = true;
+          }
         }
       } finally {
         acq.slot.release();
       }
+    } else if (acq.reason === 'OVERCROWDED') {
+      hitOvercrowded = true;
     }
   }
-  return { findings: [], tokens: 0 };
+  return { findings: [], tokens: 0, ...(hitOvercrowded ? { overcrowded: true } : {}) };
+}
+
+async function runAiCodeReview(params: {
+  snippets: Array<{ relPath: string; content: string }>;
+  provider: 'auto' | 'openrouter' | 'nvidia';
+  nvidiaKey?: string;
+  openRouterKey?: string;
+  deepMode?: boolean;
+}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number }> {
+  const charLimit = params.deepMode ? 6_500 : 4_200;
+  if (!params.deepMode || params.snippets.length <= 4) {
+    const single = await runAiCodeReviewBatch({
+      ...params,
+      charLimit,
+    });
+    if (!single.summary && single.overcrowded) {
+      return {
+        summary: 'AI engines are currently overcrowded (rate limit/concurrency cap); deterministic AST + cross-file review completed in full.',
+        findings: [],
+        tokens: 0,
+      };
+    }
+    return single;
+  }
+
+  // Deep mode: divide up to 16 files across batches of 4 and run parallel AI workers across our multi-key pool
+  const batches: Array<Array<{ relPath: string; content: string }>> = [];
+  for (let i = 0; i < params.snippets.length; i += 4) {
+    batches.push(params.snippets.slice(i, i + 4));
+  }
+  const settled = await Promise.allSettled(
+    batches.map((batch) =>
+      runAiCodeReviewBatch({
+        snippets: batch,
+        provider: params.provider,
+        nvidiaKey: params.nvidiaKey,
+        openRouterKey: params.openRouterKey,
+        charLimit,
+        deepMode: true,
+      })
+    )
+  );
+
+  const combined: CodeReviewFinding[] = [];
+  const dedup = new Set<string>();
+  const summaries: string[] = [];
+  let tokens = 0;
+  let providerUsed: 'nvidia' | 'openrouter' | undefined;
+  let anyOvercrowded = false;
+
+  for (const outcome of settled) {
+    if (outcome.status !== 'fulfilled') continue;
+    const r = outcome.value;
+    tokens += r.tokens;
+    if (!providerUsed && r.provider) providerUsed = r.provider;
+    if (r.overcrowded) anyOvercrowded = true;
+    if (r.summary) summaries.push(r.summary);
+    for (const f of r.findings) {
+      const k = `${f.filePath}:${f.line}:${f.title.toLowerCase()}`;
+      if (dedup.has(k)) continue;
+      dedup.add(k);
+      combined.push(f);
+    }
+  }
+
+  let finalSummary = summaries[0];
+  if (summaries.length > 1) {
+    finalSummary = `${summaries[0]} (Deep AI multi-batch inspected ${params.snippets.length} priority files across ${summaries.length} worker batch(es).)`;
+  } else if (!finalSummary && anyOvercrowded) {
+    finalSummary = 'AI key pool hit temporary capacity limit (overcrowded); deterministic AST + cross-file review completed across all files.';
+  }
+  return {
+    ...(finalSummary ? { summary: finalSummary } : {}),
+    findings: combined,
+    ...(providerUsed ? { provider: providerUsed } : {}),
+    tokens,
+  };
 }
 
 function finalizeReport(params: {
@@ -323,6 +420,7 @@ function finalizeReport(params: {
   aiSummary?: string;
   aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
   aiTokens: number;
+  deepMode?: boolean;
 }): CodeReviewReport {
   const weights: Array<{ category: CodeReviewCategory; label: string; weight: number }> = [
     { category: 'security', label: 'Security', weight: 0.35 },
@@ -348,7 +446,7 @@ function finalizeReport(params: {
   }
 
   const complexity = aggregateComplexity(params.statsList);
-  const hotspots = computeHotspots(params.findings, params.statsList);
+  const hotspots = computeHotspots(params.findings, params.statsList, params.deepMode ? 12 : 5);
   const roastSummary = buildRoastSummary({
     overallScore,
     findings: params.findings,
@@ -433,8 +531,9 @@ async function analyzeCollectedFiles(params: {
     });
   }
 
+  const deepMode = Boolean(params.options?.deepMode);
   const duplicates = params.files.length >= 2 ? detectDuplicateBlocks(params.files) : [];
-  for (const dup of duplicates.slice(0, 3)) {
+  for (const dup of duplicates.slice(0, deepMode ? 12 : 3)) {
     const entry = dup.files[0]!;
     const id = `cr_dup_${crypto.createHash('sha1').update(dup.files.join('|') + dup.preview).digest('hex').slice(0, 8)}`;
     allFindings.push({
@@ -470,15 +569,17 @@ async function analyzeCollectedFiles(params: {
     for (const fi of allFindings) {
       flaggedCounts.set(fi.filePath, (flaggedCounts.get(fi.filePath) ?? 0) + (fi.severity === 'critical' ? 10 : 3));
     }
+    const aiFileLimit = deepMode ? 16 : 4;
     const priorityFiles = [...params.files]
       .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0))
-      .slice(0, 4);
+      .slice(0, aiFileLimit);
 
     const ai = await runAiCodeReview({
       snippets: priorityFiles,
       provider: params.options.aiProvider ?? 'auto',
       nvidiaKey: params.options.nvidiaApiKey,
       openRouterKey: params.options.openRouterApiKey,
+      deepMode,
     });
     if (ai.provider) aiProviderUsed = ai.provider;
     aiSummary = ai.summary;
@@ -502,6 +603,7 @@ async function analyzeCollectedFiles(params: {
     aiSummary,
     aiProviderUsed,
     aiTokens,
+    deepMode,
   });
 }
 

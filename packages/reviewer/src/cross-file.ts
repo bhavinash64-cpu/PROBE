@@ -176,7 +176,8 @@ export function aggregateComplexity(statsList: FileComplexityStats[]): CodeCompl
 
 export function computeHotspots(
   findings: CodeReviewFinding[],
-  statsList: FileComplexityStats[]
+  statsList: FileComplexityStats[],
+  limit = 5
 ): CodeReviewHotspot[] {
   const ccByFile = new Map(statsList.map((s) => [s.filePath, s.maxCyclomaticComplexity]));
   const map = new Map<string, CodeReviewHotspot>();
@@ -203,7 +204,7 @@ export function computeHotspots(
     map.set(f.filePath, cur);
   }
 
-  return [...map.values()].sort((a, b) => b.score - a.score).slice(0, 5);
+  return [...map.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 /**

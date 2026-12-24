@@ -15,18 +15,21 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
     filename: z.string().min(1).max(180).default('snippet.tsx'),
     code: z.string().min(1).max(120_000),
     aiReview: z.boolean().optional().default(false),
+    deepMode: z.boolean().optional().default(false),
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
   }),
   z.object({
     mode: z.literal('directory'),
     dirPath: z.string().min(1).max(512),
     aiReview: z.boolean().optional().default(false),
+    deepMode: z.boolean().optional().default(false),
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
   }),
   z.object({
     mode: z.literal('github'),
     repoUrl: z.string().url().max(512),
     aiReview: z.boolean().optional().default(false),
+    deepMode: z.boolean().optional().default(false),
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
   }),
 ]);
@@ -48,7 +51,9 @@ export async function POST(req: NextRequest) {
 
   // Strictly cap non-BYOK AI code reviews at 5..10 (default 8) to protect demo keys
   const clientIp = getTrustedClientIp(req);
-  const hasByokKey = Boolean(req.headers.get('x-probe-byok-key')?.trim());
+  const byokKey = req.headers.get('x-probe-byok-key')?.trim() || undefined;
+  const byokProvider = req.headers.get('x-probe-byok-provider')?.trim().toLowerCase() || '';
+  const hasByokKey = Boolean(byokKey);
   if (parsed.data.aiReview && !hasByokKey) {
     const quota = consumeDemoAiQuota(clientIp);
     if (!quota.allowed) {
@@ -62,6 +67,12 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const byokKeys = byokKey
+    ? byokProvider === 'nvidia'
+      ? { nvidiaApiKey: byokKey }
+      : { openRouterApiKey: byokKey }
+    : {};
+
   if (parsed.data.mode === 'snippet') {
     if (!checkRateLimit(`cr-snip:${clientIp}`, 30, 60_000)) {
       return NextResponse.json(
@@ -74,7 +85,9 @@ export async function POST(req: NextRequest) {
       code: parsed.data.code,
       options: {
         aiReview: parsed.data.aiReview,
+        deepMode: parsed.data.deepMode,
         aiProvider: parsed.data.aiProvider,
+        ...byokKeys,
       },
     });
     return NextResponse.json({ report });
@@ -98,7 +111,9 @@ export async function POST(req: NextRequest) {
         repoUrl: parsed.data.repoUrl,
         options: {
           aiReview: parsed.data.aiReview,
+          deepMode: parsed.data.deepMode,
           aiProvider: parsed.data.aiProvider,
+          ...byokKeys,
         },
       });
       return NextResponse.json({ report });
@@ -158,7 +173,9 @@ export async function POST(req: NextRequest) {
 
   const report = await reviewSourceDirectory(resolved, {
     aiReview: parsed.data.aiReview,
+    deepMode: parsed.data.deepMode,
     aiProvider: parsed.data.aiProvider,
+    ...byokKeys,
   });
   return NextResponse.json({ report });
 }

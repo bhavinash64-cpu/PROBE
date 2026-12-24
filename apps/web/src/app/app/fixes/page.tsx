@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
+import { useVaultState } from '@/lib/probe/vault';
 import { cn } from '@/lib/utils';
 
 type Severity = 'critical' | 'warning' | 'polish';
@@ -57,6 +58,7 @@ function buildFixPrompt(item: RecentFinding): string {
 }
 
 export default function FixesInboxPage() {
+  const { vault } = useVaultState();
   const [findings, setFindings] = useState<RecentFinding[]>([]);
   const [storage, setStorage] = useState<string>('loading');
   const [loading, setLoading] = useState(true);
@@ -110,18 +112,23 @@ export default function FixesInboxPage() {
     });
   }
 
+  const visibleFindingsPool = useMemo(() => {
+    const hiddenRuns = new Set([...vault.lockedRunIds, ...vault.archivedRunIds]);
+    return findings.filter((f) => !hiddenRuns.has(f.runId));
+  }, [findings, vault.lockedRunIds, vault.archivedRunIds]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
-    for (const f of findings) set.add(f.issue.category);
+    for (const f of visibleFindingsPool) set.add(f.issue.category);
     return Array.from(set).sort();
-  }, [findings]);
+  }, [visibleFindingsPool]);
 
   const counts = useMemo(() => {
     let open = 0;
     let critical = 0;
     let warning = 0;
     let resolved = 0;
-    for (const f of findings) {
+    for (const f of visibleFindingsPool) {
       const key = `${f.runId}:${f.issue.id}`;
       if (resolvedKeys.includes(key)) {
         resolved++;
@@ -132,11 +139,11 @@ export default function FixesInboxPage() {
       }
     }
     return { open, critical, warning, resolved };
-  }, [findings, resolvedKeys]);
+  }, [visibleFindingsPool, resolvedKeys]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return [...findings]
+    return [...visibleFindingsPool]
       .filter((f) => {
         const key = `${f.runId}:${f.issue.id}`;
         const isRes = resolvedKeys.includes(key);
@@ -154,7 +161,7 @@ export default function FixesInboxPage() {
         return true;
       })
       .sort((a, b) => SEV_ORDER[a.issue.severity] - SEV_ORDER[b.issue.severity]);
-  }, [findings, resolvedKeys, showResolved, sevFilter, catFilter, query]);
+  }, [visibleFindingsPool, resolvedKeys, showResolved, sevFilter, catFilter, query]);
 
   function copyBatchPrompt() {
     if (visible.length === 0) return;

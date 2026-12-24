@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeReviewFinding, CodeReviewReport } from '@probe/reviewer';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ArrowUp,
   Check,
@@ -16,12 +18,14 @@ import {
   Globe,
   Laptop,
   Loader2,
+  Lock,
   Play,
   Plus,
   Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,9 +34,11 @@ import { ProbeMark } from '@/components/probe/logo';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { useByokConfig } from '@/lib/probe/byok-providers';
 import '@/lib/probe/desktop-bridge';
 import { scoreTone } from '@/lib/probe/format';
 import { usePreferences } from '@/lib/probe/preferences';
+import { matchesLockedFolder, useVaultState } from '@/lib/probe/vault';
 import { cn } from '@/lib/utils';
 
 const SAMPLE_SNIPPET = `'use client';
@@ -67,8 +73,19 @@ const HISTORY_KEY = 'probe-code-review-history-v1';
 
 export default function CodeReviewPage() {
   const [prefs] = usePreferences();
+  const [byok] = useByokConfig();
+  const {
+    vault,
+    hasPin,
+    isUnlocked,
+    archiveReview,
+    unarchiveReview,
+    lockReview,
+    purgeReview,
+  } = useVaultState();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   const [recentReports, setRecentReports] = useState<CodeReviewReport[]>([]);
+  const [showArchivedReviews, setShowArchivedReviews] = useState(false);
 
   const autoRunTriggeredRef = useRef(false);
   const [pendingAutoRun, setPendingAutoRun] = useState<{
@@ -83,9 +100,22 @@ export default function CodeReviewPage() {
     setIsDesktopApp(Boolean(window.probeDesktop?.isDesktop));
     try {
       const raw = window.localStorage.getItem(HISTORY_KEY);
+      let loadedReports: CodeReviewReport[] = [];
       if (raw) {
         const parsed = JSON.parse(raw) as CodeReviewReport[];
-        if (Array.isArray(parsed)) setRecentReports(parsed.slice(0, 6));
+        if (Array.isArray(parsed)) {
+          loadedReports = parsed.slice(0, 16);
+          setRecentReports(loadedReports);
+        }
+      }
+      const openReviewId = window.sessionStorage.getItem('probe_open_review_id_v1');
+      if (openReviewId) {
+        window.sessionStorage.removeItem('probe_open_review_id_v1');
+        const found = loadedReports.find((r) => r.id === openReviewId);
+        if (found) {
+          setReport(found);
+          setSelectedId(found.findings[0]?.id ?? null);
+        }
       }
       const draftRaw = window.sessionStorage.getItem('probe_codereview_draft_v1');
       if (draftRaw) {
@@ -126,6 +156,7 @@ export default function CodeReviewPage() {
   const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
   const [dragActive, setDragActive] = useState(false);
   const [aiReview, setAiReview] = useState(false);
+  const [deepMode, setDeepMode] = useState(false);
   const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
 
   const [running, setRunning] = useState(false);
@@ -177,6 +208,22 @@ export default function CodeReviewPage() {
     }
   }
 
+  function persistRecentReports(next: CodeReviewReport[]) {
+    setRecentReports(next);
+    try {
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('probe-local-changed'));
+    } catch { /* ignore */ }
+  }
+
+  function handleDeleteReview(reviewId: string) {
+    const next = recentReports.filter((r) => r.id !== reviewId);
+    persistRecentReports(next);
+    purgeReview(reviewId);
+    if (report?.id === reviewId) setReport(null);
+    toast.success('Deleted code review');
+  }
+
   async function runReview(override?: {
     mode: 'directory' | 'github' | 'snippet';
     dirPath?: string;
@@ -189,6 +236,17 @@ export default function CodeReviewPage() {
     const activeRepo = (override?.repoUrl ?? repoUrl).trim();
     const activeCode = override?.code ?? snippetCode;
     const activeAiProvider = override?.aiProvider ?? aiProvider;
+    const effectiveAiReview = aiReview || deepMode;
+
+    if (activeMode === 'directory') {
+      const lockedMatch = matchesLockedFolder(activeDir, vault.lockedFolders);
+      if (lockedMatch && hasPin && !isUnlocked) {
+        const lockMsg = `Folder "${lockedMatch.label}" is inside your Locker Folder. Unlock Locker in the sidebar before scanning it.`;
+        setError(lockMsg);
+        toast.error(lockMsg);
+        return;
+      }
+    }
 
     setRunning(true);
     setError(null);
@@ -196,19 +254,25 @@ export default function CodeReviewPage() {
       let result: CodeReviewReport;
       if (activeMode === 'directory' && typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
         result = await window.probeDesktop.runCodeReview(activeDir, {
-          aiReview,
+          aiReview: effectiveAiReview,
           aiProvider: activeAiProvider,
+          deepMode,
         });
       } else {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (byok.enabled && byok.apiKey.trim()) {
+          headers['x-probe-byok-key'] = byok.apiKey.trim();
+          headers['x-probe-byok-provider'] = byok.providerId;
+        }
         const res = await fetch('/api/code-review', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(
             activeMode === 'directory'
-              ? { mode: 'directory', dirPath: activeDir, aiReview, aiProvider: activeAiProvider }
+              ? { mode: 'directory', dirPath: activeDir, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
               : activeMode === 'github'
-                ? { mode: 'github', repoUrl: activeRepo, aiReview, aiProvider: activeAiProvider }
-                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: activeCode, aiReview, aiProvider: activeAiProvider }
+                ? { mode: 'github', repoUrl: activeRepo, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
+                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: activeCode, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
           ),
         });
         const data = (await res.json()) as { report?: CodeReviewReport; message?: string };
@@ -220,14 +284,7 @@ export default function CodeReviewPage() {
       setReport(result);
       setFileFilter('all');
       setSelectedId(result.findings[0]?.id ?? null);
-      setRecentReports((prev) => {
-        const next = [result, ...prev.filter((r) => r.id !== result.id)].slice(0, 6);
-        try {
-          window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-          window.dispatchEvent(new Event('probe-local-changed'));
-        } catch { /* ignore */ }
-        return next;
-      });
+      persistRecentReports([result, ...recentReports.filter((r) => r.id !== result.id)].slice(0, 16));
       toast.success(`Reviewed ${result.filesScanned} file(s) — Score ${result.overallScore}/100`);
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
@@ -545,7 +602,7 @@ export default function CodeReviewPage() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -557,15 +614,39 @@ export default function CodeReviewPage() {
                   >
                     <Plus className="size-4" />
                   </button>
-                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warning">
-                    <ShieldCheck className="size-3.5" />
-                    Read-only review
-                  </span>
-                  <label className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                  <div className="inline-flex items-center rounded-full border border-border bg-secondary/70 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setDeepMode(false)}
+                      className={cn(
+                        'cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors',
+                        !deepMode ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Standard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeepMode(true);
+                        setAiReview(true);
+                      }}
+                      className={cn(
+                        'cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors',
+                        deepMode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      Deep · 16-file AI
+                    </button>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={aiReview}
-                      onChange={(e) => setAiReview(e.target.checked)}
+                      checked={aiReview || deepMode}
+                      onChange={(e) => {
+                        setAiReview(e.target.checked);
+                        if (!e.target.checked) setDeepMode(false);
+                      }}
                       className="size-3.5 accent-primary"
                     />
                     AI Deep
@@ -619,27 +700,92 @@ export default function CodeReviewPage() {
               Never uploads your full repository · Secrets redacted automatically · Drop any file to audit
             </p>
 
-            {recentReports.length > 0 && (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
-                  Recent
-                </span>
-                {recentReports.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setReport(item);
-                      setSelectedId(item.findings[0]?.id ?? null);
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-foreground hover:bg-secondary transition-colors"
-                  >
-                    <span className="max-w-[140px] truncate">{item.targetName}</span>
-                    <span className="font-semibold text-muted-foreground">{item.overallScore}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {(() => {
+              const lockedSet = new Set(vault.lockedReviewIds);
+              const archivedSet = new Set(vault.archivedReviewIds);
+              const visibleReviews = recentReports.filter((r) => {
+                if (lockedSet.has(r.id)) return false;
+                const isArc = archivedSet.has(r.id);
+                return showArchivedReviews ? isArc : !isArc;
+              });
+              const archivedCount = recentReports.filter(
+                (r) => archivedSet.has(r.id) && !lockedSet.has(r.id)
+              ).length;
+              if (visibleReviews.length === 0 && archivedCount === 0) return null;
+              return (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+                    {showArchivedReviews ? 'Archived' : 'Recent'}
+                  </span>
+                  {visibleReviews.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group inline-flex items-center gap-1 rounded-full border border-border bg-card pl-2.5 pr-1.5 py-1 font-mono text-[11px] text-foreground hover:bg-secondary transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReport(item);
+                          setSelectedId(item.findings[0]?.id ?? null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5"
+                      >
+                        <span className="max-w-[130px] truncate">{item.targetName}</span>
+                        <span className="font-semibold text-muted-foreground">{item.overallScore}</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="Move to Locker"
+                        onClick={() => {
+                          if (!hasPin) {
+                            toast.info('Open Locker Folder in the sidebar to set a passcode first.');
+                            return;
+                          }
+                          lockReview(item.id);
+                          toast.success(`Moved ${item.targetName} to Locker`);
+                        }}
+                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-primary group-hover:inline-flex"
+                      >
+                        <Lock className="size-2.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={showArchivedReviews ? 'Restore' : 'Archive'}
+                        onClick={() => {
+                          if (showArchivedReviews) {
+                            unarchiveReview(item.id);
+                            toast.success(`Restored ${item.targetName}`);
+                          } else {
+                            archiveReview(item.id);
+                            toast.success(`Archived ${item.targetName}`);
+                          }
+                        }}
+                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground group-hover:inline-flex"
+                      >
+                        {showArchivedReviews ? <ArchiveRestore className="size-2.5" /> : <Archive className="size-2.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete"
+                        onClick={() => handleDeleteReview(item.id)}
+                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-destructive group-hover:inline-flex"
+                      >
+                        <Trash2 className="size-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {archivedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowArchivedReviews((v) => !v)}
+                      className="cursor-pointer rounded-full border border-dashed border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                    >
+                      {showArchivedReviews ? 'Back to recent' : `Archived (${archivedCount})`}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -666,6 +812,39 @@ export default function CodeReviewPage() {
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50"
           >
             <Play className="size-3" /> {running ? 'Re-running…' : 'Re-run'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!hasPin) {
+                toast.info('Open Locker Folder in the sidebar to set a passcode first.');
+                return;
+              }
+              lockReview(report.id);
+              setReport(null);
+              toast.success('Moved review to Locker Folder');
+            }}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary"
+          >
+            <Lock className="size-3 text-primary" /> Lock
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              archiveReview(report.id);
+              setReport(null);
+              toast.success('Archived review');
+            }}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary"
+          >
+            <Archive className="size-3" /> Archive
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDeleteReview(report.id)}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-destructive hover:bg-destructive/10"
+          >
+            <Trash2 className="size-3" /> Delete
           </button>
           <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-secondary/50 px-3 font-mono text-[11px] text-muted-foreground">
             <Laptop className="size-3 text-primary" />

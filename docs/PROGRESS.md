@@ -712,3 +712,16 @@
 - **Branded `404` & Docker Launch Hardening (`apps/web/src/app/not-found.tsx`, `infrastructure/docker/Dockerfile.web`, `.env.example`):** Added Probe-branded `404 · Route Not Found` screen, added `NODE_OPTIONS` + non-root `USER node` to `Dockerfile.web`, and documented `NVIDIA_API_KEYS` + `PROBE_TRUST_PROXY` in `.env.example`.
 - **Rebuilt & Verified:** `@probe/ai`, `@probe/reviewer`, `@probe/runner`, `@probe/worker`, `@probe/cli`, `tsc --noEmit`, `@probe/web` (`31/31` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`93,023,893` bytes, `24-12-2026 19:32:17`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified via multi-package TypeScript builds, Next.js production build, live `/api/health` + `404` checks, and `electron-builder` packaging.
+
+### Deletable & Archivable Chats, PIN-Protected Locker Folder & Deep Mode Precision (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Unified Synced Archive & Locker Store (`apps/web/src/lib/probe/vault.ts`, `workspace-sync.ts`, `session.ts`):**
+  - Stores archived runs/reviews, locked runs/reviews, protected local folders, and a salted SHA-256 Locker passcode hash (`crypto.subtle.digest` — never plaintext) synced per account across Browser & `Probe.exe`. Signing out auto-locks the Locker Folder.
+- **Sidebar Delete, Archive & Locker Vault UI (`apps/web/src/components/probe/precision-shell.tsx`, `locker-dialog.tsx`, `history/page.tsx`, `fixes/page.tsx`, `target-bay.tsx`):**
+  - Added `...` action menu on every sidebar Recents item (`Pin`, `Move to Locker`, `Archive chat`, `Delete` backed by `DELETE /api/runs/[id]`).
+  - Added collapsible **Archived** sidebar section (with Restore & Delete) and **Active / Archived** filter pills in `/app/history`.
+  - Added **Locker Folder** modal (PIN setup, unlock, Locked Scans, Locked Code Reviews, Protected Local Folders allowlist/guard) and hid locked items across Recents, Quick Aim, History, Command Palette, and Fixes Inbox.
+- **Deep Browser Soak & Multi-Viewport Precision (`packages/runner/src/scanner.ts`, `apps/web/src/app/app/new-scan/page.tsx`, `apps/desktop/src/main.ts`):**
+  - Upgraded `isDeepSoak` (`Deep`) to scroll-hydrate lazy elements on entry + sub-routes, evaluate up to `65` controls per page, run up to `12` productive multi-viewport `(route, viewport)` stress rounds (removing the old `soakRound < 4` cap and `1.2s` artificial delay), probe up to `30` internal links, and allow up to `6–10m` max deep budget while finishing early when complete.
+- **Deep Code Review & Multi-Key Parallel AI (`packages/reviewer/src/index.ts`, `cross-file.ts`, `api/code-review/route.ts`, `code-review/page.tsx`):**
+  - Added `deepMode` (`Deep · 16-file AI`) dividing up to `16` priority/hotspot files into parallel batches across our `10`-key NVIDIA NIM load-balancer pool (with up to `6,500` chars/file, top `12` hotspots, up to `12` duplicate blocks, graceful `OVERCROWDED` handling, and BYOK key header forwarding).
+  - Enforced Locker Protected Folder guard, mobile-visible Deep & AI toggles, and Delete/Archive/Lock controls inside Code Review Studio.

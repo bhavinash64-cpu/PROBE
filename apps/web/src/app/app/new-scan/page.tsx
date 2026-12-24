@@ -142,9 +142,11 @@ function NewScanInner() {
       if (isDesktopApp && window.probeDesktop?.runLocalScan) {
         setDesktopScanning(true);
         try {
+          const isDeepPreset = maxPages >= 10 || maxActions >= 60;
           const report = await window.probeDesktop.runLocalScan({
             url: urlCheck.url,
             stress: mode === 'local_stress',
+            deepSoak: isDeepPreset,
             maxPages,
             maxActions,
           });
@@ -170,6 +172,7 @@ function NewScanInner() {
       return;
     }
 
+    const isDeepPreset = maxPages >= 10 || maxActions >= 60;
     const qs = new URLSearchParams({
       url: urlCheck.url,
       viewports: viewports.join(','),
@@ -177,6 +180,7 @@ function NewScanInner() {
       maxActions: String(maxActions),
       skipAi: aiCritic ? '0' : '1',
       aiProvider,
+      ...(isDeepPreset ? { deepSoak: '1' } : {}),
     });
     router.push(`/app/live?${qs.toString()}`);
   }

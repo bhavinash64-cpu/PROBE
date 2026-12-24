@@ -4,6 +4,8 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   ChevronRight,
@@ -11,6 +13,7 @@ import {
   GitCompareArrows,
   Globe,
   History,
+  Lock,
   Minus,
   Play,
   Plus,
@@ -35,6 +38,7 @@ import {
   useWorkspaceProjects,
   useWorkspaceRuns,
 } from '@/lib/probe/queries';
+import { useVaultState } from '@/lib/probe/vault';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -80,8 +84,10 @@ function HistoryInner() {
   const { data: runs = [], isLoading: rLoading } = useWorkspaceRuns();
   const { data: projects = [], isLoading: pLoading } = useWorkspaceProjects();
   const invalidateWorkspace = useWorkspaceInvalidate();
+  const { vault, hasPin, archiveRun, unarchiveRun, lockRun, purgeRun } = useVaultState();
   const loading = rLoading || pLoading;
   const [search, setSearch] = useState('');
+  const [viewFilter, setViewFilter] = useState<'active' | 'archived'>('active');
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'running' | 'failed'>('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
@@ -124,13 +130,19 @@ function HistoryInner() {
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const lockedSet = new Set(vault.lockedRunIds);
+    const archivedSet = new Set(vault.archivedRunIds);
     return runs.filter((r) => {
+      if (lockedSet.has(r.id)) return false;
+      const isArchived = archivedSet.has(r.id);
+      if (viewFilter === 'active' && isArchived) return false;
+      if (viewFilter === 'archived' && !isArchived) return false;
       if (projectFilter !== 'all' && r.projectId !== projectFilter) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (q && !`${r.id} ${r.targetUrl} ${r.executionMode}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [runs, projectFilter, statusFilter, search]);
+  }, [runs, vault.lockedRunIds, vault.archivedRunIds, viewFilter, projectFilter, statusFilter, search]);
 
   function toggleSelect(id: string) {
     setSelected((cur) =>
@@ -144,9 +156,10 @@ function HistoryInner() {
       toast.error('Failed to remove audit run');
       return;
     }
+    purgeRun(id);
     await invalidateWorkspace();
     setSelected((cur) => cur.filter((x) => x !== id));
-    toast.success('Run removed from Neon PostgreSQL');
+    toast.success('Run deleted');
   }
 
   const pair = selected
@@ -244,6 +257,22 @@ function HistoryInner() {
             placeholder="Search site or run ID..."
             className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
           />
+        </div>
+
+        <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+          {(['active', 'archived'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setViewFilter(v)}
+              className={cn(
+                'cursor-pointer rounded-md px-3 py-1 capitalize transition-colors',
+                viewFilter === v ? 'bg-card font-medium text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {v === 'archived' ? `Archived (${vault.archivedRunIds.length})` : 'Active'}
+            </button>
+          ))}
         </div>
 
         <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
@@ -407,13 +436,34 @@ function HistoryInner() {
                           {formatDateTime(r.startedAt)}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex items-center gap-1.5">
                             <Link
                               href={`/app/reports/${encodeURIComponent(r.id)}`}
                               className="inline-flex h-10 md:h-7 items-center gap-1 rounded border border-border bg-background px-3 md:px-2.5 font-medium text-foreground hover:bg-secondary"
                             >
                               Open <ChevronRight className="size-3" />
                             </Link>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (viewFilter === 'archived') {
+                                  unarchiveRun(r.id);
+                                  toast.success('Restored run to Active');
+                                } else {
+                                  archiveRun(r.id);
+                                  toast.success('Archived run');
+                                }
+                              }}
+                              title={viewFilter === 'archived' ? 'Restore from archive' : 'Archive run'}
+                              aria-label={viewFilter === 'archived' ? `Restore ${r.id}` : `Archive ${r.id}`}
+                              className="inline-flex size-10 md:size-7 cursor-pointer items-center justify-center rounded border border-border text-muted-foreground hover:text-primary"
+                            >
+                              {viewFilter === 'archived' ? (
+                                <ArchiveRestore className="size-3.5" />
+                              ) : (
+                                <Archive className="size-3.5" />
+                              )}
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteRun(r.id)}
@@ -450,6 +500,39 @@ function HistoryInner() {
                           {checked ? 'Remove from Compare' : 'Select for Compare'}
                         </ContextMenuItem>
                       )}
+                      <ContextMenuItem
+                        onSelect={() => {
+                          if (!hasPin) {
+                            toast.info('Open Locker Folder in the sidebar to create a passcode first.');
+                            return;
+                          }
+                          lockRun(r.id);
+                          toast.success('Moved into Locker Folder');
+                        }}
+                      >
+                        <Lock className="mr-2 size-3.5 text-primary" /> Move to Locker
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          if (viewFilter === 'archived') {
+                            unarchiveRun(r.id);
+                            toast.success('Restored run');
+                          } else {
+                            archiveRun(r.id);
+                            toast.success('Archived run');
+                          }
+                        }}
+                      >
+                        {viewFilter === 'archived' ? (
+                          <>
+                            <ArchiveRestore className="mr-2 size-3.5" /> Restore from Archive
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="mr-2 size-3.5" /> Archive Run
+                          </>
+                        )}
+                      </ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem className="text-destructive focus:text-destructive" onSelect={() => void handleDeleteRun(r.id)}>
                         <Trash2 className="mr-2 size-3.5" /> Delete Run

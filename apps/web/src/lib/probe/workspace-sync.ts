@@ -8,6 +8,7 @@ const SYNC_META_STORAGE = 'probe_sync_meta_v1';
 /** All non-secret workspace state synced automatically between Browser & Probe.exe for the same signed-in email. */
 const SYNCED_KEYS = [
   'probe_pinned_sites_v1',
+  'probe_vault_archive_v1',
   'probe-agents-config-v1',
   'probe-automations-v1',
   'probe-fixes-resolved-v1',
@@ -76,6 +77,7 @@ function applyRemoteSyncBlob(payload: Record<string, unknown>): boolean {
   }
   if (changed) {
     window.dispatchEvent(new Event('probe-pinned-changed'));
+    window.dispatchEvent(new Event('probe-vault-changed'));
     window.dispatchEvent(new Event('probe-plan-changed'));
     window.dispatchEvent(new Event('probe-sync-applied'));
     window.dispatchEvent(new Event('storage'));

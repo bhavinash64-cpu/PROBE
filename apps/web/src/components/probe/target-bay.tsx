@@ -30,6 +30,7 @@ import {
 import '@/lib/probe/desktop-bridge';
 import { stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
+import { useVaultState } from '@/lib/probe/vault';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -39,7 +40,7 @@ type DepthPreset = 'quick' | 'standard' | 'soak';
 const DEPTH_PRESETS: Record<DepthPreset, { label: string; pages: number; actions: number; hint: string }> = {
   quick: { label: 'Quick', pages: 2, actions: 10, hint: '~45s' },
   standard: { label: 'Standard', pages: 5, actions: 24, hint: '~2m' },
-  soak: { label: 'Deep', pages: 10, actions: 60, hint: '~3m' },
+  soak: { label: 'Deep', pages: 15, actions: 80, hint: '~4m' },
 };
 
 const DRAFT_KEY = 'probe_codereview_draft_v1';
@@ -113,6 +114,7 @@ function scoreDotColor(score: number | null): string {
 
 export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
   const router = useRouter();
+  const { vault } = useVaultState();
   const [value, setValue] = useState('');
   const [focused, setFocused] = useState(false);
   const [depth, setDepth] = useState<DepthPreset>('standard');
@@ -158,9 +160,11 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
   }, [value]);
 
   const recentDials = useMemo(() => {
+    const hidden = new Set([...vault.archivedRunIds, ...vault.lockedRunIds]);
     const seen = new Set<string>();
     const list: Array<{ label: string; url: string; score: number | null }> = [];
     for (const r of runs) {
+      if (hidden.has(r.id)) continue;
       const label = stripScheme(r.targetUrl).replace(/\/$/, '');
       const key = label.toLowerCase();
       if (seen.has(key)) continue;
@@ -169,7 +173,7 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
       if (list.length >= 3) break;
     }
     return list;
-  }, [runs]);
+  }, [runs, vault.archivedRunIds, vault.lockedRunIds]);
 
   async function pasteFromClipboard() {
     try {

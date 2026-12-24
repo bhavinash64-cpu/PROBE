@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Activity,
+  Archive,
+  ArchiveRestore,
   BarChart3,
   Bot,
   CalendarClock,
@@ -17,15 +19,18 @@ import {
   Crosshair,
   FileCode2,
   FolderKanban,
+  FolderLock,
   GitCompareArrows,
   Globe,
   History,
   Inbox,
   Laptop,
+  Lock,
   LogOut,
   Menu,
   Monitor,
   Moon,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
@@ -37,9 +42,13 @@ import {
   ShieldCheck,
   Sun,
   Terminal,
+  Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
+import { LockerDialog } from '@/components/probe/locker-dialog';
 import { ProbeMark } from '@/components/probe/logo';
 import { useTheme, type Theme } from '@/components/theme-provider';
 import {
@@ -69,9 +78,11 @@ import '@/lib/probe/desktop-bridge';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import {
   useWorkspaceHealth,
+  useWorkspaceInvalidate,
   useWorkspaceProjects,
   useWorkspaceRuns,
 } from '@/lib/probe/queries';
+import { useVaultState } from '@/lib/probe/vault';
 import {
   computeWorkspaceUsage,
   getPlanSpec,
@@ -269,11 +280,26 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [lockerOpen, setLockerOpen] = useState(false);
+  const [pendingLockRunId, setPendingLockRunId] = useState<string | null>(null);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
 
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
   const { data: health = null } = useWorkspaceHealth();
+  const invalidateWorkspace = useWorkspaceInvalidate();
+  const {
+    vault,
+    hasPin,
+    isUnlocked,
+    lockedCount,
+    lockNow,
+    archiveRun,
+    unarchiveRun,
+    lockRun,
+    purgeRun,
+  } = useVaultState();
   useWorkspaceSyncBridge();
   const activePlan = getPlanSpec(selectedTier);
   const usageStats = useMemo(
@@ -362,17 +388,51 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   }
 
   const recentUniqueRuns = useMemo(() => {
-    const seen = new Set<string>();
-    const list: WorkspaceRun[] = [];
-    for (const r of runs) {
-      const key = stripScheme(r.targetUrl).replace(/\/$/, '').toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      list.push(r);
-      if (list.length >= 10) break;
+    const hidden = new Set([...vault.archivedRunIds, ...vault.lockedRunIds]);
+    return runs.filter((r) => !hidden.has(r.id)).slice(0, 12);
+  }, [runs, vault.archivedRunIds, vault.lockedRunIds]);
+
+  const archivedRuns = useMemo(() => {
+    const archivedSet = new Set(vault.archivedRunIds);
+    const lockedSet = new Set(vault.lockedRunIds);
+    return runs.filter((r) => archivedSet.has(r.id) && !lockedSet.has(r.id));
+  }, [runs, vault.archivedRunIds, vault.lockedRunIds]);
+
+  async function handleDeleteRun(runId: string) {
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        toast.error('Failed to delete run');
+        return;
+      }
+      purgeRun(runId);
+      await invalidateWorkspace();
+      toast.success('Deleted chat & scan report');
+    } catch {
+      toast.error('Network error while deleting scan');
     }
-    return list;
-  }, [runs]);
+  }
+
+  function handleArchiveRun(runId: string, label: string) {
+    archiveRun(runId);
+    toast.success(`Archived ${label}`, {
+      action: {
+        label: 'Undo',
+        onClick: () => unarchiveRun(runId),
+      },
+    });
+  }
+
+  function handleMoveRunToLocker(runId: string, label: string) {
+    if (!hasPin) {
+      setPendingLockRunId(runId);
+      setLockerOpen(true);
+      toast.info('Create a Locker passcode first to protect this chat');
+      return;
+    }
+    lockRun(runId);
+    toast.success(`Moved ${label} into Locker Folder`);
+  }
 
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
@@ -625,7 +685,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Recents Feed (Real unique Neon PG runs) */}
+          {/* Recents Feed (Real Neon PG runs — deletable, archivable & lockable) */}
           {!isCompact && (
             <div className="space-y-0.5">
               <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">Recents</p>
@@ -654,22 +714,170 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                           {r.overallScore}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => togglePin(r.targetUrl, host)}
-                        aria-label={alreadyPinned ? `Unpin ${host}` : `Pin ${host}`}
-                        className={cn(
-                          'size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground',
-                          alreadyPinned ? 'inline-flex text-primary' : 'hidden group-hover:inline-flex'
-                        )}
-                      >
-                        <Pin className="size-3" />
-                      </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Actions for ${host}`}
+                            className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:inline-flex focus-visible:inline-flex"
+                          >
+                            <MoreHorizontal className="size-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44 rounded-xl p-1">
+                          <DropdownMenuItem onSelect={() => togglePin(r.targetUrl, host)} className="rounded-lg text-xs">
+                            <Pin className={cn('size-3.5', alreadyPinned && 'text-primary')} />
+                            <span>{alreadyPinned ? 'Unpin target' : 'Pin target'}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => handleMoveRunToLocker(r.id, host)} className="rounded-lg text-xs">
+                            <Lock className="size-3.5 text-primary" />
+                            <span>Move to Locker</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => handleArchiveRun(r.id, host)} className="rounded-lg text-xs">
+                            <Archive className="size-3.5" />
+                            <span>Archive chat</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() => void handleDeleteRun(r.id)}
+                            className="rounded-lg text-xs text-destructive focus:text-destructive"
+                          >
+                            <Trash2 className="size-3.5" />
+                            <span>Delete</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   );
                 })
               )}
             </div>
+          )}
+
+          {/* Archived Chats & Locker Folder */}
+          {!isCompact ? (
+            <div className="space-y-1 border-t border-border/50 pt-3">
+              <button
+                type="button"
+                onClick={() => setArchivedOpen((v) => !v)}
+                className="flex h-7 w-full cursor-pointer items-center justify-between rounded-lg px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Archive className="size-3.5" />
+                  <span>Archived</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  {archivedRuns.length > 0 && (
+                    <span className="tabular rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[9.5px] text-foreground">
+                      {archivedRuns.length}
+                    </span>
+                  )}
+                  <ChevronRight className={cn('size-3 transition-transform', archivedOpen && 'rotate-90')} />
+                </span>
+              </button>
+
+              {archivedOpen && (
+                <div className="space-y-0.5 pt-0.5">
+                  {archivedRuns.length === 0 ? (
+                    <p className="px-2.5 py-1 text-[11.5px] text-muted-foreground">
+                      No archived chats
+                    </p>
+                  ) : (
+                    archivedRuns.slice(0, 8).map((r) => {
+                      const host = stripScheme(r.targetUrl).replace(/\/$/, '');
+                      return (
+                        <div
+                          key={r.id}
+                          className="group flex h-8 items-center justify-between gap-1 rounded-lg px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-secondary/75 hover:text-foreground"
+                        >
+                          <Link
+                            href={`/app/reports/${encodeURIComponent(r.id)}`}
+                            className="min-w-0 flex-1 truncate"
+                          >
+                            {host}
+                          </Link>
+                          <div className="hidden items-center gap-0.5 group-hover:inline-flex">
+                            <button
+                              type="button"
+                              title="Restore to Recents"
+                              onClick={() => {
+                                unarchiveRun(r.id);
+                                toast.success(`Restored ${host}`);
+                              }}
+                              className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-primary"
+                            >
+                              <ArchiveRestore className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete permanently"
+                              onClick={() => void handleDeleteRun(r.id)}
+                              className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLockerOpen(true)}
+                  className="flex h-8 flex-1 cursor-pointer items-center justify-between rounded-lg px-2.5 text-[12px] font-medium text-foreground/85 transition-colors hover:bg-secondary/75 hover:text-foreground"
+                >
+                  <span className="flex items-center gap-1.5">
+                    {hasPin && !isUnlocked ? (
+                      <Lock className="size-3.5 text-primary" />
+                    ) : (
+                      <FolderLock className="size-3.5 text-primary" />
+                    )}
+                    <span>Locker Folder</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {lockedCount > 0 && (
+                      <span className="tabular rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-primary">
+                        {lockedCount}
+                      </span>
+                    )}
+                    <span className="font-mono text-[9.5px] uppercase text-muted-foreground">
+                      {!hasPin ? 'Setup' : isUnlocked ? 'Open' : 'PIN'}
+                    </span>
+                  </span>
+                </button>
+                {hasPin && isUnlocked && (
+                  <button
+                    type="button"
+                    title="Lock Folder"
+                    onClick={() => {
+                      lockNow();
+                      toast.info('Locker Folder locked');
+                    }}
+                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <Unlock className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => setLockerOpen(true)}
+                  aria-label="Open Locker Folder"
+                  className="mx-auto flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  {hasPin && !isUnlocked ? <Lock className="size-4 text-primary" /> : <FolderLock className="size-4 text-primary" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Locker Folder ({lockedCount})</TooltipContent>
+            </Tooltip>
           )}
         </div>
 
@@ -1142,11 +1350,14 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             </>
           )}
 
-          {runs.length > 0 && (
+          {runs.filter((r) => !vault.lockedRunIds.includes(r.id) && !vault.archivedRunIds.includes(r.id)).length > 0 && (
             <>
               <CommandSeparator />
               <CommandGroup heading="Recent Runs">
-                {runs.slice(0, 5).map((r) => (
+                {runs
+                  .filter((r) => !vault.lockedRunIds.includes(r.id) && !vault.archivedRunIds.includes(r.id))
+                  .slice(0, 5)
+                  .map((r) => (
                   <CommandItem
                     key={r.id}
                     value={`${r.id} ${r.targetUrl}`}
@@ -1188,6 +1399,23 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
           </CommandGroup>
         </CommandList>
       </CommandDialog>
+
+      <LockerDialog
+        open={lockerOpen}
+        onOpenChange={(v) => {
+          setLockerOpen(v);
+          if (!v) setPendingLockRunId(null);
+        }}
+        runs={runs}
+        onDeleteRun={handleDeleteRun}
+        onAfterPinCreated={() => {
+          if (pendingLockRunId) {
+            lockRun(pendingLockRunId);
+            setPendingLockRunId(null);
+            toast.success('Run moved into Locker Folder');
+          }
+        }}
+      />
     </div>
   );
 }

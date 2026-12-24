@@ -246,7 +246,10 @@ function registerIpcHandlers(): void {
     'probe:code-review',
     async (
       event,
-      payload: { folderPath: string; options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' } }
+      payload: {
+        folderPath: string;
+        options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia'; deepMode?: boolean };
+      }
     ) => {
       assertTrustedIpcSender(event);
       if (!payload?.folderPath || typeof payload.folderPath !== 'string') {
@@ -260,6 +263,7 @@ function registerIpcHandlers(): void {
       return reviewSourceDirectory(resolved, {
         aiReview: payload.options?.aiReview ?? false,
         aiProvider: payload.options?.aiProvider ?? 'auto',
+        deepMode: payload.options?.deepMode ?? false,
       });
     }
   );
@@ -268,7 +272,7 @@ function registerIpcHandlers(): void {
     'probe:local-scan',
     async (
       event,
-      payload: { url: string; stress?: boolean; maxPages?: number; maxActions?: number }
+      payload: { url: string; stress?: boolean; deepSoak?: boolean; maxPages?: number; maxActions?: number }
     ) => {
       assertTrustedIpcSender(event);
       const check = validateTargetUrl(payload.url, 'local_dev');
@@ -280,6 +284,7 @@ function registerIpcHandlers(): void {
         executionMode: 'local_dev',
         captureScreenshots: true,
         stressMode: Boolean(payload.stress),
+        deepSoak: Boolean(payload.deepSoak || safeMaxPages >= 10 || safeMaxActions >= 60),
         maxPages: safeMaxPages,
         maxActions: safeMaxActions,
       });

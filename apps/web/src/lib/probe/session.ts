@@ -46,6 +46,12 @@ export function clearOperatorSession(): void {
   if (typeof window === 'undefined') return;
   window.localStorage.removeItem(SESSION_KEY);
   window.localStorage.setItem('probe_signed_out_v1', '1');
+  try {
+    window.sessionStorage.removeItem('probe_locker_unlocked_v1');
+    window.dispatchEvent(new Event('probe-vault-changed'));
+  } catch {
+    // ignore storage errors
+  }
   window.dispatchEvent(new Event('probe-session-changed'));
 }
 

@@ -129,8 +129,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const maxActions = options.maxActions ?? 18;
   const maxPages = options.maxPages ?? 3;
   const isDeepSoak = Boolean(options.deepSoak || maxPages >= 10 || maxActions >= 60);
-  // Bounded up to 5 min max (fast, genuinely productive multi-viewport coverage — never stalls 30m idle)
-  const timeoutMs = Math.min(300_000, options.timeoutMs ?? (isDeepSoak ? 240_000 : 90_000));
+  // Deep mode gets 6–10 min for multi-route/multi-viewport inspection; finishes early once all checks complete
+  const timeoutMs = Math.min(600_000, options.timeoutMs ?? (isDeepSoak ? 360_000 : 90_000));
   const apiHitCounts = new Map<string, number>();
   const brokenInternalLinks: Array<{ url: string; status: number }> = [];
   let heapStartMb: number | null = null;
@@ -901,13 +901,37 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             }
           }
         }
-        // In Deep Soak mode, scroll mid/bottom to trigger lazy loads, infinite feeds & heap leaks
+        // In Deep Soak mode, scroll mid/bottom on every visited route to trigger lazy loads, infinite feeds & heap leaks
         if (isDeepSoak) {
           await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.45))).catch(() => {});
-          await waitForDomStability(page, 250, 900);
+          await waitForDomStability(page, 220, 800);
           await page.evaluate(() => window.scrollTo(0, Math.round(document.body.scrollHeight * 0.85))).catch(() => {});
-          await waitForDomStability(page, 250, 900);
+          await waitForDomStability(page, 220, 800);
           await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+        }
+      } else if (isDeepSoak) {
+        // Hydrate lazy sections and discover additional below-the-fold links on entry route
+        for (const frac of [0.4, 0.85, 0]) {
+          await page
+            .evaluate((f) => window.scrollTo(0, Math.round((document.body?.scrollHeight ?? 0) * f)), frac)
+            .catch(() => {});
+          await waitForDomStability(page, 220, 700);
+        }
+        if (routesQueue.length < maxPages) {
+          const lazyLinks = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => a.getAttribute('href') ?? '')
+                .slice(0, 80)
+            )
+            .catch(() => []);
+          for (const raw of lazyLinks) {
+            if (routesQueue.length >= maxPages) break;
+            const safeUrl = isSkippedCrawlUrl(raw, origin);
+            if (safeUrl && !routesQueue.includes(safeUrl)) {
+              routesQueue.push(safeUrl);
+            }
+          }
         }
       }
 
@@ -1080,7 +1104,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         if (Date.now() - startedAt.getTime() > timeoutMs - 5_000) break;
 
         const targets = await page
-          .evaluate(() => {
+          .evaluate((deep) => {
             const list = Array.from(
               document.querySelectorAll('button, [role="button"], [role="tab"], summary, a[href]')
             );
@@ -1130,8 +1154,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                 };
               })
               .filter((x): x is NonNullable<typeof x> => x !== null)
-              .slice(0, 35);
-          })
+              .slice(0, deep ? 65 : 35);
+          }, isDeepSoak)
           .catch(() => []);
 
         const eligibleTargets = targets.filter((t) => {
@@ -1301,25 +1325,30 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
-    // Compact Multi-Viewport Stress Pass (fast, bounded 3 rounds — zero 30-min idle sleeping)
+    // Deep Multi-Viewport & Responsive Stress Pass across routes and breakpoints
     if (isDeepSoak && routesQueue.length > 0) {
-      let soakRound = 1;
-      let routeCursor = 0;
       const soakViewports = viewports.length > 0 ? viewports : [{ name: 'desktop' as const, width: 1440, height: 900 }];
+      const maxSoakRounds = Math.min(12, Math.max(5, routesQueue.length * soakViewports.length));
+      const testedPairs = new Set<string>();
+      let soakRound = 0;
+      let cursorIdx = 0;
       while (
         !runController.signal.aborted &&
         Date.now() - startedAt.getTime() < timeoutMs - 15_000 &&
-        soakRound < 4
+        soakRound < maxSoakRounds
       ) {
+        const vp = soakViewports[cursorIdx % soakViewports.length]!;
+        const targetRoute = routesQueue[Math.floor(cursorIdx / soakViewports.length) % routesQueue.length]!;
+        cursorIdx++;
+        const pairKey = `${targetRoute}::${vp.name}`;
+        if (testedPairs.has(pairKey) && cursorIdx > routesQueue.length * soakViewports.length) break;
+        testedPairs.add(pairKey);
         soakRound++;
-        const vp = soakViewports[soakRound % soakViewports.length]!;
-        const targetRoute = routesQueue[routeCursor % routesQueue.length]!;
-        routeCursor++;
 
         checkAborted(runController.signal);
         await page.setViewportSize({ width: vp.width, height: vp.height }).catch(() => {});
         await page.goto(targetRoute, { waitUntil: 'domcontentloaded', timeout: 20_000 }).catch(() => null);
-        await waitForDomStability(page, 350, 1_800);
+        await waitForDomStability(page, 300, 1_500);
 
         // Progressive vertical scroll sweep (triggers lazy-loads, infinite feeds, and memory growth)
         for (const frac of [0.35, 0.7, 1.0, 0]) {
@@ -1330,7 +1359,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
               window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
             }, frac)
             .catch(() => {});
-          await waitForDomStability(page, 250, 900);
+          await waitForDomStability(page, 200, 750);
         }
 
         // Discover any newly revealed internal links across SPA states
@@ -1339,7 +1368,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             .evaluate(() =>
               Array.from(document.querySelectorAll('a[href]'))
                 .map((a) => a.getAttribute('href') ?? '')
-                .slice(0, 60)
+                .slice(0, 75)
             )
             .catch(() => []);
           for (const raw of fresh) {
@@ -1353,7 +1382,18 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         if (soakCheck) overlaps.push(...soakCheck.overlaps);
         const soakDom = await runDeepDomAudit(page);
         if (soakDom.spinners > stuckSpinners) stuckSpinners = soakDom.spinners;
-        assertionsExecuted += 6;
+        if (soakDom.unlabeled > unlabeledInputs) unlabeledInputs = soakDom.unlabeled;
+        if (soakDom.dupIds > duplicateIds) duplicateIds = soakDom.dupIds;
+        if (vp.name === 'mobile') {
+          const mobDepth = await runVisualDepthAudit(page, true).catch(() => null);
+          if (mobDepth && visualDepth) {
+            visualDepth.typography.mobileSmallInputs = Math.max(
+              visualDepth.typography.mobileSmallInputs,
+              mobDepth.typography.mobileSmallInputs
+            );
+          }
+        }
+        assertionsExecuted += 8;
 
         const memSnap = await page
           .evaluate(() => {
@@ -1370,12 +1410,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
         const ss = String(elapsedSec % 60).padStart(2, '0');
         const budgetMin = Math.round(timeoutMs / 60_000);
-        const pct = Math.min(91, 65 + Math.round((elapsedMs / Math.max(1, timeoutMs)) * 26));
+        const pct = Math.min(91, 65 + Math.round((soakRound / Math.max(1, maxSoakRounds)) * 26));
         const frame = options.captureLiveFrames ? await captureFrame(page, 48) : undefined;
-        const msg = `Soak Round ${soakRound} (${vp.name}) · ${mm}:${ss}/${budgetMin}:00 · DOM ${memSnap.domNodes}${memSnap.heapMb !== null ? ` · Heap ${memSnap.heapMb}MB` : ''}`;
+        const msg = `Deep Pass ${soakRound}/${maxSoakRounds} (${vp.name}) · ${mm}:${ss}/${budgetMin}:00 · DOM ${memSnap.domNodes}${memSnap.heapMb !== null ? ` · Heap ${memSnap.heapMb}MB` : ''}`;
         actionsExecuted.push(msg);
 
-        await setSwarmCursor(null, 'layout', Math.round(vp.width * 0.5), Math.round(vp.height * 0.4), `Round ${soakRound} · ${vp.name}`);
+        await setSwarmCursor(null, 'layout', Math.round(vp.width * 0.5), Math.round(vp.height * 0.4), `Deep ${soakRound}/${maxSoakRounds} · ${vp.name}`);
         emit('exploring', msg, pct, {
           currentUrl: page.url(),
           viewport: vp.name,
@@ -1384,9 +1424,8 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           ...(frame ? { screenshotBase64: frame } : {}),
         });
 
-        // Brief cool-down between viewports while staying abort-responsive
         await new Promise<void>((resolve) => {
-          const t = setTimeout(resolve, 1_200);
+          const t = setTimeout(resolve, 250);
           const onAb = () => {
             clearTimeout(t);
             resolve();
@@ -1400,11 +1439,11 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       performance.inpMs = worstInpMs;
     }
 
-    // Read-only SSRF-safe broken internal link probe (up to 12 same-origin links)
+    // Read-only SSRF-safe broken internal link probe (up to 30 links in deep mode)
     const linkProbeTargets: string[] = [];
     const seenProbe = new Set<string>();
     for (const raw of discoveredLinks) {
-      if (linkProbeTargets.length >= (isDeepSoak ? 20 : 10)) break;
+      if (linkProbeTargets.length >= (isDeepSoak ? 30 : 10)) break;
       const safeUrl = isSkippedCrawlUrl(raw, origin);
       if (!safeUrl || seenProbe.has(safeUrl) || pagesVisited.includes(safeUrl)) continue;
       seenProbe.add(safeUrl);
