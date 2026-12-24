@@ -24,7 +24,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
         <TooltipProvider delayDuration={200}>
           {children}
-          <Toaster />
+          <Toaster position="top-center" />
         </TooltipProvider>
       </ThemeProvider>
     </QueryClientProvider>

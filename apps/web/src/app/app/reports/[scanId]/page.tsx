@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { AnnotatedScreenshot } from '@/components/probe/annotated-screenshot';
 import { Panel, ScoreRing, TONE_TEXT } from '@/components/probe/primitives';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
@@ -981,24 +982,26 @@ function ReportInner() {
 
           {report.artifacts.length > 0 ? (
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-foreground">Captured Viewport Artifacts</h3>
+              <h3 className="text-sm font-semibold text-foreground">Captured Viewport Artifacts (Annotated)</h3>
               <div className="grid gap-4 sm:grid-cols-3">
-                {report.artifacts.map((art) => (
-                  <div key={art.id} className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-                    <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-3.5 py-2 text-xs">
-                      <span className="font-medium capitalize">{art.viewport ?? 'viewport'}</span>
-                      <span className="font-mono text-[11px] text-muted-foreground">{art.id.slice(0, 14)}</span>
-                    </div>
-                    <a href={art.storageKey} target="_blank" rel="noreferrer" className="block bg-secondary/30 p-2">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                {report.artifacts.map((art) => {
+                  const vpIssues = report.issues.filter(
+                    (i) => (i.viewport ?? 'desktop') === (art.viewport ?? 'desktop')
+                  );
+                  return (
+                    <div key={art.id} className="overflow-hidden rounded-xl border border-border bg-card shadow-soft p-3">
+                      <AnnotatedScreenshot
                         src={art.storageKey}
-                        alt={`${art.viewport ?? 'Viewport'} screenshot evidence`}
-                        className="h-44 w-full rounded border border-border object-cover object-top"
+                        viewport={art.viewport ?? 'desktop'}
+                        allViewportIssues={vpIssues}
+                        onSelectIssue={(id) => {
+                          setSelectedId(id);
+                          setTab('confirmed');
+                        }}
                       />
-                    </a>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -1115,19 +1118,15 @@ function ReportInner() {
               </div>
 
               {selectedArtifact && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Screenshot Evidence ({selectedArtifact.viewport ?? 'capture'})
-                  </p>
-                  <a href={selectedArtifact.storageKey} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={selectedArtifact.storageKey}
-                      alt="Screenshot evidence"
-                      className="max-h-44 w-full object-cover object-top"
-                    />
-                  </a>
-                </div>
+                <AnnotatedScreenshot
+                  src={selectedArtifact.storageKey}
+                  viewport={selectedArtifact.viewport ?? selectedIssue.viewport ?? 'desktop'}
+                  selectedIssue={selectedIssue}
+                  allViewportIssues={tabIssues.filter(
+                    (i) => (i.viewport ?? 'desktop') === (selectedArtifact.viewport ?? selectedIssue.viewport ?? 'desktop')
+                  )}
+                  onSelectIssue={(id) => setSelectedId(id)}
+                />
               )}
 
               <div className="space-y-2">

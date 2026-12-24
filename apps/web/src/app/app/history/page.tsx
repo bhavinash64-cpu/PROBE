@@ -360,14 +360,14 @@ function HistoryInner() {
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border bg-secondary/50 text-muted-foreground">
               <tr>
-                <th className="w-10 px-4 py-3" aria-label="Select for comparison" />
-                <th className="px-4 py-3 font-medium">Site</th>
-                <th className="px-4 py-3 font-medium">Execution Mode</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Score</th>
-                <th className="px-4 py-3 font-medium">Duration</th>
-                <th className="px-4 py-3 font-medium">Timestamp</th>
-                <th className="px-4 py-3 text-right font-medium">Action</th>
+                <th className="w-9 px-2.5 py-2.5" aria-label="Select for comparison" />
+                <th className="px-3 py-2.5 font-medium">Site</th>
+                <th className="hidden sm:table-cell px-3 py-2.5 font-medium">Mode</th>
+                <th className="px-3 py-2.5 font-medium">Status</th>
+                <th className="px-3 py-2.5 font-medium">Score</th>
+                <th className="hidden xl:table-cell px-3 py-2.5 font-medium">Duration</th>
+                <th className="hidden lg:table-cell px-3 py-2.5 font-medium">Timestamp</th>
+                <th className="px-3 py-2.5 text-right font-medium">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -378,8 +378,8 @@ function HistoryInner() {
                   <ContextMenu key={r.id}>
                     <ContextMenuTrigger asChild>
                       <tr className="hover:bg-secondary/40 transition-colors">
-                        <td className="px-2 py-2 md:px-4 md:py-3">
-                          <div className="inline-flex min-h-10 min-w-10 items-center justify-center md:min-h-0 md:min-w-0">
+                        <td className="px-2 py-2">
+                          <div className="inline-flex min-h-9 min-w-9 items-center justify-center md:min-h-0 md:min-w-0">
                             <Checkbox
                               checked={checked}
                               disabled={r.status !== 'completed'}
@@ -388,22 +388,22 @@ function HistoryInner() {
                             />
                           </div>
                         </td>
-                        <td className="px-4 py-3 max-w-xs">
+                        <td className="px-3 py-2.5 max-w-[190px] lg:max-w-[240px]">
                           <Link href={`/app/reports/${encodeURIComponent(r.id)}`} className="block truncate font-semibold text-foreground hover:text-primary">
                             {stripScheme(r.targetUrl)}
                           </Link>
-                          <p className="font-mono text-[11px] text-muted-foreground">{r.id}</p>
+                          <p className="truncate font-mono text-[10.5px] text-muted-foreground">{r.id}</p>
                         </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[11px]">
+                        <td className="hidden sm:table-cell px-3 py-2.5 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10.5px]">
                             {isCli ? <Terminal className="size-3" /> : <Globe className="size-3" />}
-                            {isCli ? 'Local CLI' : 'Safe Cloud'}
+                            {isCli ? 'CLI' : 'Cloud'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 capitalize font-mono">
+                        <td className="px-3 py-2.5 capitalize font-mono whitespace-nowrap">
                           <span
                             className={cn(
-                              'rounded px-2 py-0.5 text-[11px]',
+                              'rounded px-1.5 py-0.5 text-[10.5px]',
                               r.status === 'completed'
                                 ? 'bg-success/10 text-success'
                                 : r.status === 'running'
@@ -416,7 +416,7 @@ function HistoryInner() {
                             {r.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 tabular font-mono font-semibold">
+                        <td className="px-3 py-2.5 tabular font-mono font-semibold whitespace-nowrap">
                           <span
                             className={cn(
                               r.overallScore === null
@@ -431,11 +431,11 @@ function HistoryInner() {
                             {r.overallScore === null ? '—' : `${r.overallScore}/100`}
                           </span>
                         </td>
-                        <td className="px-4 py-3 tabular font-mono text-muted-foreground">{runDuration(r)}</td>
-                        <td className="px-4 py-3 font-mono text-muted-foreground whitespace-nowrap">
+                        <td className="hidden xl:table-cell px-3 py-2.5 tabular font-mono text-muted-foreground whitespace-nowrap">{runDuration(r)}</td>
+                        <td className="hidden lg:table-cell px-3 py-2.5 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
                           {formatDateTime(r.startedAt)}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             <Link
                               href={`/app/reports/${encodeURIComponent(r.id)}`}

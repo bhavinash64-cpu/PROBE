@@ -129,19 +129,50 @@ export async function inspectViewportDom(
 }> {
   return page.evaluate(
     ({ viewport, pageUrl }) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const clampBox = (r: { left: number; top: number; width: number; height: number }) => ({
+        x: Math.max(0, Math.round(r.left)),
+        y: Math.max(0, Math.round(r.top)),
+        width: Math.max(12, Math.round(r.width)),
+        height: Math.max(12, Math.round(r.height)),
+        viewportWidth: vw,
+        viewportHeight: vh,
+      });
+
       const scrollWidth = document.documentElement.scrollWidth;
-      const overflowX = Math.max(0, scrollWidth - window.innerWidth);
-      const brokenImages = Array.from(document.querySelectorAll('img'))
-        .filter((img) => img.complete && img.naturalWidth === 0)
-        .map((img) => img.getAttribute('src') ?? '(empty src)');
-      const smallTapTargets =
-        window.innerWidth <= 768
+      const overflowX = Math.max(0, scrollWidth - vw);
+      let firstOverflowBox: ReturnType<typeof clampBox> | undefined;
+      if (overflowX > 2) {
+        const offender = Array.from(document.querySelectorAll('body *')).find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 12 && r.height > 8 && r.right > vw + 2 && r.top >= 0 && r.top < vh;
+        });
+        if (offender) firstOverflowBox = clampBox(offender.getBoundingClientRect());
+      }
+
+      const brokenImgEls = Array.from(document.querySelectorAll('img')).filter(
+        (img) => img.complete && img.naturalWidth === 0
+      );
+      const brokenImages = brokenImgEls.map((img) => img.getAttribute('src') ?? '(empty src)');
+      let firstBrokenImageBox: ReturnType<typeof clampBox> | undefined;
+      if (brokenImgEls[0]) {
+        const r = brokenImgEls[0].getBoundingClientRect();
+        if (r.width >= 4 && r.height >= 4) firstBrokenImageBox = clampBox(r);
+      }
+
+      const smallTapEls =
+        vw <= 768
           ? Array.from(document.querySelectorAll('a, button, [role="button"]')).filter((el) => {
               const r = el.getBoundingClientRect();
-              return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
-            }).length
-          : 0;
-      const clippedElements = Array.from(
+              return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44) && r.bottom > 0 && r.top < vh;
+            })
+          : [];
+      const smallTapTargets = smallTapEls.length;
+      let firstSmallTapBox: ReturnType<typeof clampBox> | undefined;
+      if (smallTapEls[0]) firstSmallTapBox = clampBox(smallTapEls[0].getBoundingClientRect());
+
+      const clippedEls = Array.from(
         document.querySelectorAll('p, span, a, button, h1, h2, h3, h4, td, th, li, label')
       )
         .slice(0, 180)
@@ -153,7 +184,13 @@ export async function inspectViewportDom(
           const r = el.getBoundingClientRect();
           if (r.width < 20 || r.height < 12) return false;
           return el.scrollWidth > el.clientWidth + 8;
-        }).length;
+        });
+      const clippedElements = clippedEls.length;
+      let firstClippedBox: ReturnType<typeof clampBox> | undefined;
+      if (clippedEls[0]) {
+        const r = clippedEls[0].getBoundingClientRect();
+        if (r.bottom > 0 && r.top < vh) firstClippedBox = clampBox(r);
+      }
 
       // Detect overlapping interactive controls using per-line client rects so multi-line wrapped inline links are not falsely flagged
       const interactive = Array.from(
@@ -184,9 +221,9 @@ export async function inspectViewportDom(
         for (let j = i + 1; j < interactive.length && overlaps.length < 5; j++) {
           const b = interactive[j]!;
           if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-          let foundOverlap = false;
+          let overlapBox: ReturnType<typeof clampBox> | undefined;
           for (const ra of a.rects) {
-            if (foundOverlap) break;
+            if (overlapBox) break;
             for (const rb of b.rects) {
               const ix = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left));
               const iy = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top));
@@ -194,24 +231,42 @@ export async function inspectViewportDom(
               if (interArea <= 0) continue;
               const minArea = Math.min(ra.width * ra.height, rb.width * rb.height);
               if (minArea > 0 && interArea / minArea > 0.35) {
-                foundOverlap = true;
+                const left = Math.min(ra.left, rb.left);
+                const top = Math.min(ra.top, rb.top);
+                overlapBox = clampBox({
+                  left,
+                  top,
+                  width: Math.max(ra.right, rb.right) - left,
+                  height: Math.max(ra.bottom, rb.bottom) - top,
+                });
                 break;
               }
             }
           }
-          if (foundOverlap) {
+          if (overlapBox) {
             overlaps.push({
               firstLabel: a.label,
               secondLabel: b.label,
               url: pageUrl,
               viewport,
+              boundingBox: overlapBox,
             });
           }
         }
       }
 
       return {
-        metrics: { scrollWidth, overflowX, clippedElements, brokenImages, smallTapTargets },
+        metrics: {
+          scrollWidth,
+          overflowX,
+          clippedElements,
+          brokenImages,
+          smallTapTargets,
+          ...(firstOverflowBox ? { firstOverflowBox } : {}),
+          ...(firstClippedBox ? { firstClippedBox } : {}),
+          ...(firstSmallTapBox ? { firstSmallTapBox } : {}),
+          ...(firstBrokenImageBox ? { firstBrokenImageBox } : {}),
+        },
         overlaps,
       };
     },

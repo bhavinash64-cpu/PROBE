@@ -710,7 +710,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                         {host}
                       </Link>
                       {r.overallScore !== null && (
-                        <span className="tabular font-mono text-[10px] text-muted-foreground group-hover:hidden">
+                        <span className="tabular font-mono text-[10px] text-muted-foreground">
                           {r.overallScore}
                         </span>
                       )}
@@ -719,7 +719,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                           <button
                             type="button"
                             aria-label={`Actions for ${host}`}
-                            className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:inline-flex focus-visible:inline-flex"
+                            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-45 transition-opacity hover:bg-secondary hover:text-foreground hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           >
                             <MoreHorizontal className="size-3.5" />
                           </button>
@@ -796,7 +796,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                           >
                             {host}
                           </Link>
-                          <div className="hidden items-center gap-0.5 group-hover:inline-flex">
+                          <div className="inline-flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                             <button
                               type="button"
                               title="Restore to Recents"

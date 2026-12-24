@@ -744,7 +744,7 @@ export default function CodeReviewPage() {
                           lockReview(item.id);
                           toast.success(`Moved ${item.targetName} to Locker`);
                         }}
-                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-primary group-hover:inline-flex"
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-55 transition-opacity hover:text-primary hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                       >
                         <Lock className="size-2.5" />
                       </button>
@@ -760,7 +760,7 @@ export default function CodeReviewPage() {
                             toast.success(`Archived ${item.targetName}`);
                           }
                         }}
-                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground group-hover:inline-flex"
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-55 transition-opacity hover:text-foreground hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                       >
                         {showArchivedReviews ? <ArchiveRestore className="size-2.5" /> : <Archive className="size-2.5" />}
                       </button>
@@ -768,7 +768,7 @@ export default function CodeReviewPage() {
                         type="button"
                         title="Delete"
                         onClick={() => handleDeleteReview(item.id)}
-                        className="hidden size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-destructive group-hover:inline-flex"
+                        className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-55 transition-opacity hover:text-destructive hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
                       >
                         <Trash2 className="size-2.5" />
                       </button>

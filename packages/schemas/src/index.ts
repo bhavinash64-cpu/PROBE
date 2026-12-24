@@ -91,6 +91,8 @@ export const EvidenceSchema = z.object({
       y: z.number(),
       width: z.number(),
       height: z.number(),
+      viewportWidth: z.number().optional(),
+      viewportHeight: z.number().optional(),
     })
     .optional(),
 });

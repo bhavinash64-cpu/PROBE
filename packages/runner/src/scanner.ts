@@ -1151,6 +1151,14 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
                   alreadyActive,
                   x: r.left + r.width / 2,
                   y: r.top + r.height / 2,
+                  box: {
+                    x: Math.max(0, Math.round(r.left)),
+                    y: Math.max(0, Math.round(r.top)),
+                    width: Math.max(12, Math.round(r.width)),
+                    height: Math.max(12, Math.round(r.height)),
+                    viewportWidth: window.innerWidth,
+                    viewportHeight: window.innerHeight,
+                  },
                 };
               })
               .filter((x): x is NonNullable<typeof x> => x !== null)
@@ -1224,6 +1232,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
             selector: `${nextTarget.tag}[aria/text="${nextTarget.label}"]`,
             url: beforeClickUrl,
             reason: 'Clicking button produced no URL, DOM, dialog/state, or network change.',
+            boundingBox: nextTarget.box,
           });
         }
 

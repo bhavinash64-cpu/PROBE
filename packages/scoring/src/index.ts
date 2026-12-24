@@ -126,7 +126,14 @@ export function normalizeAndScore(
       timestamp: now,
       confidence: 0.9,
       source: 'deterministic',
-      evidence: [{ type: 'dead_control', summary: dead.reason, selector: dead.selector }],
+      evidence: [
+        {
+          type: 'dead_control',
+          summary: dead.reason,
+          selector: dead.selector,
+          ...(dead.boundingBox ? { boundingBox: dead.boundingBox } : {}),
+        },
+      ],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,
@@ -306,14 +313,15 @@ export function normalizeAndScore(
 
   // 6. Viewport UI / Overflow / Overlaps / Broken Images / Tap Targets
   // Deduplicate broken images across all viewports so 1 broken asset never triggers 3x score penalty
-  const brokenImgMap = new Map<string, { src: string; viewports: string[] }>();
+  const brokenImgMap = new Map<string, { src: string; viewports: string[]; boundingBox?: typeof evidence.viewportMetrics[number]['firstBrokenImageBox'] }>();
   for (const vp of evidence.viewportMetrics) {
     for (const src of vp.brokenImages) {
       const existing = brokenImgMap.get(src);
       if (existing) {
         if (!existing.viewports.includes(vp.viewport)) existing.viewports.push(vp.viewport);
+        if (!existing.boundingBox && vp.firstBrokenImageBox) existing.boundingBox = vp.firstBrokenImageBox;
       } else {
-        brokenImgMap.set(src, { src, viewports: [vp.viewport] });
+        brokenImgMap.set(src, { src, viewports: [vp.viewport], boundingBox: vp.firstBrokenImageBox });
       }
     }
   }
@@ -333,7 +341,14 @@ export function normalizeAndScore(
       timestamp: now,
       confidence: 1,
       source: 'deterministic',
-      evidence: [{ type: 'dom_metric', summary: `brokenImage on ${vpLabel}: ${entry.src}`, requestUrl: entry.src }],
+      evidence: [
+        {
+          type: 'dom_metric',
+          summary: `brokenImage on ${vpLabel}: ${entry.src}`,
+          requestUrl: entry.src,
+          ...(entry.boundingBox ? { boundingBox: entry.boundingBox } : {}),
+        },
+      ],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,
@@ -362,7 +377,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 1,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `scrollWidth=${vp.scrollWidth}px vs innerWidth=${vp.width}px` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `scrollWidth=${vp.scrollWidth}px vs innerWidth=${vp.width}px`,
+            ...(vp.firstOverflowBox ? { boundingBox: vp.firstOverflowBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -389,7 +410,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 1,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `${vp.smallTapTargets} controls < 44x44px` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `${vp.smallTapTargets} controls < 44x44px`,
+            ...(vp.firstSmallTapBox ? { boundingBox: vp.firstSmallTapBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -418,7 +445,13 @@ export function normalizeAndScore(
         timestamp: now,
         confidence: 0.9,
         source: 'deterministic',
-        evidence: [{ type: 'dom_metric', summary: `${clipped} elements with scrollWidth > clientWidth` }],
+        evidence: [
+          {
+            type: 'dom_metric',
+            summary: `${clipped} elements with scrollWidth > clientWidth`,
+            ...(vp.firstClippedBox ? { boundingBox: vp.firstClippedBox } : {}),
+          },
+        ],
         suggestedFix: fix,
         copyFixPrompt: buildCopyFixPrompt({
           title,
@@ -447,7 +480,13 @@ export function normalizeAndScore(
       timestamp: now,
       confidence: 0.9,
       source: 'deterministic',
-      evidence: [{ type: 'dom_metric', summary: `Overlap between "${ov.firstLabel}" and "${ov.secondLabel}"` }],
+      evidence: [
+        {
+          type: 'dom_metric',
+          summary: `Overlap between "${ov.firstLabel}" and "${ov.secondLabel}"`,
+          ...(ov.boundingBox ? { boundingBox: ov.boundingBox } : {}),
+        },
+      ],
       suggestedFix: fix,
       copyFixPrompt: buildCopyFixPrompt({
         title,

@@ -112,6 +112,15 @@ export interface NetworkRecord {
   isCorsError: boolean;
 }
 
+export interface ElementBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
 export interface ViewportMetrics {
   viewport: Viewport['name'];
   width: number;
@@ -122,6 +131,10 @@ export interface ViewportMetrics {
   brokenImages: string[];
   smallTapTargets: number;
   screenshotBase64?: string;
+  firstOverflowBox?: ElementBox;
+  firstClippedBox?: ElementBox;
+  firstSmallTapBox?: ElementBox;
+  firstBrokenImageBox?: ElementBox;
 }
 
 export interface DeadControlRecord {
@@ -129,6 +142,7 @@ export interface DeadControlRecord {
   selector: string;
   url: string;
   reason: string;
+  boundingBox?: ElementBox;
 }
 
 export interface OverlapRecord {
@@ -136,6 +150,7 @@ export interface OverlapRecord {
   secondLabel: string;
   url: string;
   viewport: Viewport['name'];
+  boundingBox?: ElementBox;
 }
 
 export interface HeavyAssetRecord {

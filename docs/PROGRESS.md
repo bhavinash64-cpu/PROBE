@@ -725,3 +725,12 @@
 - **Deep Code Review & Multi-Key Parallel AI (`packages/reviewer/src/index.ts`, `cross-file.ts`, `api/code-review/route.ts`, `code-review/page.tsx`):**
   - Added `deepMode` (`Deep · 16-file AI`) dividing up to `16` priority/hotspot files into parallel batches across our `10`-key NVIDIA NIM load-balancer pool (with up to `6,500` chars/file, top `12` hotspots, up to `12` duplicate blocks, graceful `OVERCROWDED` handling, and BYOK key header forwarding).
   - Enforced Locker Protected Folder guard, mobile-visible Deep & AI toggles, and Delete/Archive/Lock controls inside Code Review Studio.
+
+### Annotated Mistake-Circling Screenshots, Full Test Suite & UX Polish (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Element `boundingBox` Telemetry (`packages/schemas`, `runner/src/dom-probes.ts`, `runner/src/scanner.ts`, `packages/scoring/src/index.ts`):** Captured exact viewport-normalized coordinates for dead/unresponsive controls, overlapping controls, horizontal overflow offenders, clipped elements, broken images, and small mobile tap targets.
+- **Annotated Error-Circle Overlay (`apps/web/src/components/probe/annotated-screenshot.tsx`, `reports/[scanId]/page.tsx`):** Overlaid SVG mistake circles, numbered target callout badges, `Highlight on/off` toggle, interactive Zoom modal, and clamped edge bounds directly on Screenshot Evidence and Coverage Matrix artifacts.
+- **QA-Driven UX Fixes (`precision-shell.tsx`, `history/page.tsx`, `providers.tsx`, `code-review/page.tsx`, `detectors.test.ts`):**
+  - Moved `<Toaster position="top-center" />` so toasts never collide with the bottom-right Floating Mini-Swarm pill.
+  - Made sidebar Recents `...` menu & Code Review chip actions keyboard/touch accessible (`opacity-45` + `group-focus-within:opacity-100`).
+  - Compacted Scan History columns so the `Action` column never clips on `1440×900` or `768×1024`.
+  - Updated `packages/runner/src/detectors.test.ts` header baseline + weak-CSP assertion (`42/42` Vitest tests green).

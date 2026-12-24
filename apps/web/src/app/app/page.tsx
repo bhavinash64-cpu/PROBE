@@ -25,6 +25,7 @@ import { TargetBay } from '@/components/probe/target-bay';
 import '@/lib/probe/desktop-bridge';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
+import { useVaultState } from '@/lib/probe/vault';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
 
@@ -69,12 +70,18 @@ function HomeCanvasInner() {
 
   const { data: runs = [] } = useWorkspaceRuns();
   const { data: health = null } = useWorkspaceHealth();
+  const { vault } = useVaultState();
 
-  const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
+  const visibleRuns = useMemo(() => {
+    const hidden = new Set([...vault.archivedRunIds, ...vault.lockedRunIds]);
+    return runs.filter((r) => !hidden.has(r.id));
+  }, [runs, vault.archivedRunIds, vault.lockedRunIds]);
+
+  const completedRuns = useMemo(() => visibleRuns.filter((r) => r.status === 'completed'), [visibleRuns]);
   const latestThreeRuns = useMemo(() => completedRuns.slice(0, 3), [completedRuns]);
   const activeRuns = useMemo(
-    () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
-    [runs]
+    () => visibleRuns.filter((r) => r.status === 'running' || r.status === 'queued'),
+    [visibleRuns]
   );
   const scoredRuns = useMemo(
     () =>
@@ -362,21 +369,21 @@ function HomeCanvasInner() {
         {/* Probe's Signature Diagnostic Target Bay */}
         <TargetBay runs={runs} />
 
-        {/* Sleek Compact Capabilities Pill Bento (keeps canvas rich & purposeful without clutter) */}
+        {/* Sleek Google-clean Capabilities Bar */}
         <div className="w-full max-w-[760px] grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-1">
           {[
-            { href: '/app/new-scan', icon: Globe, title: '6-Bot Swarm', sub: 'Links, forms & crashes' },
-            { href: '/app/fixes', icon: ShieldCheck, title: 'Vibe & Security', sub: 'CSP, secrets & dead UI' },
-            { href: '/app/history?tab=compare', icon: Eye, title: 'Visual Depth', sub: 'Desktop, tablet & mobile' },
-            { href: '/app?mode=code', icon: Code2, title: 'AST Code Review', sub: 'GitHub tarball & .patch' },
+            { href: '/app/new-scan', icon: Globe, title: '6-Bot Swarm', sub: 'Links, forms & crashes', accent: 'bg-primary/12 text-primary border-primary/25' },
+            { href: '/app/fixes', icon: ShieldCheck, title: 'Vibe & Security', sub: 'CSP, secrets & dead UI', accent: 'bg-warning/12 text-warning border-warning/30' },
+            { href: '/app/history?tab=compare', icon: Eye, title: 'Mistake Circles', sub: 'Annotated screenshots', accent: 'bg-destructive/10 text-destructive border-destructive/25' },
+            { href: '/app?mode=code', icon: Code2, title: 'Deep AST Review', sub: '16-file AI & .patch', accent: 'bg-success/12 text-success border-success/25' },
           ].map((tile) => (
             <Link
               key={tile.title}
               href={tile.href}
               onPointerMove={trackPointer}
-              className="probe-spotlight group flex items-center gap-2.5 rounded-xl border border-border-strong/65 bg-card/90 px-3 py-2.5 shadow-soft transition-all hover:border-primary/50 hover:bg-card"
+              className="probe-spotlight group flex items-center gap-2.5 rounded-xl border border-border-strong/65 bg-card/95 px-3 py-2.5 shadow-soft transition-all hover:border-primary/60 hover:bg-card"
             >
-              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+              <span className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors group-hover:scale-105', tile.accent)}>
                 <tile.icon className="size-4" />
               </span>
               <div className="min-w-0">
