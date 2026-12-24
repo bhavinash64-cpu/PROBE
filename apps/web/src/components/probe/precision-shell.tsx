@@ -133,22 +133,6 @@ const CORE_NAV: NavItem[] = [
       p.startsWith('/app/history') || p.startsWith('/app/projects') || p.startsWith('/app/reports'),
   },
   {
-    href: '/app/agents',
-    label: 'Agents',
-    icon: Bot,
-    shortcut: 'G A',
-    section: 'engine',
-    match: (p) => p.startsWith('/app/agents'),
-  },
-  {
-    href: '/app/automations',
-    label: 'Automations',
-    icon: CalendarClock,
-    shortcut: 'G O',
-    section: 'engine',
-    match: (p) => p.startsWith('/app/automations'),
-  },
-  {
     href: '/app/billing',
     label: 'Plan & quotas',
     icon: CreditCard,
@@ -165,7 +149,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
     label: 'Analyse',
     icon: BarChart3,
     shortcut: 'G Y',
-    section: 'engine',
+    section: 'diagnose',
     match: (p) => p.startsWith('/app/analyse'),
   },
   {

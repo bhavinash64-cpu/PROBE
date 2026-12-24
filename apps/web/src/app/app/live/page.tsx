@@ -413,7 +413,7 @@ function LiveScanInner() {
     setElapsed(0);
     setStatusMessage(
       paramDeepSoak
-        ? 'Dispatching 30m Hardcore 6-agent swarm (full security, visual depth & soak rounds)...'
+        ? 'Dispatching Deep 6-agent swarm (full security, visual depth & multi-viewport pass)...'
         : 'Dispatching 6-agent swarm with full security & visual depth checks...'
     );
 
@@ -436,7 +436,7 @@ function LiveScanInner() {
               ? { timeoutMs: 1_800_000 }
               : {}),
           aiProvider: paramAiProvider,
-          agentRole: paramDeepSoak ? '30m Hardcore 6-Agent Swarm' : '6-Agent Colored Swarm',
+          agentRole: paramDeepSoak ? 'Deep 6-Agent Swarm' : '6-Agent Colored Swarm',
         }),
       });
       const data = (await res.json()) as { run?: { id: string }; message?: string };

@@ -128,9 +128,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   const viewports = options.viewports ?? DEFAULT_VIEWPORTS;
   const maxActions = options.maxActions ?? 18;
   const maxPages = options.maxPages ?? 3;
-  const isDeepSoak = Boolean(options.deepSoak || maxPages >= 15 || maxActions >= 80);
-  // Up to 30 minutes max for Deep Soak autonomous runs (so even complex SPAs sustain 10–30m cleanly)
-  const timeoutMs = options.timeoutMs ?? (isDeepSoak ? 1_800_000 : 90_000);
+  const isDeepSoak = Boolean(options.deepSoak || maxPages >= 10 || maxActions >= 60);
+  // Bounded up to 5 min max (fast, genuinely productive multi-viewport coverage — never stalls 30m idle)
+  const timeoutMs = Math.min(300_000, options.timeoutMs ?? (isDeepSoak ? 240_000 : 90_000));
   const apiHitCounts = new Map<string, number>();
   const brokenInternalLinks: Array<{ url: string; status: number }> = [];
   let heapStartMb: number | null = null;
@@ -1289,15 +1289,15 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       }
     }
 
-    // Multi-Round Autonomous Soak Stress Loop (runs genuinely up to 30 min in Deep Soak / 30m Hardcore mode)
+    // Compact Multi-Viewport Stress Pass (fast, bounded 3 rounds — zero 30-min idle sleeping)
     if (isDeepSoak && routesQueue.length > 0) {
       let soakRound = 1;
       let routeCursor = 0;
       const soakViewports = viewports.length > 0 ? viewports : [{ name: 'desktop' as const, width: 1440, height: 900 }];
       while (
         !runController.signal.aborted &&
-        Date.now() - startedAt.getTime() < timeoutMs - 20_000 &&
-        soakRound < 90
+        Date.now() - startedAt.getTime() < timeoutMs - 15_000 &&
+        soakRound < 4
       ) {
         soakRound++;
         const vp = soakViewports[soakRound % soakViewports.length]!;
@@ -1372,9 +1372,9 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           ...(frame ? { screenshotBase64: frame } : {}),
         });
 
-        // Cool-down pause between soak rounds (keeps CPU/RAM healthy while staying abort-responsive)
+        // Brief cool-down between viewports while staying abort-responsive
         await new Promise<void>((resolve) => {
-          const t = setTimeout(resolve, 6_000);
+          const t = setTimeout(resolve, 1_200);
           const onAb = () => {
             clearTimeout(t);
             resolve();

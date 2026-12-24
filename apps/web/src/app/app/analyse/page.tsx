@@ -16,7 +16,6 @@ import { trackPointer } from '@/components/probe/fx';
 import {
   ScorecardsAndFindingsGrid,
   ShortcutDock,
-  SwarmRosterRail,
   TelemetryDeck,
 } from '@/components/probe/instrument-elements';
 import '@/lib/probe/desktop-bridge';
@@ -33,18 +32,18 @@ const SWARM_DOT_COLORS = ['#4E5BFF', '#84CC16', '#F59E0B', '#06B6D4', '#F43F5E',
 
 const CAPABILITY_TILES = [
   {
-    href: '/app/agents',
+    href: '/app/new-scan',
     icon: Bot,
     badge: 'Site Brain',
-    title: '6 Specialist Agents',
-    desc: 'Classifies site intent across 10 archetypes and runs safe playbooks sequentially.',
+    title: '6 Specialist Bots',
+    desc: 'Classifies site intent across 10 archetypes and checks links, forms & layout.',
   },
   {
     href: '/app/new-scan',
     icon: Timer,
-    badge: 'Soak Engine',
-    title: '30m Hardcore Mode',
-    desc: 'Multi-round viewport sweeps, scroll passes, JS heap leak & spinner detection.',
+    badge: 'Deep Audit',
+    title: 'Multi-Viewport Pass',
+    desc: 'Sweeps desktop, tablet & mobile scroll states, memory growth & stuck spinners.',
   },
   {
     href: '/app/fixes',
@@ -175,9 +174,6 @@ export default function AnalysePage() {
           findings={findings}
           health={health}
         />
-
-        {/* Real 6-Agent Specialist Swarm Roster Rail */}
-        <SwarmRosterRail />
 
         {/* Real 2-Column Latest Scorecards + Recent Findings Feed */}
         <ScorecardsAndFindingsGrid runs={runs} findings={findings} />
