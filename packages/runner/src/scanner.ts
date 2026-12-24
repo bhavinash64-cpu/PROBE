@@ -268,15 +268,27 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     emit('connecting', `Launching headless Chromium for ${validation.hostname}`, 6);
     browser = await chromium.launch({
       headless: true,
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      args: [
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-extensions',
+        '--disable-sync',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-background-networking',
+        '--disable-client-side-phishing-detection',
+        '--mute-audio',
+      ],
     });
 
     const context = await browser.newContext({
       viewport: { width: viewports[0]?.width ?? 1440, height: viewports[0]?.height ?? 900 },
       userAgent: USER_AGENT,
       ignoreHTTPSErrors: mode !== 'safe_cloud',
+      permissions: [],
       ...(options.storageStatePath && mode !== 'safe_cloud' ? { storageState: options.storageStatePath } : {}),
     });
+    await context.clearPermissions().catch(() => {});
     context.setDefaultTimeout(ACTION_TIMEOUT_MS);
     await context.addInitScript(() => {
       let maxDelta = 0;

@@ -73,6 +73,16 @@ export function newId(prefix: string): string {
 export function checkRateLimit(key: string, maxRequests = 30, windowMs = 60_000): boolean {
   const mem = getMem();
   const now = Date.now();
+  // Prune stale buckets periodically so attackers cannot exhaust memory with unique keys
+  if (mem.rateHits.size > 2_500) {
+    for (const [k, list] of mem.rateHits.entries()) {
+      const fresh = list.filter((ts) => now - ts < windowMs);
+      if (fresh.length === 0) mem.rateHits.delete(k);
+      else mem.rateHits.set(k, fresh);
+      if (mem.rateHits.size <= 1_800) break;
+    }
+    if (mem.rateHits.size > 2_500) mem.rateHits.clear();
+  }
   const hits = (mem.rateHits.get(key) ?? []).filter((ts) => now - ts < windowMs);
   if (hits.length >= maxRequests) {
     mem.rateHits.set(key, hits);

@@ -690,3 +690,15 @@
 - **Line-by-Line Inch-by-Inch `@probe/reviewer` (`packages/reviewer/src/types.ts`, `ast-analyzer.ts`):** Raised per-file rule caps to `30`, raised file limits (`1,000` local / `400` GitHub), added `.sql`/`.yml`/`.yaml`/`.sh` security scanning (GitHub Actions script injection, `curl | sh`, unbounded SQL `DELETE`), expanded literal secret patterns (JWTs, Stripe webhook/restricted keys, generic secret assignments), and added timing-unsafe comparisons (`===` vs `timingSafeEqual`), unsafe Electron flags, `spawn({ shell: true })`, `Array.forEach(async)`, synchronous infinite `while(true)`, unreachable statements after `return`/`throw`, and chained `!` non-null assertions.
 - **Rebuilt & Verified:** `@probe/schemas`, `@probe/reviewer`, `@probe/runner`, `@probe/worker`, `@probe/cli`, `tsc --noEmit`, `@probe/web` (`31/31` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`93,007,758` bytes, `24-12-2026 19:10:14`), plus live `/api/code-review` monorepo relative-path resolution fix.
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, multi-workspace build, Next.js production build, and `electron-builder` packaging.
+
+### Complete API Route, Runner & Header Lockdown ("Unhackable" Pass) (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Strict Resource ID Allowlist (`apps/web/src/lib/server/request-security.ts`):** Added `isValidResourceId()` (`^[A-Za-z0-9_-]{3,80}$`) across every dynamic endpoint (`runs/[id]`, `cancel`, `retry`, `events`, `report`, `compare`, `projects/[id]/runs`).
+- **Rate-Limiter DoS Guard & Endpoint Locks (`store.ts`, `runs/[id]/retry`, `cancel`, `events`, `compare`, `projects`, `cli/session`):**
+  - Added bounded eviction on `mem.rateHits` (`> 2,500` buckets) to stop unique-key memory exhaustion.
+  - Added DNS-rebinding SSRF check (`resolveAndValidateTargetUrl`) on `POST /api/runs/[id]/retry` and `POST /api/projects`.
+  - Upgraded `/api/cli/session` pairing entropy to 32-bit (`PROBE-XXXXXXXX` = 4.29B combinations), rate-limited `GET /api/cli/session`, and capped session map at `500` entries.
+- **Chromium Isolation & Strict Response Headers (`packages/runner/src/scanner.ts`, `apps/web/next.config.ts`):**
+  - Added Chromium hardening flags (`--disable-extensions`, `--disable-sync`, `--disable-background-networking`, `--mute-audio`, empty `permissions: []`).
+  - Added `Cross-Origin-Resource-Policy: same-site`, `X-Permitted-Cross-Domain-Policies: none`, `Origin-Agent-Cluster: ?1`, and CSP `frame-src 'none'`.
+- **Verified Zero Top-Right Settings Icon:** Confirmed no topbar header anywhere renders the Settings gear icon (accessible cleanly via bottom-left menu and `Ctrl+K`).
+- **Rebuilt & Verified:** `@probe/runner`, `@probe/worker`, `@probe/cli`, `tsc --noEmit`, `@probe/web` (`31/31` routes), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`93,007,946` bytes, `24-12-2026 19:18:35`).

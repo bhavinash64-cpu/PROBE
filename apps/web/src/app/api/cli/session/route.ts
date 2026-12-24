@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -22,24 +23,35 @@ function getSessions(): Map<string, PairingSession> {
   for (const [k, v] of g.__probeCliSessions.entries()) {
     if (v.expiresAt < now) g.__probeCliSessions.delete(k);
   }
+  // Cap active in-memory pairing sessions to prevent heap DoS
+  if (g.__probeCliSessions.size > 500) {
+    const excess = g.__probeCliSessions.size - 400;
+    let removed = 0;
+    for (const k of g.__probeCliSessions.keys()) {
+      g.__probeCliSessions.delete(k);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
   return g.__probeCliSessions;
 }
 
 export async function POST(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  if (!checkRateLimit(`cli_session:${clientIp}`, 30, 60_000)) {
+  const clientIp = getTrustedClientIp(req);
+  if (!checkRateLimit(`cli_session:${clientIp}`, 20, 60_000)) {
     return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many pairing requests.' }, { status: 429 });
   }
 
   let body: { action?: string; code?: string; deviceName?: string; machineName?: string } = {};
-  try {
-    body = (await req.json()) as { action?: string; code?: string; deviceName?: string; machineName?: string };
-  } catch {
-    body = {};
+  const jsonRes = await readJsonWithLimit(req, 8_192);
+  if (jsonRes.ok && jsonRes.data && typeof jsonRes.data === 'object') {
+    body = jsonRes.data as typeof body;
+  } else if (!jsonRes.ok && jsonRes.status === 413) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: 413 });
   }
 
   const sessions = getSessions();
-  if (body.action === 'approve' && body.code) {
+  if (body.action === 'approve' && typeof body.code === 'string' && body.code.trim()) {
     const code = body.code.toUpperCase().trim();
     const session = sessions.get(code);
     if (!session) {
@@ -50,10 +62,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ session });
   }
 
-  const raw = crypto.randomBytes(2).toString('hex').toUpperCase();
+  // 8-hex-char cryptographic entropy (4.29B combinations) prevents code brute force
+  const raw = crypto.randomBytes(4).toString('hex').toUpperCase();
   const code = `PROBE-${raw}`;
   const now = Date.now();
-  const resolvedDeviceName = (body.deviceName ?? body.machineName)?.slice(0, 60);
+  const resolvedDeviceName =
+    typeof (body.deviceName ?? body.machineName) === 'string'
+      ? (body.deviceName ?? body.machineName)!.slice(0, 60)
+      : undefined;
   const session: PairingSession = {
     code,
     status: 'pending',
@@ -66,9 +82,14 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const clientIp = getTrustedClientIp(req);
+  if (!checkRateLimit(`cli_session_get:${clientIp}`, 15, 60_000)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many code lookups.' }, { status: 429 });
+  }
+
   const code = req.nextUrl.searchParams.get('code')?.toUpperCase().trim() ?? '';
-  if (!code) {
-    return NextResponse.json({ error: 'VALIDATION_ERROR', message: 'Query parameter code is required.' }, { status: 400 });
+  if (!/^PROBE-[A-F0-9]{4,12}$/.test(code)) {
+    return NextResponse.json({ error: 'VALIDATION_ERROR', message: 'Provide a valid PROBE pairing code.' }, { status: 400 });
   }
   const session = getSessions().get(code);
   if (!session) {

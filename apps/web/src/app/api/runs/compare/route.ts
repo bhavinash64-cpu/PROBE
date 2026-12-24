@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { compareAuditReports } from '@probe/scoring';
-import { getRun } from '@/lib/server/store';
+import { getTrustedClientIp, isValidResourceId } from '@/lib/server/request-security';
+import { checkRateLimit, getRun } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
+  const clientIp = getTrustedClientIp(req);
+  if (!checkRateLimit(`compare:${clientIp}`, 40, 60_000)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many compare requests.' }, { status: 429 });
+  }
+
   const beforeId = req.nextUrl.searchParams.get('before')?.trim() ?? '';
   const afterId = req.nextUrl.searchParams.get('after')?.trim() ?? '';
-  if (!beforeId || !afterId) {
+  if (!beforeId || !afterId || !isValidResourceId(beforeId) || !isValidResourceId(afterId)) {
     return NextResponse.json(
-      { error: 'VALIDATION_ERROR', message: 'Provide both before and after run IDs.' },
+      { error: 'VALIDATION_ERROR', message: 'Provide valid before and after run IDs.' },
       { status: 400 }
     );
   }

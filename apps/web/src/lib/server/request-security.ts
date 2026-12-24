@@ -62,3 +62,8 @@ export async function readJsonWithLimit(
     return { ok: false, status: 400, error: 'INVALID_JSON', message: 'Invalid JSON request body.' };
   }
 }
+
+/** Strict allowlist for dynamic URL path / query resource IDs (prevents SQL/path surprises). */
+export function isValidResourceId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{3,80}$/.test(id);
+}
