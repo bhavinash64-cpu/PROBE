@@ -2,7 +2,7 @@ import type { Severity } from '@probe/schemas';
 
 export type CodeReviewCategory = 'security' | 'reliability' | 'accessibility' | 'maintainability';
 
-export type SourceReviewMode = 'local' | 'github_tarball' | 'github_blob' | 'github_pr' | 'snippet';
+export type SourceReviewMode = 'local' | 'github_tarball' | 'github_blob' | 'github_pr' | 'snippet' | 'web_folder';
 
 export interface CodeReviewFinding {
   id: string;
@@ -135,7 +135,31 @@ export const CODE_EXT = new Set([
   '.mts',
   '.cts',
   '.py',
+  '.go',
+  '.rs',
+  '.java',
+  '.kt',
+  '.php',
+  '.rb',
+  '.cs',
+  '.cpp',
+  '.cc',
+  '.c',
+  '.h',
+  '.hpp',
+  '.dart',
+  '.swift',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.prisma',
+  '.graphql',
+  '.gql',
+  '.json',
   '.css',
+  '.scss',
+  '.sass',
+  '.less',
   '.html',
   '.sql',
   '.yml',
@@ -146,6 +170,8 @@ export const CODE_EXT = new Set([
 export const MAX_LOCAL_FILES = 1000;
 export const MAX_GITHUB_FILES = 400;
 export const MAX_FILE_BYTES = 450_000;
+export const MAX_WEB_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB web folder upload cap
+export const ARCHIVE_EXT_RE = /\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$/i;
 
 export function isSensitiveFilename(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, '/');

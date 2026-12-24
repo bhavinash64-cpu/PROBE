@@ -8,6 +8,7 @@ import { trackPointer } from "@/components/probe/fx";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SEVERITY_LABEL } from "@/lib/probe/constants";
+import { copyTextReliable } from "@/lib/probe/clipboard";
 import { scoreTone, type Tone } from "@/lib/probe/format";
 import type { FindingKind, ScanStatus, Severity } from "@/lib/probe/types";
 import { cn } from "@/lib/utils";
@@ -175,11 +176,11 @@ export function DemoBadge({ className }: { className?: string }) {
 export function CopyButton({ value, label = "Copy", className, variant = "ghost" }: { value: string; label?: string; className?: string; variant?: "ghost" | "outline" | "default" }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextReliable(value);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch {
+    } else {
       toast.error("Couldn't copy. Select the text and copy it manually.");
     }
   };

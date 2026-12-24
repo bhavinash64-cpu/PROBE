@@ -719,12 +719,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                           <button
                             type="button"
                             aria-label={`Actions for ${host}`}
-                            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-45 transition-opacity hover:bg-secondary hover:text-foreground hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-55 transition-all hover:bg-secondary hover:text-foreground hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:bg-secondary data-[state=open]:text-foreground data-[state=open]:opacity-100"
                           >
                             <MoreHorizontal className="size-3.5" />
                           </button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44 rounded-xl p-1">
+                        <DropdownMenuContent side="right" align="start" sideOffset={8} collisionPadding={12} className="w-44 rounded-xl p-1 shadow-lift">
                           <DropdownMenuItem onSelect={() => togglePin(r.targetUrl, host)} className="rounded-lg text-xs">
                             <Pin className={cn('size-3.5', alreadyPinned && 'text-primary')} />
                             <span>{alreadyPinned ? 'Unpin target' : 'Pin target'}</span>

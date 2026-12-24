@@ -324,19 +324,28 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
     }
   }
 
-  // Non-JS/TS files (HTML, SQL, YAML, Shell, CSS, Python) get line-by-line deep security checks
+  // Non-JS/TS files (HTML, Vue, Svelte, Python, PHP, Go, Java, SQL, YAML, Shell, JSON) get line-by-line deep security checks
   if (!isSourceJsTs) {
     const lowerNorm = norm.toLowerCase();
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i] ?? '';
       const ln = i + 1;
-      if (lowerNorm.endsWith('.html')) {
+      if (lowerNorm.endsWith('.html') || lowerNorm.endsWith('.vue') || lowerNorm.endsWith('.svelte') || lowerNorm.endsWith('.astro')) {
         if (/<img\s+(?![^>]*\balt=)[^>]*>/i.test(raw)) {
           push('a11y-img-alt', 'accessibility', 'warning', ln, 'Image element missing alt attribute', '<img> lacks an alt attribute for screen readers.', 'Add meaningful alt text or alt="" for decorative images.', 0.95);
         }
         if (/<script[^>]*\bsrc=["']http:\/\//i.test(raw)) {
           push('sec-mixed-content', 'security', 'warning', ln, 'Insecure HTTP script include', 'Loading scripts over plain HTTP exposes visitors to MITM injection.', 'Switch to HTTPS.', 0.96);
         }
+        if (/\bv-html\s*=|\{@html\b/.test(raw)) {
+          push('sec-template-raw-html', 'security', 'critical', ln, 'Raw HTML template injection directive', 'Using `v-html` or `{@html}` renders unescaped HTML and creates XSS vectors if input is untrusted.', 'Sanitize HTML with DOMPurify or bind text safely.', 0.92);
+        }
+      }
+      if (lowerNorm.endsWith('.py') && (/\bshell\s*=\s*True\b/.test(raw) || /\b(?:eval|exec)\s*\(/.test(raw) || /\bpickle\.loads?\s*\(/.test(raw))) {
+        push('sec-python-unsafe-exec', 'security', 'critical', ln, 'Unsafe Python execution or deserialization', 'Using `eval()`, `exec()`, `pickle.load()`, or `subprocess(..., shell=True)` allows code/command injection.', 'Use `ast.literal_eval`, `json.loads`, or argument arrays with `shell=False`.', 0.94);
+      }
+      if (lowerNorm.endsWith('.php') && /\$(?:_GET|_POST|_REQUEST|_COOKIE)\b.*\b(?:echo|mysqli_query|mysql_query|exec|shell_exec|system)\b|\b(?:eval|shell_exec|system)\s*\(\s*\$/.test(raw)) {
+        push('sec-php-injection', 'security', 'critical', ln, 'Unsanitized PHP input in dangerous sink', 'Passing request superglobals into SQL/shell/output functions risks SQLi, RCE, or XSS.', 'Use PDO prepared statements, `htmlspecialchars()`, and avoid dynamic shell calls.', 0.93);
       }
       if (lowerNorm.endsWith('.sh') && /\bcurl\b[^|]*\|\s*(?:ba)?sh\b/i.test(raw)) {
         push('sec-pipe-to-shell', 'security', 'critical', ln, 'Remote script piped directly into shell (curl | sh)', 'Executing remote scripts without checksum/signature verification enables trivial supply-chain RCE.', 'Download, verify SHA-256 checksum, then execute.', 0.96);

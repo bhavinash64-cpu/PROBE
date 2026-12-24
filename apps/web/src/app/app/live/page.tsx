@@ -58,6 +58,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { formatDuration, stripScheme } from '@/lib/probe/format';
 import { usePreferences } from '@/lib/probe/preferences';
 import { validateScanUrl } from '@/lib/probe/url';
@@ -447,6 +448,19 @@ function LiveScanInner() {
         return;
       }
       setRunId(data.run.id);
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          `/app/live?runId=${encodeURIComponent(data.run.id)}&url=${encodeURIComponent(urlToScan)}`
+        );
+        window.sessionStorage.setItem(
+          'probe_active_live_run_v1',
+          JSON.stringify({ runId: data.run.id, url: urlToScan, ts: Date.now() })
+        );
+      } catch {
+        // ignore history/session storage errors
+      }
       connectStream(data.run.id);
     } catch {
       setStatus('failed');
@@ -476,7 +490,69 @@ function LiveScanInner() {
 
     if (validated.ok) {
       launchedRef.current = true;
-      void launchSixAgentSwarm(validated.url);
+      // Check if an active scan is already running for this exact URL so returning to Live never spawns a duplicate scan
+      (async () => {
+        try {
+          const cachedRaw = window.sessionStorage.getItem('probe_active_live_run_v1');
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as { runId?: string; url?: string; ts?: number };
+            if (
+              cached.runId &&
+              cached.url === validated.url &&
+              typeof cached.ts === 'number' &&
+              Date.now() - cached.ts < 12 * 60_000
+            ) {
+              const checkRes = await fetch(`/api/runs/${encodeURIComponent(cached.runId)}`).catch(() => null);
+              if (checkRes?.ok) {
+                const payload = (await checkRes.json()) as {
+                  run?: { id: string; targetUrl: string; status: RunStatus };
+                };
+                if (payload.run && (payload.run.status === 'running' || payload.run.status === 'queued')) {
+                  setRunId(payload.run.id);
+                  setTargetUrl(payload.run.targetUrl);
+                  setCurrentUrl(payload.run.targetUrl);
+                  setStatus(payload.run.status);
+                  window.history.replaceState(
+                    null,
+                    '',
+                    `/app/live?runId=${encodeURIComponent(payload.run.id)}&url=${encodeURIComponent(payload.run.targetUrl)}`
+                  );
+                  connectStream(payload.run.id);
+                  return;
+                }
+              }
+            }
+          }
+          const runsRes = await fetch('/api/runs').catch(() => null);
+          if (runsRes?.ok) {
+            const listData = (await runsRes.json()) as {
+              runs?: Array<{ id: string; targetUrl: string; status: RunStatus }>;
+            };
+            const activeMatch = (listData.runs ?? []).find(
+              (r) =>
+                (r.status === 'running' || r.status === 'queued') &&
+                stripScheme(r.targetUrl).replace(/\/$/, '').toLowerCase() ===
+                  stripScheme(validated.url).replace(/\/$/, '').toLowerCase()
+            );
+            if (activeMatch) {
+              setRunId(activeMatch.id);
+              setTargetUrl(activeMatch.targetUrl);
+              setCurrentUrl(activeMatch.targetUrl);
+              setStatus(activeMatch.status);
+              window.history.replaceState(
+                null,
+                '',
+                `/app/live?runId=${encodeURIComponent(activeMatch.id)}&url=${encodeURIComponent(activeMatch.targetUrl)}`
+              );
+              connectStream(activeMatch.id);
+              return;
+            }
+          }
+        } catch {
+          // fall through cleanly to new launch
+        }
+        void launchSixAgentSwarm(validated.url);
+      })();
     }
 
     return () => closeStream();
@@ -583,7 +659,7 @@ function LiveScanInner() {
     [warRoom, warRoomFilter]
   );
 
-  function copySwarmSummary() {
+  async function copySwarmSummary() {
     if (allFindings.length === 0) {
       toast.info('No findings captured yet.');
       return;
@@ -597,8 +673,9 @@ function LiveScanInner() {
       '',
       'Fix the root causes cleanly without breaking existing behavior, then verify with a re-scan.',
     ];
-    void navigator.clipboard.writeText(lines.join('\n'));
-    toast.success(`Copied ${allFindings.length} finding(s) as a fix brief`);
+    const ok = await copyTextReliable(lines.join('\n'));
+    if (ok) toast.success(`Copied ${allFindings.length} finding(s) as a fix brief`);
+    else toast.error('Clipboard copy blocked');
   }
 
   const dims = VP_DIMS[displayViewport];
@@ -791,15 +868,32 @@ function LiveScanInner() {
             </AlertDialog>
           )}
 
-          {status === 'completed' && runId && (
+          {(status === 'completed' || ((status === 'failed' || status === 'blocked' || status === 'cancelled') && (counts.pagesVisited > 0 || allFindings.length > 0))) && runId && (
             <Button asChild className="h-8 px-3 bg-primary text-xs text-primary-foreground shrink-0">
               <Link href={`/app/reports/${encodeURIComponent(runId)}`}>
-                Open Report <ArrowRight className="size-3.5" />
+                {status === 'completed' ? 'Open Report' : 'View Partial Report'} <ArrowRight className="size-3.5" />
               </Link>
             </Button>
           )}
         </div>
       </div>
+
+      {errorText && (
+        <div
+          role="alert"
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium',
+            status === 'blocked'
+              ? 'border-warning/40 bg-warning/10 text-warning'
+              : 'border-destructive/40 bg-destructive/10 text-destructive'
+          )}
+        >
+          <span>
+            {errorText}
+            {counts.pagesVisited > 0 ? ` — Tested ${counts.pagesVisited} route(s), ${counts.actionsRun} action(s), caught ${allFindings.length} finding(s).` : ''}
+          </span>
+        </div>
+      )}
 
       {/* Main Draggable Resizable Split Workstation */}
       <div
@@ -998,7 +1092,7 @@ function LiveScanInner() {
                                 type="button"
                                 size="sm"
                                 className="h-7 flex-1 text-[11px] bg-primary text-primary-foreground"
-                                onClick={() => {
+                                onClick={async () => {
                                   const prompt = [
                                     `Fix this verified issue found by Probe on ${displayUrl}:`,
                                     `- Severity: ${pt.severity.toUpperCase()}`,
@@ -1009,8 +1103,9 @@ function LiveScanInner() {
                                   ]
                                     .filter(Boolean)
                                     .join('\n');
-                                  void navigator.clipboard.writeText(prompt);
-                                  toast.success('Copied targeted Fix Prompt');
+                                  const ok = await copyTextReliable(prompt);
+                                  if (ok) toast.success('Copied targeted Fix Prompt');
+                                  else toast.error('Clipboard copy blocked');
                                 }}
                               >
                                 <ClipboardCopy className="size-3" /> Copy Fix Prompt

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import { useVaultState } from '@/lib/probe/vault';
 import { cn } from '@/lib/utils';
@@ -163,7 +164,7 @@ export default function FixesInboxPage() {
       .sort((a, b) => SEV_ORDER[a.issue.severity] - SEV_ORDER[b.issue.severity]);
   }, [visibleFindingsPool, resolvedKeys, showResolved, sevFilter, catFilter, query]);
 
-  function copyBatchPrompt() {
+  async function copyBatchPrompt() {
     if (visible.length === 0) return;
     const lines = [
       `Fix these ${Math.min(visible.length, 15)} prioritized issues discovered by Probe:`,
@@ -176,8 +177,9 @@ export default function FixesInboxPage() {
       ]),
       'Preserve existing tests and types, then re-run Probe to verify.',
     ];
-    void navigator.clipboard.writeText(lines.join('\n'));
-    toast.success(`Copied fix prompt for ${Math.min(visible.length, 15)} issue(s)`);
+    const ok = await copyTextReliable(lines.join('\n'));
+    if (ok) toast.success(`Copied fix prompt for ${Math.min(visible.length, 15)} issue(s)`);
+    else toast.error('Clipboard copy blocked');
   }
 
   return (
@@ -395,9 +397,10 @@ export default function FixesInboxPage() {
                 <div className="flex shrink-0 items-center gap-2 pl-8 sm:pl-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(buildFixPrompt(item));
-                      toast.success('Copied fix prompt');
+                    onClick={async () => {
+                      const ok = await copyTextReliable(buildFixPrompt(item));
+                      if (ok) toast.success('Copied fix prompt');
+                      else toast.error('Clipboard copy blocked');
                     }}
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground hover:bg-secondary"
                   >

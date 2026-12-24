@@ -32,6 +32,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { formatDateTime, formatDuration, stripScheme } from '@/lib/probe/format';
 import {
   useWorkspaceInvalidate,
@@ -486,10 +487,11 @@ function HistoryInner() {
                         </ContextMenuItem>
                       )}
                       <ContextMenuItem
-                        onSelect={() => {
+                        onSelect={async () => {
                           const shareUrl = `${window.location.origin}/r/${encodeURIComponent(r.id)}`;
-                          void navigator.clipboard.writeText(shareUrl);
-                          toast.success('Copied shareable scorecard URL');
+                          const ok = await copyTextReliable(shareUrl);
+                          if (ok) toast.success('Copied shareable scorecard URL');
+                          else toast.error('Copy failed');
                         }}
                       >
                         <Copy className="mr-2 size-3.5" /> Copy Share Link

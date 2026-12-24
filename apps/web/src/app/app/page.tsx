@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -14,6 +14,7 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -23,6 +24,10 @@ import { ProbeMark } from '@/components/probe/logo';
 import { ScoreRing } from '@/components/probe/primitives';
 import { TargetBay } from '@/components/probe/target-bay';
 import '@/lib/probe/desktop-bridge';
+import {
+  prepareFolderUpload,
+  type PreparedFolderUpload,
+} from '@/lib/probe/folder-upload';
 import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import { useVaultState } from '@/lib/probe/vault';
@@ -63,6 +68,8 @@ function HomeCanvasInner() {
   const [codeValue, setCodeValue] = useState('');
   const [aiEngine, setAiEngine] = useState<'auto' | 'nvidia' | 'openrouter'>('auto');
   const [isDesktop, setIsDesktop] = useState(false);
+  const [uploadedFolder, setUploadedFolder] = useState<PreparedFolderUpload | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setIsDesktop(Boolean(typeof window !== 'undefined' && window.probeDesktop?.isDesktop));
@@ -99,6 +106,7 @@ function HomeCanvasInner() {
     if (typeof window !== 'undefined' && window.probeDesktop?.isDesktop) {
       const picked = await window.probeDesktop.pickFolder();
       if (picked) {
+        setUploadedFolder(null);
         setCodeValue(picked);
         setCodeTab('folder');
         toast.success(`Selected ${picked}`);
@@ -106,16 +114,59 @@ function HomeCanvasInner() {
       return;
     }
     setCodeTab('folder');
-    toast.info('Type a local path (e.g. . or apps/web/src), or open Probe Desktop to browse folders.');
+    folderInputRef.current?.click();
+  }
+
+  async function handleBrowserFolderSelected(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const prepared = await prepareFolderUpload(fileList);
+    if (!prepared.ok) {
+      toast.error(prepared.error);
+      return;
+    }
+    setUploadedFolder(prepared);
+    setCodeValue(`${prepared.targetName} (${prepared.files.length} files)`);
+    setCodeTab('folder');
+    toast.success(
+      `Loaded ${prepared.files.length} source files (${(prepared.totalBytes / 1024 / 1024).toFixed(2)} MB / 15 MB max)`
+    );
   }
 
   function handleCodeSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = codeValue.trim();
+    if (codeTab === 'folder' && uploadedFolder) {
+      (window as unknown as { __probePendingFolderUpload?: PreparedFolderUpload }).__probePendingFolderUpload =
+        uploadedFolder;
+      try {
+        window.sessionStorage.setItem(
+          DRAFT_KEY,
+          JSON.stringify({ mode: 'files', aiProvider: aiEngine, autoRun: true })
+        );
+      } catch {
+        // ignore
+      }
+      router.push('/app/code-review');
+      return;
+    }
+    if (codeTab === 'folder' && !isDesktop && !trimmed) {
+      folderInputRef.current?.click();
+      return;
+    }
     try {
+      const ghUrl =
+        codeTab === 'github'
+          ? trimmed.startsWith('http')
+            ? trimmed
+            : trimmed.startsWith('github.com/')
+              ? `https://${trimmed}`
+              : /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(trimmed)
+                ? `https://github.com/${trimmed}`
+                : trimmed
+          : trimmed;
       const draft =
         codeTab === 'github'
-          ? { mode: 'github', repoUrl: trimmed, aiProvider: aiEngine, autoRun: true }
+          ? { mode: 'github', repoUrl: ghUrl, aiProvider: aiEngine, autoRun: true }
           : codeTab === 'snippet'
             ? { mode: 'snippet', code: trimmed, aiProvider: aiEngine, autoRun: true }
             : { mode: 'directory', dirPath: trimmed || '.', aiProvider: aiEngine, autoRun: true };
@@ -205,25 +256,60 @@ function HomeCanvasInner() {
                 ) : (
                   <div className="flex items-center gap-2">
                     <input
+                      ref={(el) => {
+                        folderInputRef.current = el;
+                        if (el) {
+                          el.setAttribute('webkitdirectory', '');
+                          el.setAttribute('directory', '');
+                        }
+                      }}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleBrowserFolderSelected(e.target.files);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                    <input
                       type="text"
                       value={codeValue}
-                      onChange={(e) => setCodeValue(e.target.value)}
+                      readOnly={Boolean(uploadedFolder)}
+                      onChange={(e) => {
+                        setUploadedFolder(null);
+                        setCodeValue(e.target.value);
+                      }}
                       spellCheck={false}
                       placeholder={
                         codeTab === 'github'
-                          ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
-                          : 'Local path (e.g. . or apps/web/src)'
+                          ? 'https://github.com/owner/repo or owner/repo...'
+                          : isDesktop
+                            ? 'Local folder path (or click Browse / +)...'
+                            : 'Click Browse / + to upload folder (max 15 MB, no zips)...'
                       }
                       aria-label="Code review target"
                       className="h-10 min-w-0 flex-1 bg-transparent px-1 font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
                     />
-                    {codeTab === 'folder' && isDesktop && (
+                    {uploadedFolder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadedFolder(null);
+                          setCodeValue('');
+                        }}
+                        aria-label="Clear uploaded folder"
+                        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                    {codeTab === 'folder' && (
                       <button
                         type="button"
                         onClick={() => void handlePickFolder()}
                         className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong/75 bg-secondary px-2.5 text-[11.5px] font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors"
                       >
-                        <FolderOpen className="size-3.5" /> Browse
+                        <FolderOpen className="size-3.5" /> {isDesktop ? 'Browse' : 'Upload Folder'}
                       </button>
                     )}
                   </div>

@@ -26,10 +26,21 @@ export interface ParsedGitHubTarget {
   rawTail?: string[];
 }
 
+export function normalizeGitHubRepoInput(rawUrl: string): string {
+  const s = rawUrl.trim();
+  if (!s) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^github\.com\//i.test(s)) return `https://${s}`;
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/.*)?$/.test(s)) {
+    return `https://github.com/${s}`;
+  }
+  return s;
+}
+
 export function parseGitHubUrl(rawUrl: string): ParsedGitHubTarget | null {
   let u: URL;
   try {
-    u = new URL(rawUrl.trim());
+    u = new URL(normalizeGitHubRepoInput(rawUrl));
   } catch {
     return null;
   }

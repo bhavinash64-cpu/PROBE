@@ -15,14 +15,17 @@ import {
 import {
   extractSourceFilesFromTarGz,
   fetchGitHubTargetFiles,
+  normalizeGitHubRepoInput,
   parseGitHubUrl,
   type ParsedGitHubTarget,
 } from './github.js';
 import {
+  ARCHIVE_EXT_RE,
   CODE_EXT,
   IGNORE_DIRS,
   MAX_FILE_BYTES,
   MAX_LOCAL_FILES,
+  MAX_WEB_UPLOAD_BYTES,
   isSensitiveFilename,
   isTestOrGeneratedFile,
   makeFixPrompt,
@@ -48,7 +51,18 @@ export type {
 } from './types.js';
 
 export type { ParsedGitHubTarget };
-export { extractSourceFilesFromTarGz, parseGitHubUrl };
+export {
+  ARCHIVE_EXT_RE,
+  CODE_EXT,
+  IGNORE_DIRS,
+  MAX_FILE_BYTES,
+  MAX_WEB_UPLOAD_BYTES,
+  extractSourceFilesFromTarGz,
+  isSensitiveFilename,
+  isTestOrGeneratedFile,
+  normalizeGitHubRepoInput,
+  parseGitHubUrl,
+};
 
 const AiFindingSchema = z.object({
   title: z.string().min(1),
@@ -429,6 +443,45 @@ function finalizeReport(params: {
     { category: 'maintainability', label: 'Maintainability', weight: 0.15 },
   ];
 
+  if (params.filesScanned === 0) {
+    const emptyMsg = `No scannable source files found in "${params.targetName}" (${params.coverage.totalFilesSeen} total entries seen: ${params.coverage.skippedBinaryOrVendorFiles} excluded/binary/unsupported, ${params.coverage.skippedLargeFiles} >450KB, ${params.coverage.skippedSensitiveFiles} secret files). Select a folder containing source code files.`;
+    const emptyFinding: CodeReviewFinding = {
+      id: `cr_empty_${crypto.createHash('sha1').update(params.targetName).digest('hex').slice(0, 8)}`,
+      ruleId: 'rev-no-scannable-files',
+      category: 'reliability',
+      severity: 'warning',
+      title: 'Zero scannable source files found in target',
+      description: emptyMsg,
+      filePath: params.targetName,
+      line: 1,
+      snippet: `${params.coverage.totalFilesSeen} total entries seen, 0 matching source files`,
+      confidence: 1,
+      source: 'static',
+      suggestedFix: 'Select your repository root or src/ folder directly (do not upload empty directories or .zip archives).',
+      copyFixPrompt: emptyMsg,
+    };
+    return {
+      id: `rev_${crypto.randomBytes(6).toString('hex')}`,
+      targetName: params.targetName,
+      reviewedAt: new Date().toISOString(),
+      durationMs: Date.now() - params.startedAt,
+      filesScanned: 0,
+      linesScanned: 0,
+      overallScore: 0,
+      categoryScores: weights.map((w) => ({ ...w, score: 0 })),
+      summary: emptyMsg,
+      roastSummary: emptyMsg,
+      coverage: params.coverage,
+      complexity: aggregateComplexity(params.statsList),
+      hotspots: [],
+      circularDependencies: [],
+      duplicateBlocks: [],
+      aiProviderUsed: 'skipped',
+      aiTokens: 0,
+      findings: [emptyFinding],
+    };
+  }
+
   const categoryScores = weights.map((w) => {
     const items = params.findings.filter((f) => f.category === w.category);
     let score = 100;
@@ -642,6 +695,76 @@ export async function reviewGitHubTarget(params: {
     startedAt,
     files: fetched.files,
     coverage: fetched.coverage,
+    options: params.options,
+  });
+}
+
+export async function reviewUploadedFiles(params: {
+  targetName: string;
+  files: Array<{ relPath: string; content: string }>;
+  totalFilesSeen?: number;
+  skippedBinaryOrVendorFiles?: number;
+  skippedSensitiveFiles?: number;
+  skippedLargeFiles?: number;
+  truncated?: boolean;
+  options?: ReviewOptions;
+}): Promise<CodeReviewReport> {
+  const startedAt = Date.now();
+  const limit = Math.min(params.options?.maxFiles ?? MAX_LOCAL_FILES, MAX_LOCAL_FILES);
+  const collected: CollectedSourceFile[] = [];
+  let totalSeen = params.totalFilesSeen ?? params.files.length;
+  let skippedSensitive = params.skippedSensitiveFiles ?? 0;
+  let skippedVendor = params.skippedBinaryOrVendorFiles ?? 0;
+  let skippedLarge = params.skippedLargeFiles ?? 0;
+  let truncated = Boolean(params.truncated);
+
+  for (const item of params.files) {
+    if (collected.length >= limit) {
+      truncated = true;
+      break;
+    }
+    const normRel = item.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normRel) continue;
+    const segments = normRel.split('/');
+    if (segments.some((s) => IGNORE_DIRS.has(s))) {
+      skippedVendor++;
+      continue;
+    }
+    if (isSensitiveFilename(normRel)) {
+      skippedSensitive++;
+      continue;
+    }
+    if (isTestOrGeneratedFile(normRel) || !CODE_EXT.has(path.extname(normRel).toLowerCase())) {
+      skippedVendor++;
+      continue;
+    }
+    if (Buffer.byteLength(item.content, 'utf8') > MAX_FILE_BYTES) {
+      skippedLarge++;
+      continue;
+    }
+    if (item.content.length > 0) {
+      collected.push({
+        relPath: normRel,
+        content: item.content,
+        lines: item.content.split(/\r?\n/).length,
+      });
+    }
+  }
+  totalSeen = Math.max(totalSeen, collected.length + skippedSensitive + skippedVendor + skippedLarge);
+
+  return analyzeCollectedFiles({
+    targetName: params.targetName || 'uploaded-folder',
+    startedAt,
+    files: collected,
+    coverage: {
+      sourceMode: 'web_folder',
+      totalFilesSeen: totalSeen,
+      filesScanned: collected.length,
+      skippedLargeFiles: skippedLarge,
+      skippedSensitiveFiles: skippedSensitive,
+      skippedBinaryOrVendorFiles: skippedVendor,
+      truncated,
+    },
     options: params.options,
   });
 }

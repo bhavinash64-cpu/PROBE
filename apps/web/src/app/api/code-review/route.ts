@@ -2,7 +2,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { parseGitHubUrl, reviewCodeSnippet, reviewGitHubTarget, reviewSourceDirectory } from '@probe/reviewer';
+import {
+  ARCHIVE_EXT_RE,
+  MAX_WEB_UPLOAD_BYTES,
+  normalizeGitHubRepoInput,
+  parseGitHubUrl,
+  reviewCodeSnippet,
+  reviewGitHubTarget,
+  reviewSourceDirectory,
+  reviewUploadedFiles,
+} from '@probe/reviewer';
 import { consumeDemoAiQuota } from '@/lib/server/demo-quota';
 import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
@@ -19,6 +28,27 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
   }),
   z.object({
+    mode: z.literal('files'),
+    targetName: z.string().min(1).max(180).default('uploaded-folder'),
+    files: z
+      .array(
+        z.object({
+          relPath: z.string().min(1).max(360),
+          content: z.string().max(450_000),
+        })
+      )
+      .min(1)
+      .max(400),
+    totalFilesSeen: z.number().int().min(0).max(50_000).optional(),
+    skippedBinaryOrVendorFiles: z.number().int().min(0).max(50_000).optional(),
+    skippedSensitiveFiles: z.number().int().min(0).max(50_000).optional(),
+    skippedLargeFiles: z.number().int().min(0).max(50_000).optional(),
+    truncated: z.boolean().optional(),
+    aiReview: z.boolean().optional().default(false),
+    deepMode: z.boolean().optional().default(false),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+  }),
+  z.object({
     mode: z.literal('directory'),
     dirPath: z.string().min(1).max(512),
     aiReview: z.boolean().optional().default(false),
@@ -27,7 +57,7 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
   }),
   z.object({
     mode: z.literal('github'),
-    repoUrl: z.string().url().max(512),
+    repoUrl: z.string().min(3).max(512),
     aiReview: z.boolean().optional().default(false),
     deepMode: z.boolean().optional().default(false),
     aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
@@ -35,7 +65,7 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
 ]);
 
 export async function POST(req: NextRequest) {
-  const jsonRes = await readJsonWithLimit(req, 262_144);
+  const jsonRes = await readJsonWithLimit(req, MAX_WEB_UPLOAD_BYTES + 1_048_576);
   if (!jsonRes.ok) {
     return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
@@ -93,6 +123,53 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ report });
   }
 
+  if (parsed.data.mode === 'files') {
+    if (!checkRateLimit(`cr-files:${clientIp}`, 20, 60_000)) {
+      return NextResponse.json(
+        { error: 'RATE_LIMITED', message: 'Too many folder upload reviews. Retry shortly.' },
+        { status: 429 }
+      );
+    }
+    let totalBytes = 0;
+    for (const f of parsed.data.files) {
+      if (ARCHIVE_EXT_RE.test(f.relPath)) {
+        return NextResponse.json(
+          {
+            error: 'ARCHIVE_NOT_ALLOWED',
+            message: 'ZIP and archive files are not allowed. Choose the extracted project folder so Probe inspects individual source files.',
+          },
+          { status: 400 }
+        );
+      }
+      totalBytes += Buffer.byteLength(f.content, 'utf8');
+      if (totalBytes > MAX_WEB_UPLOAD_BYTES) {
+        return NextResponse.json(
+          {
+            error: 'UPLOAD_TOO_LARGE',
+            message: `Uploaded folder exceeds the ${Math.round(MAX_WEB_UPLOAD_BYTES / 1024 / 1024)} MB cap. Select a smaller folder (e.g. src/ or apps/web/src).`,
+          },
+          { status: 413 }
+        );
+      }
+    }
+    const report = await reviewUploadedFiles({
+      targetName: parsed.data.targetName,
+      files: parsed.data.files,
+      totalFilesSeen: parsed.data.totalFilesSeen,
+      skippedBinaryOrVendorFiles: parsed.data.skippedBinaryOrVendorFiles,
+      skippedSensitiveFiles: parsed.data.skippedSensitiveFiles,
+      skippedLargeFiles: parsed.data.skippedLargeFiles,
+      truncated: parsed.data.truncated,
+      options: {
+        aiReview: parsed.data.aiReview,
+        deepMode: parsed.data.deepMode,
+        aiProvider: parsed.data.aiProvider,
+        ...byokKeys,
+      },
+    });
+    return NextResponse.json({ report });
+  }
+
   if (parsed.data.mode === 'github') {
     if (!checkRateLimit(`cr-gh:${clientIp}`, 15, 60_000)) {
       return NextResponse.json(
@@ -100,15 +177,16 @@ export async function POST(req: NextRequest) {
         { status: 429 }
       );
     }
-    if (!parseGitHubUrl(parsed.data.repoUrl)) {
+    const normalizedRepoUrl = normalizeGitHubRepoInput(parsed.data.repoUrl);
+    if (!parseGitHubUrl(normalizedRepoUrl)) {
       return NextResponse.json(
-        { error: 'INVALID_GITHUB_URL', message: 'Provide a public https://github.com/owner/repo URL.' },
+        { error: 'INVALID_GITHUB_URL', message: 'Provide a public https://github.com/owner/repo URL or owner/repo.' },
         { status: 400 }
       );
     }
     try {
       const report = await reviewGitHubTarget({
-        repoUrl: parsed.data.repoUrl,
+        repoUrl: normalizedRepoUrl,
         options: {
           aiReview: parsed.data.aiReview,
           deepMode: parsed.data.deepMode,

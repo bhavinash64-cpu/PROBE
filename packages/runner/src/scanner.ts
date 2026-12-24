@@ -169,8 +169,12 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
   let seo: SeoMetrics | null = null;
   let performance: PerformanceMetrics | null = null;
   let worstInpMs: number | null = null;
-  const scriptSamples: string[] = [];
+  let scriptSamples: string[] = [];
   const swarmCursors = new Map<SwarmAgentId, SwarmCursorPoint>();
+  let deepDomAudit: Awaited<ReturnType<typeof runDeepDomAudit>> | null = null;
+  let currentFinalUrl = validation.url;
+  let finalMem: { heapMb: number | null; domNodes: number | null } = { heapMb: null, domNodes: null };
+  let liveErrorEmits = 0;
 
   const setSwarmCursor = async (
     pg: Page | null,
@@ -337,13 +341,29 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         consoleLogNoiseCount++;
       }
       if (type === 'error' || type === 'warning' || isHydrationError(text)) {
+        const isHyd = isHydrationError(text);
         consoleRecords.push({
           type,
           text,
           url: page.url(),
-          isHydration: isHydrationError(text),
+          isHydration: isHyd,
           timestamp: new Date().toISOString(),
         });
+        if ((type === 'error' || isHyd) && liveErrorEmits < 12) {
+          liveErrorEmits++;
+          emit('console_network', `Errors: ${isHyd ? 'Hydration mismatch' : 'Console error'} — ${text.slice(0, 72)}`, 55, {
+            currentUrl: page.url(),
+            agentId: 'network',
+            action: `${isHyd ? 'Hydration' : 'Console'}: ${text.slice(0, 48)}`,
+            finding: {
+              agentId: 'network',
+              severity: isHyd ? 'critical' : 'warning',
+              message: `${isHyd ? 'Hydration mismatch' : 'Console error'}: ${text.slice(0, 90)}`,
+              detail: text.slice(0, 220),
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
       }
     });
 
@@ -354,6 +374,21 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
         url: page.url(),
         timestamp: new Date().toISOString(),
       });
+      if (liveErrorEmits < 15) {
+        liveErrorEmits++;
+        emit('console_network', `Errors: Uncaught runtime crash — ${err.message.slice(0, 72)}`, 55, {
+          currentUrl: page.url(),
+          agentId: 'network',
+          action: `Crash: ${err.message.slice(0, 48)}`,
+          finding: {
+            agentId: 'network',
+            severity: 'critical',
+            message: `Uncaught error: ${err.message.slice(0, 90)}`,
+            detail: (err.stack ?? err.message).slice(0, 220),
+            timestamp: new Date().toISOString(),
+          },
+        });
+      }
     });
 
     page.on('request', (req) => {
@@ -418,6 +453,25 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
           isSlowApi,
           isCorsError: false,
         });
+        if (status >= 400 && liveErrorEmits < 15) {
+          liveErrorEmits++;
+          let pathLabel = res.url();
+          try {
+            pathLabel = new URL(res.url()).pathname;
+          } catch { /* ignore */ }
+          emit('console_network', `Errors: HTTP ${status} on ${req.method()} ${pathLabel}`, 55, {
+            currentUrl: page.url(),
+            agentId: 'network',
+            action: `HTTP ${status} ${pathLabel.slice(0, 32)}`,
+            finding: {
+              agentId: 'network',
+              severity: status >= 500 ? 'critical' : 'warning',
+              message: `HTTP ${status} on ${req.method()} ${pathLabel.slice(0, 64)}`,
+              detail: `${res.url()} (${durationMs}ms)`,
+              timestamp: new Date().toISOString(),
+            },
+          });
+        }
       }
 
       const contentLen = Number(res.headers()['content-length'] ?? '0');
@@ -671,7 +725,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     domNodesStart = initialMem.domNodes;
 
     // Deep DOM Accessibility & Stuck Spinner Inspection
-    const deepDomAudit = await runDeepDomAudit(page);
+    deepDomAudit = await runDeepDomAudit(page);
     unlabeledInputs = deepDomAudit.unlabeled;
     duplicateIds = deepDomAudit.dupIds;
     missingMainLandmark = deepDomAudit.missingMain;
@@ -1477,7 +1531,7 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
     }
 
     // Final heap & DOM node growth sample for SPA memory leak detection
-    const finalMem = await page
+    finalMem = await page
       .evaluate(() => {
         const mem = (globalThis.performance as unknown as { memory?: { usedJSHeapSize?: number } })?.memory;
         return {
@@ -1487,98 +1541,205 @@ export async function runProbeScan(options: ScanOptions): Promise<RawScanEvidenc
       })
       .catch(() => ({ heapMb: null, domNodes: null }));
 
-    const duplicateApiCalls = Array.from(apiHitCounts.entries())
-      .filter(([, count]) => count >= 6)
-      .map(([key, count]) => ({ key, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
-
-    const oversizedScripts = heavyAssets
-      .filter((a) => a.resourceType === 'script' && a.sizeKb >= 500)
-      .map((a) => ({ url: a.url, sizeKb: a.sizeKb }));
-
-    assertionsExecuted +=
-      pagesVisited.length +
-      actionsExecuted.length +
-      viewportMetrics.length * 3 +
-      networkRecords.length;
-
-    const consoleWarningsCount = consoleRecords.filter((c) => c.type === 'warning').length;
-
-    swarmCursors.clear();
+    currentFinalUrl = page.url();
     if (options.captureLiveFrames) {
       await removeBotCursor(page);
     }
+
+    const buildEvidence = (): RawScanEvidence => {
+      const duplicateApiCalls = Array.from(apiHitCounts.entries())
+        .filter(([, count]) => count >= 6)
+        .map(([key, count]) => ({ key, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
+
+      const oversizedScripts = heavyAssets
+        .filter((a) => a.resourceType === 'script' && a.sizeKb >= 500)
+        .map((a) => ({ url: a.url, sizeKb: a.sizeKb }));
+
+      const totalAssertions =
+        assertionsExecuted +
+        pagesVisited.length +
+        actionsExecuted.length +
+        viewportMetrics.length * 3 +
+        networkRecords.length;
+
+      const consoleWarningsCount = consoleRecords.filter((c) => c.type === 'warning').length;
+      const completedAt = new Date();
+
+      return {
+        targetUrl: validation.url,
+        finalUrl: currentFinalUrl,
+        executionMode: mode,
+        status: 'completed',
+        startedAt: startedAt.toISOString(),
+        completedAt: completedAt.toISOString(),
+        durationMs: completedAt.getTime() - startedAt.getTime(),
+        pagesVisited,
+        actionsExecuted,
+        deadControls,
+        overlaps,
+        heavyAssets,
+        consoleRecords,
+        pageErrors,
+        networkRecords,
+        viewportMetrics,
+        securityHeaders,
+        cookieFindings,
+        secretFindings,
+        securitySkipped: skipSecurity,
+        mixedContentUrls: Array.from(mixedContentUrls),
+        sourceMapUrls: Array.from(sourceMapUrls),
+        blockedEgressUrls: Array.from(blockedEgressUrls),
+        seo,
+        performance,
+        deepSoakMetrics: {
+          assertionsExecuted: totalAssertions,
+          heapStartMb,
+          heapEndMb: finalMem.heapMb,
+          heapDeltaMb:
+            heapStartMb !== null && finalMem.heapMb !== null
+              ? Math.round((finalMem.heapMb - heapStartMb) * 10) / 10
+              : null,
+          domNodesStart,
+          domNodesEnd: finalMem.domNodes,
+          domNodesDelta:
+            domNodesStart !== null && finalMem.domNodes !== null
+              ? finalMem.domNodes - domNodesStart
+              : null,
+          consoleWarningsCount,
+          duplicateApiCalls,
+          brokenInternalLinks,
+          unlabeledInputs,
+          duplicateIds,
+          missingMainLandmark,
+          stuckSpinners,
+          oversizedScripts,
+          reverseTabnabbingLinks: deepDomAudit?.reverseTabnabbingLinks ?? 0,
+          insecureForms: deepDomAudit?.insecureForms ?? 0,
+          missingHtmlLang: deepDomAudit?.missingHtmlLang ?? false,
+          missingViewportMeta: deepDomAudit?.missingViewportMeta ?? false,
+          zoomDisabledMeta: deepDomAudit?.zoomDisabledMeta ?? false,
+          buttonsMissingType: deepDomAudit?.buttonsMissingType ?? 0,
+          giantInlineSvgs: deepDomAudit?.giantInlineSvgs ?? 0,
+          nonLazyBelowFoldImages: deepDomAudit?.nonLazyBelowFoldImages ?? 0,
+          oversizedStickyHeaderPx: deepDomAudit?.oversizedStickyHeaderPx ?? 0,
+          redirectHops,
+          outlineNoneControls: deepDomAudit?.outlineNoneControls ?? 0,
+          blockingOverlayDetected: deepDomAudit?.blockingOverlayDetected ?? false,
+        },
+        ...(siteIntelligence ? { siteIntelligence } : {}),
+        ...(visualDepth ? { visualDepth } : {}),
+        ...(vibeAudit ? { vibeAudit } : {}),
+      };
+    };
+
+    swarmCursors.clear();
     emit('complete', 'Browser exploration and glitch diagnostics finished', 92, {
-      currentUrl: page.url(),
+      currentUrl: currentFinalUrl,
       cursors: [],
     });
-    const completedAt = new Date();
-    return {
-      targetUrl: validation.url,
-      finalUrl: page.url(),
-      executionMode: mode,
-      status: 'completed',
-      startedAt: startedAt.toISOString(),
-      completedAt: completedAt.toISOString(),
-      durationMs: completedAt.getTime() - startedAt.getTime(),
-      pagesVisited,
-      actionsExecuted,
-      deadControls,
-      overlaps,
-      heavyAssets,
-      consoleRecords,
-      pageErrors,
-      networkRecords,
-      viewportMetrics,
-      securityHeaders,
-      cookieFindings,
-      secretFindings,
-      securitySkipped: skipSecurity,
-      mixedContentUrls: Array.from(mixedContentUrls),
-      sourceMapUrls: Array.from(sourceMapUrls),
-      blockedEgressUrls: Array.from(blockedEgressUrls),
-      seo,
-      performance,
-      deepSoakMetrics: {
-        assertionsExecuted,
-        heapStartMb,
-        heapEndMb: finalMem.heapMb,
-        heapDeltaMb:
-          heapStartMb !== null && finalMem.heapMb !== null
-            ? Math.round((finalMem.heapMb - heapStartMb) * 10) / 10
-            : null,
-        domNodesStart,
-        domNodesEnd: finalMem.domNodes,
-        domNodesDelta:
-          domNodesStart !== null && finalMem.domNodes !== null
-            ? finalMem.domNodes - domNodesStart
-            : null,
-        consoleWarningsCount,
-        duplicateApiCalls,
-        brokenInternalLinks,
-        unlabeledInputs,
-        duplicateIds,
-        missingMainLandmark,
-        stuckSpinners,
-        oversizedScripts,
-        reverseTabnabbingLinks: deepDomAudit.reverseTabnabbingLinks,
-        insecureForms: deepDomAudit.insecureForms,
-        missingHtmlLang: deepDomAudit.missingHtmlLang,
-        missingViewportMeta: deepDomAudit.missingViewportMeta,
-        zoomDisabledMeta: deepDomAudit.zoomDisabledMeta,
-        buttonsMissingType: deepDomAudit.buttonsMissingType,
-        giantInlineSvgs: deepDomAudit.giantInlineSvgs,
-        nonLazyBelowFoldImages: deepDomAudit.nonLazyBelowFoldImages,
-        oversizedStickyHeaderPx: deepDomAudit.oversizedStickyHeaderPx,
-        redirectHops,
-        outlineNoneControls: deepDomAudit.outlineNoneControls,
-        blockingOverlayDetected: deepDomAudit.blockingOverlayDetected,
-      },
-      ...(siteIntelligence ? { siteIntelligence } : {}),
-      ...(visualDepth ? { visualDepth } : {}),
-      ...(vibeAudit ? { vibeAudit } : {}),
-    };
+    return buildEvidence();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const hasPartialWork = pagesVisited.length > 0 || actionsExecuted.length > 0 || viewportMetrics.length > 0;
+    if (hasPartialWork && !msg.includes('SCAN_CANCELLED')) {
+      actionsExecuted.push(`Scan stopped early (${msg.slice(0, 120)}); saved partial findings up to this point.`);
+      consoleRecords.push({
+        type: 'error',
+        text: `Scan interrupted: ${msg}`,
+        url: currentFinalUrl,
+        isHydration: false,
+        timestamp: new Date().toISOString(),
+      });
+      emit('console_network', `Scan interrupted (${msg.slice(0, 80)}) — saving partial findings tested so far`, 90, {
+        currentUrl: currentFinalUrl,
+        agentId: 'network',
+        finding: {
+          agentId: 'network',
+          severity: 'warning',
+          message: `Scan interrupted — partial results saved (${pagesVisited.length} route(s), ${actionsExecuted.length} action(s))`,
+          detail: msg.slice(0, 220),
+          timestamp: new Date().toISOString(),
+        },
+      });
+      swarmCursors.clear();
+      const duplicateApiCalls = Array.from(apiHitCounts.entries())
+        .filter(([, count]) => count >= 6)
+        .map(([key, count]) => ({ key, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
+      const oversizedScripts = heavyAssets
+        .filter((a) => a.resourceType === 'script' && a.sizeKb >= 500)
+        .map((a) => ({ url: a.url, sizeKb: a.sizeKb }));
+      const completedAt = new Date();
+      return {
+        targetUrl: validation.url,
+        finalUrl: currentFinalUrl,
+        executionMode: mode,
+        status: 'completed',
+        startedAt: startedAt.toISOString(),
+        completedAt: completedAt.toISOString(),
+        durationMs: completedAt.getTime() - startedAt.getTime(),
+        pagesVisited,
+        actionsExecuted,
+        deadControls,
+        overlaps,
+        heavyAssets,
+        consoleRecords,
+        pageErrors,
+        networkRecords,
+        viewportMetrics,
+        securityHeaders,
+        cookieFindings,
+        secretFindings,
+        securitySkipped: skipSecurity,
+        mixedContentUrls: Array.from(mixedContentUrls),
+        sourceMapUrls: Array.from(sourceMapUrls),
+        blockedEgressUrls: Array.from(blockedEgressUrls),
+        seo,
+        performance,
+        deepSoakMetrics: {
+          assertionsExecuted,
+          heapStartMb,
+          heapEndMb: finalMem.heapMb,
+          heapDeltaMb:
+            heapStartMb !== null && finalMem.heapMb !== null
+              ? Math.round((finalMem.heapMb - heapStartMb) * 10) / 10
+              : null,
+          domNodesStart,
+          domNodesEnd: finalMem.domNodes,
+          domNodesDelta:
+            domNodesStart !== null && finalMem.domNodes !== null
+              ? finalMem.domNodes - domNodesStart
+              : null,
+          consoleWarningsCount: consoleRecords.filter((c) => c.type === 'warning').length,
+          duplicateApiCalls,
+          brokenInternalLinks,
+          unlabeledInputs,
+          duplicateIds,
+          missingMainLandmark,
+          stuckSpinners,
+          oversizedScripts,
+          reverseTabnabbingLinks: deepDomAudit?.reverseTabnabbingLinks ?? 0,
+          insecureForms: deepDomAudit?.insecureForms ?? 0,
+          missingHtmlLang: deepDomAudit?.missingHtmlLang ?? false,
+          missingViewportMeta: deepDomAudit?.missingViewportMeta ?? false,
+          zoomDisabledMeta: deepDomAudit?.zoomDisabledMeta ?? false,
+          buttonsMissingType: deepDomAudit?.buttonsMissingType ?? 0,
+          giantInlineSvgs: deepDomAudit?.giantInlineSvgs ?? 0,
+          nonLazyBelowFoldImages: deepDomAudit?.nonLazyBelowFoldImages ?? 0,
+          oversizedStickyHeaderPx: deepDomAudit?.oversizedStickyHeaderPx ?? 0,
+          redirectHops,
+          outlineNoneControls: deepDomAudit?.outlineNoneControls ?? 0,
+          blockingOverlayDetected: deepDomAudit?.blockingOverlayDetected ?? false,
+        },
+        ...(siteIntelligence ? { siteIntelligence } : {}),
+        ...(visualDepth ? { visualDepth } : {}),
+        ...(vibeAudit ? { vibeAudit } : {}),
+      };
+    }
+    throw err;
   } finally {
     clearTimeout(watchdogTimer);
     runController.signal.removeEventListener('abort', closeOnAbort);

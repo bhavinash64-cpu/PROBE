@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 
 import { AnnotatedScreenshot } from '@/components/probe/annotated-screenshot';
 import { Panel, ScoreRing, TONE_TEXT } from '@/components/probe/primitives';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatDateTime, scoreTone, stripScheme } from '@/lib/probe/format';
 import { usePreferences } from '@/lib/probe/preferences';
@@ -448,9 +449,13 @@ function ReportInner() {
             {report.issues.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(buildBatchFixPrompt(report));
-                  toast.success(`Copied fix prompt for all ${Math.min(report.issues.length, 12)} prioritized issue(s)`);
+                onClick={async () => {
+                  const ok = await copyTextReliable(buildBatchFixPrompt(report));
+                  if (ok) {
+                    toast.success(`Copied fix prompt for all ${Math.min(report.issues.length, 12)} prioritized issue(s)`);
+                  } else {
+                    toast.error('Clipboard copy blocked — select text manually');
+                  }
                 }}
                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-secondary"
               >
@@ -1193,9 +1198,13 @@ function ReportInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(selectedIssue.copyFixPrompt);
-                    toast.success('Copied Copy-Fix Prompt for Cursor / Claude / Antigravity');
+                  onClick={async () => {
+                    const ok = await copyTextReliable(selectedIssue.copyFixPrompt);
+                    if (ok) {
+                      toast.success('Copied Copy-Fix Prompt for Cursor / Claude / Antigravity');
+                    } else {
+                      toast.error('Clipboard copy blocked — select prompt text manually');
+                    }
                   }}
                   className="flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
                 >
@@ -1244,9 +1253,10 @@ function ReportInner() {
                     />
                     <button
                       type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(publicUrl);
-                        toast.success('Copied public scorecard URL');
+                      onClick={async () => {
+                        const ok = await copyTextReliable(publicUrl);
+                        if (ok) toast.success('Copied public scorecard URL');
+                        else toast.error('Copy failed');
                       }}
                       className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary px-3 text-xs font-medium hover:bg-tertiary"
                     >
@@ -1267,9 +1277,10 @@ function ReportInner() {
                     />
                     <button
                       type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(mdBadge);
-                        toast.success('Copied GitHub README Markdown badge');
+                      onClick={async () => {
+                        const ok = await copyTextReliable(mdBadge);
+                        if (ok) toast.success('Copied GitHub README Markdown badge');
+                        else toast.error('Copy failed');
                       }}
                       className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
                     >

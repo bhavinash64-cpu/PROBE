@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -194,7 +194,7 @@ function createWindow(): void {
   const reveal = () => {
     if (shown) return;
     shown = true;
-    const waitMs = Math.max(0, 900 - (Date.now() - startedAt));
+    const waitMs = Math.max(0, 220 - (Date.now() - startedAt));
     setTimeout(() => {
       if (!win.isDestroyed()) win.show();
       if (!splash.isDestroyed()) splash.close();
@@ -202,7 +202,7 @@ function createWindow(): void {
   };
 
   win.once('ready-to-show', reveal);
-  setTimeout(reveal, 10_000);
+  setTimeout(reveal, 6_000);
 
   win.webContents.on('did-fail-load', async (_e, _code, _desc, validatedURL) => {
     if (!validatedURL.startsWith('http')) return;
@@ -314,6 +314,13 @@ function registerIpcHandlers(): void {
       // ignore invalid external URL
     }
     return undefined;
+  });
+
+  ipcMain.handle('probe:write-clipboard', (event, text: string) => {
+    assertTrustedIpcSender(event);
+    if (typeof text === 'string') {
+      clipboard.writeText(text);
+    }
   });
 }
 

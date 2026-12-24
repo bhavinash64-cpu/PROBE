@@ -28,6 +28,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import '@/lib/probe/desktop-bridge';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { stripScheme } from '@/lib/probe/format';
 import { validateScanUrl } from '@/lib/probe/url';
 import { useVaultState } from '@/lib/probe/vault';
@@ -199,8 +200,10 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
     }
 
     if (kind === 'localhost') {
-      void navigator.clipboard.writeText(localCliCommand);
-      toast.success('Copied zero-tunnel localhost CLI command');
+      void copyTextReliable(localCliCommand).then((ok) => {
+        if (ok) toast.success('Copied zero-tunnel localhost CLI command');
+        else toast.error('Copy failed');
+      });
       return;
     }
 
@@ -524,8 +527,10 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
           <button
             type="button"
             onClick={() => {
-              void navigator.clipboard.writeText(localCliCommand);
-              toast.success('Copied CLI command');
+              void copyTextReliable(localCliCommand).then((ok) => {
+                if (ok) toast.success('Copied CLI command');
+                else toast.error('Copy failed');
+              });
             }}
             className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-warning hover:underline"
           >

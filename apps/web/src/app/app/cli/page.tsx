@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 
 import { CodeBlock, Panel, ScoreRing } from '@/components/probe/primitives';
 import { TerminalDemo } from '@/components/probe/terminal-demo';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import { stripScheme, formatDateTime } from '@/lib/probe/format';
 import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import { cn } from '@/lib/utils';
@@ -97,11 +98,15 @@ function CliInner() {
     return parts.join(' ');
   }, [targetUrl, includeRepo, stressMode, localOnly, writePatch]);
 
-  function copyCommand() {
-    void navigator.clipboard.writeText(generatedCommand);
-    setCopied(true);
-    toast.success('Copied runnable CLI command');
-    window.setTimeout(() => setCopied(false), 1800);
+  async function copyCommand() {
+    const ok = await copyTextReliable(generatedCommand);
+    if (ok) {
+      setCopied(true);
+      toast.success('Copied runnable CLI command');
+      window.setTimeout(() => setCopied(false), 1800);
+    } else {
+      toast.error('Clipboard copy blocked');
+    }
   }
 
   return (

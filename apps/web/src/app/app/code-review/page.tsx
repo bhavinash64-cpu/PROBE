@@ -27,6 +27,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -35,7 +36,12 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useByokConfig } from '@/lib/probe/byok-providers';
+import { copyTextReliable } from '@/lib/probe/clipboard';
 import '@/lib/probe/desktop-bridge';
+import {
+  prepareFolderUpload,
+  type PreparedFolderUpload,
+} from '@/lib/probe/folder-upload';
 import { scoreTone } from '@/lib/probe/format';
 import { usePreferences } from '@/lib/probe/preferences';
 import { matchesLockedFolder, useVaultState } from '@/lib/probe/vault';
@@ -88,11 +94,14 @@ export default function CodeReviewPage() {
   const [showArchivedReviews, setShowArchivedReviews] = useState(false);
 
   const autoRunTriggeredRef = useRef(false);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadedFolder, setUploadedFolder] = useState<PreparedFolderUpload | null>(null);
   const [pendingAutoRun, setPendingAutoRun] = useState<{
-    mode: 'directory' | 'github' | 'snippet';
+    mode: 'directory' | 'files' | 'github' | 'snippet';
     dirPath?: string;
     repoUrl?: string;
     code?: string;
+    uploaded?: PreparedFolderUpload;
     aiProvider?: 'auto' | 'openrouter' | 'nvidia';
   } | null>(null);
 
@@ -121,15 +130,30 @@ export default function CodeReviewPage() {
       if (draftRaw) {
         window.sessionStorage.removeItem('probe_codereview_draft_v1');
         const draft = JSON.parse(draftRaw) as {
-          mode?: 'directory' | 'github' | 'snippet';
+          mode?: 'directory' | 'files' | 'github' | 'snippet';
           dirPath?: string;
           repoUrl?: string;
           code?: string;
           aiProvider?: 'auto' | 'openrouter' | 'nvidia';
           autoRun?: boolean;
         };
-        const resolvedMode = draft.mode === 'github' || draft.mode === 'snippet' ? draft.mode : 'directory';
-        setMode(resolvedMode);
+        const pendingUpload = (
+          window as unknown as { __probePendingFolderUpload?: PreparedFolderUpload }
+        ).__probePendingFolderUpload;
+        if (pendingUpload) {
+          delete (window as unknown as { __probePendingFolderUpload?: PreparedFolderUpload })
+            .__probePendingFolderUpload;
+          setUploadedFolder(pendingUpload);
+          setMode('directory');
+          setDirPath(`${pendingUpload.targetName} (${pendingUpload.files.length} files)`);
+        }
+        const resolvedMode =
+          draft.mode === 'files' && pendingUpload
+            ? 'files'
+            : draft.mode === 'github' || draft.mode === 'snippet'
+              ? draft.mode
+              : 'directory';
+        setMode(resolvedMode === 'files' ? 'directory' : resolvedMode);
         if (draft.repoUrl) setRepoUrl(draft.repoUrl);
         if (draft.code) setSnippetCode(draft.code);
         if (draft.dirPath) setDirPath(draft.dirPath);
@@ -141,6 +165,7 @@ export default function CodeReviewPage() {
             dirPath: draft.dirPath,
             repoUrl: draft.repoUrl,
             code: draft.code,
+            uploaded: pendingUpload,
             aiProvider: draft.aiProvider,
           });
         }
@@ -200,12 +225,34 @@ export default function CodeReviewPage() {
   }
 
   async function handleBrowseDesktopFolder() {
-    if (!window.probeDesktop) return;
-    const picked = await window.probeDesktop.pickFolder();
-    if (picked) {
-      setDirPath(picked);
-      toast.success(`Selected folder: ${picked}`);
+    if (window.probeDesktop?.pickFolder) {
+      const picked = await window.probeDesktop.pickFolder();
+      if (picked) {
+        setUploadedFolder(null);
+        setDirPath(picked);
+        toast.success(`Selected folder: ${picked}`);
+      }
+      return;
     }
+    setMode('directory');
+    folderInputRef.current?.click();
+  }
+
+  async function handleBrowserFolderSelected(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setError(null);
+    const prepared = await prepareFolderUpload(fileList);
+    if (!prepared.ok) {
+      setError(prepared.error);
+      toast.error(prepared.error);
+      return;
+    }
+    setUploadedFolder(prepared);
+    setMode('directory');
+    setDirPath(`${prepared.targetName} (${prepared.files.length} files · ${(prepared.totalBytes / 1024 / 1024).toFixed(2)} MB)`);
+    toast.success(
+      `Ready: ${prepared.files.length} source files from "${prepared.targetName}" (${(prepared.totalBytes / 1024 / 1024).toFixed(2)} MB / 15 MB limit)`
+    );
   }
 
   function persistRecentReports(next: CodeReviewReport[]) {
@@ -225,18 +272,33 @@ export default function CodeReviewPage() {
   }
 
   async function runReview(override?: {
-    mode: 'directory' | 'github' | 'snippet';
+    mode: 'directory' | 'files' | 'github' | 'snippet';
     dirPath?: string;
     repoUrl?: string;
     code?: string;
+    uploaded?: PreparedFolderUpload;
     aiProvider?: 'auto' | 'openrouter' | 'nvidia';
   }) {
-    const activeMode = override?.mode ?? mode;
+    const activeUploaded = override?.uploaded ?? uploadedFolder;
+    const activeMode: 'directory' | 'files' | 'github' | 'snippet' =
+      override?.mode ??
+      (mode === 'directory' && activeUploaded && !window.probeDesktop?.isDesktop ? 'files' : mode);
     const activeDir = (override?.dirPath ?? dirPath).trim() || '.';
-    const activeRepo = (override?.repoUrl ?? repoUrl).trim();
+    const rawRepo = (override?.repoUrl ?? repoUrl).trim();
+    const activeRepo = rawRepo.startsWith('http')
+      ? rawRepo
+      : rawRepo.startsWith('github.com/')
+        ? `https://${rawRepo}`
+        : /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(rawRepo)
+          ? `https://github.com/${rawRepo}`
+          : rawRepo;
     const activeCode = override?.code ?? snippetCode;
     const activeAiProvider = override?.aiProvider ?? aiProvider;
     const effectiveAiReview = aiReview || deepMode;
+
+    if (activeMode === 'directory' && !window.probeDesktop?.isDesktop && !activeUploaded) {
+      // On web without typed path or if localhost, let user know they can click Upload Folder if path isn't local
+    }
 
     if (activeMode === 'directory') {
       const lockedMatch = matchesLockedFolder(activeDir, vault.lockedFolders);
@@ -264,16 +326,31 @@ export default function CodeReviewPage() {
           headers['x-probe-byok-key'] = byok.apiKey.trim();
           headers['x-probe-byok-provider'] = byok.providerId;
         }
+        const payload =
+          activeMode === 'files' && activeUploaded
+            ? {
+                mode: 'files' as const,
+                targetName: activeUploaded.targetName,
+                files: activeUploaded.files,
+                totalFilesSeen: activeUploaded.totalFilesSeen,
+                skippedBinaryOrVendorFiles: activeUploaded.skippedBinaryOrVendorFiles,
+                skippedSensitiveFiles: activeUploaded.skippedSensitiveFiles,
+                skippedLargeFiles: activeUploaded.skippedLargeFiles,
+                truncated: activeUploaded.truncated,
+                aiReview: effectiveAiReview,
+                deepMode,
+                aiProvider: activeAiProvider,
+              }
+            : activeMode === 'directory'
+              ? { mode: 'directory' as const, dirPath: activeDir, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
+              : activeMode === 'github'
+                ? { mode: 'github' as const, repoUrl: activeRepo, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
+                : { mode: 'snippet' as const, filename: filename.trim() || 'snippet.tsx', code: activeCode, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider };
+
         const res = await fetch('/api/code-review', {
           method: 'POST',
           headers,
-          body: JSON.stringify(
-            activeMode === 'directory'
-              ? { mode: 'directory', dirPath: activeDir, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
-              : activeMode === 'github'
-                ? { mode: 'github', repoUrl: activeRepo, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
-                : { mode: 'snippet', filename: filename.trim() || 'snippet.tsx', code: activeCode, aiReview: effectiveAiReview, deepMode, aiProvider: activeAiProvider }
-          ),
+          body: JSON.stringify(payload),
         });
         const data = (await res.json()) as { report?: CodeReviewReport; message?: string };
         if (!res.ok || !data.report) {
@@ -386,8 +463,10 @@ export default function CodeReviewPage() {
             : Math.max(0, idx - 1);
         setSelectedId(visibleFindings[nextIdx]!.id);
       } else if (key === 'c' && selectedFinding) {
-        void navigator.clipboard.writeText(selectedFinding.copyFixPrompt);
-        toast.success('Copied Code Review Fix Prompt');
+        void copyTextReliable(selectedFinding.copyFixPrompt).then((ok) => {
+          if (ok) toast.success('Copied Code Review Fix Prompt');
+          else toast.error('Clipboard copy blocked');
+        });
       } else if (key === 'x' && selectedFinding) {
         toggleResolved(selectedFinding.id);
       }
@@ -399,8 +478,14 @@ export default function CodeReviewPage() {
 
   async function handleDroppedFile(file: File | undefined) {
     if (!file) return;
+    if (/\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$/i.test(file.name)) {
+      const msg = `Archive files like "${file.name}" cannot be uploaded. Click Upload Folder to select the unzipped folder directly.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     if (file.size > 250_000) {
-      toast.error('File too large for snippet mode (max 250KB). Use Directory mode for full repos.');
+      toast.error('File too large for snippet mode (max 250KB). Use Local Folder upload (max 15 MB) for full repos.');
       return;
     }
     try {
@@ -425,7 +510,7 @@ export default function CodeReviewPage() {
     URL.revokeObjectURL(url);
   }
 
-  function copyAllCodeFixes() {
+  async function copyAllCodeFixes() {
     if (!report || report.findings.length === 0) return;
     const text = [
       `Fix these verified code review findings on ${report.targetName} (Score: ${report.overallScore}/100):`,
@@ -437,11 +522,12 @@ export default function CodeReviewPage() {
       '',
       'After applying fixes, re-run Probe Code Review and TypeScript typecheck cleanly.',
     ].join('\n');
-    void navigator.clipboard.writeText(text);
-    toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
+    const ok = await copyTextReliable(text);
+    if (ok) toast.success(`Copied master fix prompt for ${Math.min(report.findings.length, 15)} finding(s)`);
+    else toast.error('Clipboard copy blocked');
   }
 
-  function copyPrCommentMarkdown() {
+  async function copyPrCommentMarkdown() {
     if (!report) return;
     const rows = report.categoryScores
       .map((c) => `| ${c.label} (${Math.round(c.weight * 100)}%) | **${c.score}/100** |`)
@@ -468,8 +554,9 @@ export default function CodeReviewPage() {
     ]
       .filter(Boolean)
       .join('\n');
-    void navigator.clipboard.writeText(md);
-    toast.success('Copied GitHub PR Review Markdown comment');
+    const ok = await copyTextReliable(md);
+    if (ok) toast.success('Copied GitHub PR Review Markdown comment');
+    else toast.error('Clipboard copy blocked');
   }
 
   // Permanent Apple-clean "What should we review?" canvas when no report is active
@@ -502,8 +589,10 @@ export default function CodeReviewPage() {
             </h1>
             <p className="text-[13px] text-muted-foreground">
               {running
-                ? 'Running AST v2, cross-file graph & secret redaction checks'
-                : 'AST v2 engine · 1-request GitHub tarball · zero full-repo uploads'}
+                ? mode === 'github'
+                  ? 'Downloading GitHub tarball & deep-auditing files (takes ~10–35s for large repos)…'
+                  : 'Running AST v2, cross-file graph & secret redaction checks…'
+                : 'AST v2 engine · 1-request GitHub tarball · folder upload (15 MB max, zero zips)'}
             </p>
           </div>
 
@@ -577,25 +666,64 @@ export default function CodeReviewPage() {
               ) : (
                 <div className="flex items-center gap-2">
                   <input
+                    ref={(el) => {
+                      folderInputRef.current = el;
+                      if (el) {
+                        el.setAttribute('webkitdirectory', '');
+                        el.setAttribute('directory', '');
+                      }
+                    }}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleBrowserFolderSelected(e.target.files);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <input
                     type="text"
                     value={mode === 'github' ? repoUrl : dirPath}
-                    onChange={(e) => (mode === 'github' ? setRepoUrl(e.target.value) : setDirPath(e.target.value))}
+                    readOnly={mode === 'directory' && Boolean(uploadedFolder)}
+                    onChange={(e) => {
+                      if (mode === 'github') {
+                        setRepoUrl(e.target.value);
+                      } else {
+                        setUploadedFolder(null);
+                        setDirPath(e.target.value);
+                      }
+                    }}
                     spellCheck={false}
                     placeholder={
                       mode === 'github'
-                        ? 'https://github.com/owner/repo, .../pull/42, or .../tree/branch/src'
-                        : 'Local path (e.g. . or apps/web/src)'
+                        ? 'https://github.com/owner/repo, owner/repo, or .../pull/42'
+                        : isDesktopApp
+                          ? 'Local path (e.g. . or apps/web/src)'
+                          : 'Click + or Upload Folder to scan your project (15 MB max, no zips)...'
                     }
                     aria-label="Code review target"
                     className="h-10 min-w-0 flex-1 bg-transparent px-1 font-mono text-[14.5px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14px] placeholder:font-normal placeholder:text-foreground/50"
                   />
-                  {mode === 'directory' && isDesktopApp && (
+                  {mode === 'directory' && uploadedFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadedFolder(null);
+                        setDirPath('.');
+                      }}
+                      aria-label="Clear uploaded folder"
+                      className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                  {mode === 'directory' && (
                     <button
                       type="button"
                       onClick={() => void handleBrowseDesktopFolder()}
                       className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong/75 bg-secondary px-2.5 text-[11.5px] font-semibold text-foreground hover:border-primary/50 hover:text-primary transition-colors"
                     >
-                      <FolderOpen className="size-3.5" /> Browse
+                      <FolderOpen className="size-3.5" /> {isDesktopApp ? 'Browse' : 'Upload Folder'}
                     </button>
                   )}
                 </div>
@@ -605,12 +733,10 @@ export default function CodeReviewPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (isDesktopApp) void handleBrowseDesktopFolder();
-                      else setMode('snippet');
-                    }}
-                    aria-label="Pick folder or paste snippet"
-                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                    title={isDesktopApp ? 'Pick local folder' : 'Upload folder (max 15 MB, no zips)'}
+                    onClick={() => void handleBrowseDesktopFolder()}
+                    aria-label="Pick or upload folder"
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border-strong/60 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
                   >
                     <Plus className="size-4" />
                   </button>
@@ -906,8 +1032,10 @@ export default function CodeReviewPage() {
                     ]
                       .filter(Boolean)
                       .join('\n');
-                    void navigator.clipboard.writeText(brief);
-                    toast.success('Copied shareable Roast Brief');
+                  void copyTextReliable(brief).then((ok) => {
+                      if (ok) toast.success('Copied shareable Roast Brief');
+                      else toast.error('Clipboard copy blocked');
+                    });
                   }}
                   className="h-8 shrink-0 text-xs"
                 >
@@ -1184,8 +1312,10 @@ export default function CodeReviewPage() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void navigator.clipboard.writeText(iss.copyFixPrompt);
-                              toast.success('Copied inline Fix Prompt');
+                              void copyTextReliable(iss.copyFixPrompt).then((ok) => {
+                                if (ok) toast.success('Copied inline Fix Prompt');
+                                else toast.error('Clipboard copy blocked');
+                              });
                             }}
                             className="shrink-0 cursor-pointer rounded bg-white/10 px-1.5 py-0.5 text-[10px] hover:bg-white/20"
                           >
@@ -1313,9 +1443,10 @@ export default function CodeReviewPage() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(selectedFinding.copyFixPrompt);
-                      toast.success('Copied Code Review Fix Prompt');
+                    onClick={async () => {
+                      const ok = await copyTextReliable(selectedFinding.copyFixPrompt);
+                      if (ok) toast.success('Copied Code Review Fix Prompt');
+                      else toast.error('Clipboard copy blocked');
                     }}
                     className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-xs font-medium text-primary-foreground hover:opacity-90"
                   >

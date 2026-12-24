@@ -25,6 +25,7 @@ export interface ProbeDesktopBridge {
   }) => Promise<AuditReport>;
   setTheme: (theme: 'light' | 'dark') => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  writeClipboard?: (text: string) => Promise<void>;
 }
 
 declare global {

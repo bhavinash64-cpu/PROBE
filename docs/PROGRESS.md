@@ -734,3 +734,10 @@
   - Made sidebar Recents `...` menu & Code Review chip actions keyboard/touch accessible (`opacity-45` + `group-focus-within:opacity-100`).
   - Compacted Scan History columns so the `Action` column never clips on `1440×900` or `768×1024`.
   - Updated `packages/runner/src/detectors.test.ts` header baseline + weak-CSP assertion (`42/42` Vitest tests green).
+
+### Desktop/Web Parity, Folder Upload (15 MB Cap / Zero ZIPs), Live Re-Attach & Clipboard IPC (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Web Folder Upload & Zero-File Score Fix (`folder-upload.ts`, `packages/reviewer`, `/api/code-review`, `/app?mode=code`, `/app/code-review`):**
+  - Wired real browser folder upload (`webkitdirectory`, 15 MB limit, explicit `.zip`/`.rar`/`.7z`/`.tar`/`.gz` archive rejection, nested source spreading) to `+` and `Upload Folder` buttons on both Code Review surfaces (`mode: 'files'`).
+  - Expanded supported language/config extensions in `CODE_EXT` (`.vue`, `.svelte`, `.astro`, `.go`, `.rs`, `.java`, `.kt`, `.php`, `.rb`, `.cs`, `.cpp`, `.c`, `.dart`, `.swift`, `.json`, `.prisma`, `.graphql`, `.scss`), fixed zero-file scoring (`overallScore: 0` + explicit finding instead of fake `100/100`), and normalized `owner/repo` / `github.com/owner/repo` inputs.
+- **Reliable Clipboard Copy (`apps/desktop/src/main.ts`, `preload.ts`, `apps/web/src/lib/probe/clipboard.ts`):** Added native Electron `probe:write-clipboard` IPC + browser/textarea fallback across every Copy Fix Prompt, PR Comment, Roast Brief, and CLI copy button.
+- **Sidebar Menu Anchor & Live Re-Attach (`precision-shell.tsx`, `live/page.tsx`, `scanner.ts`):** Anchored `Recents ...` dropdown cleanly beside rows (`side="right" align="start" sideOffset={8}`), persisted `?runId=` & active-run lookup so leaving/returning to Live re-attaches instead of restarting scans, streamed immediate color-coded errors on crashes/HTTP failures, preserved partial scan evidence on interruption, and reduced Desktop splash delay to `220ms`.

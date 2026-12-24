@@ -24,6 +24,7 @@ export interface DesktopBridge {
   }) => Promise<unknown>;
   setTheme: (theme: 'light' | 'dark') => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  writeClipboard: (text: string) => Promise<void>;
 }
 
 const api: DesktopBridge = {
@@ -37,6 +38,7 @@ const api: DesktopBridge = {
   runLocalScan: (params) => ipcRenderer.invoke('probe:local-scan', params),
   setTheme: (theme) => ipcRenderer.invoke('probe:set-theme', theme),
   openExternal: (url) => ipcRenderer.invoke('probe:open-external', url),
+  writeClipboard: (text) => ipcRenderer.invoke('probe:write-clipboard', text),
 };
 
 contextBridge.exposeInMainWorld('probeDesktop', api);
