@@ -126,18 +126,30 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const resolved = path.resolve(parsed.data.dirPath);
-  const parsedRoot = path.parse(resolved).root;
-  const blockedSystemDir =
-    resolved === parsedRoot || /^\/(?:etc|proc|sys|dev|boot|root)(?:\/|$)/i.test(resolved);
-  if (blockedSystemDir) {
-    return NextResponse.json(
-      { error: 'FORBIDDEN_DIRECTORY', message: 'System root directories cannot be scanned.' },
-      { status: 403 }
-    );
+  const rawDir = parsed.data.dirPath.trim();
+  const candidates = path.isAbsolute(rawDir)
+    ? [path.resolve(rawDir)]
+    : [path.resolve(process.cwd(), rawDir), path.resolve(process.cwd(), '../..', rawDir)];
+
+  let resolved: string | null = null;
+  for (const cand of candidates) {
+    const parsedRoot = path.parse(cand).root;
+    const blockedSystemDir =
+      cand === parsedRoot || /^\/(?:etc|proc|sys|dev|boot|root)(?:\/|$)/i.test(cand);
+    if (blockedSystemDir) {
+      return NextResponse.json(
+        { error: 'FORBIDDEN_DIRECTORY', message: 'System root directories cannot be scanned.' },
+        { status: 403 }
+      );
+    }
+    const stat = await fs.stat(cand).catch(() => null);
+    if (stat?.isDirectory()) {
+      resolved = cand;
+      break;
+    }
   }
-  const stat = await fs.stat(resolved).catch(() => null);
-  if (!stat?.isDirectory()) {
+
+  if (!resolved) {
     return NextResponse.json(
       { error: 'DIRECTORY_NOT_FOUND', message: `Directory does not exist: ${parsed.data.dirPath}` },
       { status: 404 }
