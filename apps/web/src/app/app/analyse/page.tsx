@@ -119,10 +119,10 @@ export default function AnalysePage() {
               </span>
               <div>
                 <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-foreground leading-tight">
-                  Analyse &amp; Performance
+                  Workspace Analytics
                 </h1>
                 <p className="text-[12.5px] text-foreground/65">
-                  Live telemetry, specialist swarm roster, latest scorecards, and open findings.
+                  Quality trends, recent audit scorecards, and verified findings across your workspace.
                 </p>
               </div>
             </div>

@@ -1,30 +1,29 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import React, { Suspense, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
-  CheckCircle2,
+  ArrowUpRight,
+  Check,
   ClipboardCopy,
   FileCode2,
-  KeyRound,
   Laptop,
   Lock,
-  RefreshCw,
-  ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { CodeBlock, Panel } from '@/components/probe/primitives';
+import { CodeBlock, Panel, ScoreRing } from '@/components/probe/primitives';
 import { TerminalDemo } from '@/components/probe/terminal-demo';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { stripScheme, formatDateTime } from '@/lib/probe/format';
+import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import { cn } from '@/lib/utils';
 
-const INSTALL = [
-  { id: 'local', command: 'node packages/cli/dist/index.js scan http://localhost:3000 --no-ai --upload http://localhost:3000' },
-  { id: 'npx', command: 'npx @probe/cli scan http://localhost:3000  # after npm publish' },
-  { id: 'npm', command: 'npm install -g @probe/cli  # after npm publish' },
+const LOCALHOST_PRESETS = [
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://localhost:8080',
+  'http://localhost:4321',
 ];
 
 const FLAG_EXAMPLES = [
@@ -66,75 +65,43 @@ const FLAG_EXAMPLES = [
   },
 ];
 
-interface PairingSession {
-  id: string;
-  code: string;
-  machineName: string;
-  status: 'pending' | 'paired';
-  token?: string;
-  createdAt: string;
-  expiresAt: string;
-}
-
 function CliInner() {
-  const searchParams = useSearchParams();
-  const initialCode = searchParams?.get('code')?.toUpperCase().trim() ?? '';
+  const [targetUrl, setTargetUrl] = useState('http://localhost:3000');
+  const [includeRepo, setIncludeRepo] = useState(true);
+  const [stressMode, setStressMode] = useState(false);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [writePatch, setWritePatch] = useState(false);
+  const [copied, setCopied] = useState(false);
 
-  const [session, setSession] = useState<PairingSession | null>(null);
-  const [lookupCode, setLookupCode] = useState(initialCode);
-  const [pairingBusy, setPairingBusy] = useState(false);
+  const { data: health = null } = useWorkspaceHealth();
+  const { data: runs = [] } = useWorkspaceRuns();
 
-  useEffect(() => {
-    if (!initialCode) return;
-    fetch(`/api/cli/session?code=${encodeURIComponent(initialCode)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { session?: PairingSession } | null) => {
-        if (d?.session) setSession(d.session);
-      })
-      .catch(() => {});
-  }, [initialCode]);
+  const recentLocalRuns = useMemo(
+    () =>
+      runs
+        .filter((r) => r.executionMode !== 'safe_cloud' || /localhost|127\.0\.0\.1/i.test(r.targetUrl))
+        .slice(0, 4),
+    [runs]
+  );
 
-  async function generateCode() {
-    setPairingBusy(true);
-    try {
-      const res = await fetch('/api/cli/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceName: 'developer-workstation' }),
-      });
-      const d = (await res.json()) as { session?: PairingSession };
-      if (!res.ok || !d.session) throw new Error('Could not generate code');
-      setSession(d.session);
-      setLookupCode(d.session.code);
-      toast.success(`Generated pairing code ${d.session.code}`);
-    } catch {
-      toast.error('Failed to initiate CLI pairing session');
-    } finally {
-      setPairingBusy(false);
-    }
-  }
+  const generatedCommand = useMemo(() => {
+    const cleanTarget = targetUrl.trim() || 'http://localhost:3000';
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+    const parts = ['node packages/cli/dist/index.js scan', cleanTarget];
+    if (stressMode) parts.push('--stress');
+    if (includeRepo) parts.push('--repo .');
+    if (writePatch) parts.push('--patch-out probe-fixes.patch');
+    if (localOnly) parts.push('--local-only');
+    else parts.push(`--no-ai --upload ${origin}`);
+    return parts.join(' ');
+  }, [targetUrl, includeRepo, stressMode, localOnly, writePatch]);
 
-  async function approveCode(codeToApprove: string) {
-    if (!codeToApprove) return;
-    setPairingBusy(true);
-    try {
-      const res = await fetch('/api/cli/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approve', code: codeToApprove }),
-      });
-      const d = (await res.json()) as { session?: PairingSession; message?: string };
-      if (!res.ok || !d.session) {
-        toast.error(d.message ?? 'Pairing code expired or unknown');
-        return;
-      }
-      setSession(d.session);
-      toast.success(`Device ${d.session.code} paired cleanly`);
-    } catch {
-      toast.error('Approval request failed');
-    } finally {
-      setPairingBusy(false);
-    }
+  function copyCommand() {
+    void navigator.clipboard.writeText(generatedCommand);
+    setCopied(true);
+    toast.success('Copied runnable CLI command');
+    window.setTimeout(() => setCopied(false), 1800);
   }
 
   return (
@@ -142,145 +109,159 @@ function CliInner() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-[22px] font-semibold tracking-tight text-foreground">
-            CLI &amp; Code Fixer
+            CLI &amp; Localhost Runner
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Inspect <code className="rounded bg-secondary px-1 py-0.5 font-mono text-xs text-foreground">localhost</code> behind firewalls with zero public tunnels, review local source code cleanly, and pair device sessions.
+            Inspect <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs text-foreground">localhost</code> behind firewalls with zero public tunnels, map errors to local code, and stream results cleanly.
           </p>
         </div>
-        <a
-          href="/app/code-review"
-          className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-secondary px-3 text-xs font-medium text-foreground transition hover:bg-tertiary"
+        <Link
+          href="/app?mode=code"
+          className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground transition hover:border-primary/45 hover:text-primary"
         >
           <FileCode2 className="size-3.5 text-primary" />
-          Open Web Code Reviewer
-        </a>
+          Open Code Reviewer
+        </Link>
       </div>
 
-      {/* Live Device Pairing + Terminal Intro */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <Panel className="rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-foreground">
-                <KeyRound className="size-4 text-primary" /> Device Pairing (<code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-xs">probe login</code>)
-              </h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Generate or approve a <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">PROBE-XXXX</code> pairing code (15-minute expiration) to link <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">~/.probe/credentials.json</code> for authenticated uploads.
-              </p>
+      {/* Interactive Localhost Command Builder + Live Preview */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <Panel className="rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex size-8 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
+                <Terminal className="size-4" />
+              </span>
+              <div>
+                <h3 className="text-[15px] font-semibold text-foreground">
+                  Localhost Command Builder
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Builds the exact CLI command for your local server — no npm publish needed.
+                </p>
+              </div>
             </div>
-            <span
-              className={cn(
-                'rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold',
-                session?.status === 'paired'
-                  ? 'border-success/30 bg-success/10 text-success'
-                  : session?.status === 'pending'
-                    ? 'border-warning/30 bg-warning/10 text-warning'
-                    : 'border-border bg-secondary text-muted-foreground'
-              )}
-            >
-              {session ? session.status.toUpperCase() : 'DISCONNECTED'}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-foreground">
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  health?.database === 'connected' ? 'bg-success' : 'bg-warning'
+                )}
+              />
+              {health?.database === 'connected' ? 'Upload Sync Ready' : 'Offline Ready'}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {LOCALHOST_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setTargetUrl(preset)}
+                  className={cn(
+                    'cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[11px] transition-colors',
+                    targetUrl === preset
+                      ? 'border-primary bg-primary/10 font-semibold text-primary'
+                      : 'border-border bg-secondary/50 text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {preset.replace('http://', '')}
+                </button>
+              ))}
+            </div>
+
             <input
-              value={lookupCode}
-              onChange={(e) => setLookupCode(e.target.value.toUpperCase())}
-              placeholder="PROBE-XXXX"
-              className="h-9 w-40 rounded-md border border-input bg-background px-3 font-mono text-xs uppercase text-foreground outline-hidden focus:border-ring"
+              value={targetUrl}
+              onChange={(e) => setTargetUrl(e.target.value)}
+              placeholder="http://localhost:3000"
+              aria-label="Local target URL"
+              className="h-10 w-full rounded-xl border border-border-strong/75 bg-background px-3.5 font-mono text-xs text-foreground outline-hidden focus:border-primary"
             />
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pairingBusy}
-              onClick={generateCode}
-              className="h-9 text-xs"
-            >
-              <RefreshCw className={cn('size-3.5', pairingBusy && 'animate-spin')} /> Generate Code
-            </Button>
-            <Button
-              type="button"
-              disabled={pairingBusy || !lookupCode.trim()}
-              onClick={() => approveCode(lookupCode.trim())}
-              className="h-9 bg-primary text-xs text-primary-foreground"
-            >
-              <CheckCircle2 className="size-3.5" /> Approve Device
-            </Button>
           </div>
 
-          {session && (
-            <div className="rounded-lg border border-border bg-secondary/50 p-3.5 space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
-                <span className="font-semibold text-foreground">Code: {session.code}</span>
-                <span className="text-muted-foreground">Expires in 15m ({new Date(session.expiresAt).toLocaleTimeString()})</span>
-              </div>
-              {session.status === 'paired' ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-success font-medium">
-                    Device paired. Subsequent CLI scans against this origin automatically authenticate uploads.
-                  </p>
-                  {session.token && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(session.token!);
-                        toast.success('Copied CLI Bearer token');
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-success/30 bg-background px-2 py-1 font-mono text-[10.5px] text-foreground"
-                    >
-                      <ClipboardCopy className="size-3" /> Copy Token
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <code className="truncate font-mono text-[11px] text-foreground">
-                    node packages/cli/dist/index.js login http://localhost:3000
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText('node packages/cli/dist/index.js login http://localhost:3000');
-                      toast.success('Copied login command');
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 font-mono text-[11px]"
+          {/* Toggleable Real CLI Flags */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              { label: '--repo .', hint: 'Map source files', checked: includeRepo, toggle: () => setIncludeRepo((v) => !v) },
+              { label: '--stress', hint: 'Chaos clicks', checked: stressMode, toggle: () => setStressMode((v) => !v) },
+              { label: '--patch-out', hint: 'Save .patch', checked: writePatch, toggle: () => setWritePatch((v) => !v) },
+              { label: '--local-only', hint: 'Zero upload', checked: localOnly, toggle: () => setLocalOnly((v) => !v) },
+            ].map((flag) => (
+              <button
+                key={flag.label}
+                type="button"
+                onClick={flag.toggle}
+                className={cn(
+                  'cursor-pointer rounded-xl border px-3 py-2 text-left transition-colors',
+                  flag.checked
+                    ? 'border-primary/60 bg-primary/8'
+                    : 'border-border bg-secondary/40 hover:bg-secondary'
+                )}
+              >
+                <p className={cn('font-mono text-[11px] font-semibold', flag.checked ? 'text-primary' : 'text-foreground')}>
+                  {flag.label}
+                </p>
+                <p className="text-[10.5px] text-muted-foreground">{flag.hint}</p>
+              </button>
+            ))}
+          </div>
+
+          {/* Full Unclipped Command Output + Copy */}
+          <div className="rounded-xl border border-border-strong/70 bg-secondary/70 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Run in project root
+              </span>
+              <button
+                type="button"
+                onClick={copyCommand}
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-95"
+              >
+                {copied ? <Check className="size-3" /> : <ClipboardCopy className="size-3" />}
+                {copied ? 'Copied' : 'Copy Command'}
+              </button>
+            </div>
+            <pre className="whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-foreground">
+              {generatedCommand}
+            </pre>
+          </div>
+
+          {/* Recent Local / CLI Runs */}
+          {recentLocalRuns.length > 0 && (
+            <div className="space-y-2 border-t border-border/70 pt-3">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Recent Localhost / CLI Runs
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {recentLocalRuns.map((run) => (
+                  <Link
+                    key={run.id}
+                    href={`/app/reports/${encodeURIComponent(run.id)}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/60 px-3 py-2 hover:border-primary/45 transition-colors"
                   >
-                    <ClipboardCopy className="size-3" /> Copy
-                  </button>
-                </div>
-              )}
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ScoreRing score={run.overallScore} size={32} stroke={3} />
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                          {stripScheme(run.targetUrl)}
+                        </p>
+                        <p className="truncate font-mono text-[9.5px] text-muted-foreground">
+                          {formatDateTime(run.startedAt)}
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
-
-          {/* Installation Tabs */}
-          <div className="pt-2 border-t border-border space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-foreground">1. Run Locally (Zero npm Publish Required)</p>
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
-                @probe/cli unpublished on npm — use local tab
-              </span>
-            </div>
-            <Tabs defaultValue="local">
-              <TabsList>
-                {INSTALL.map((i) => (
-                  <TabsTrigger key={i.id} value={i.id}>
-                    {i.id}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {INSTALL.map((i) => (
-                <TabsContent key={i.id} value={i.id}>
-                  <CodeBlock code={i.command} label="Terminal" />
-                </TabsContent>
-              ))}
-            </Tabs>
-          </div>
         </Panel>
 
         <div className="space-y-4">
           <TerminalDemo />
-          <Panel className="rounded-xl p-5 space-y-3">
+          <Panel className="rounded-2xl p-5 space-y-3">
             <h3 className="text-[15px] font-semibold text-foreground">Localhost &amp; Privacy Guarantees</h3>
             <ul className="space-y-3 text-xs text-muted-foreground">
               <li className="flex gap-2.5">
@@ -358,7 +339,7 @@ jobs:
 
 export default function CliPage() {
   return (
-    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading CLI setup...</div>}>
+    <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading CLI runner...</div>}>
       <CliInner />
     </Suspense>
   );

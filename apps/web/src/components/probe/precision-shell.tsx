@@ -146,7 +146,7 @@ const COMMAND_DESTINATIONS: NavItem[] = [
   ...CORE_NAV,
   {
     href: '/app/analyse',
-    label: 'Analyse',
+    label: 'Analytics',
     icon: BarChart3,
     shortcut: 'G Y',
     section: 'diagnose',
@@ -236,7 +236,7 @@ function getInitials(name: string): string {
 
 function getRouteLabel(pathname: string): string {
   if (pathname === '/app') return '';
-  if (pathname.startsWith('/app/analyse')) return 'Analyse';
+  if (pathname.startsWith('/app/analyse')) return 'Analytics';
   if (pathname.startsWith('/app/new-scan')) return 'New Scan';
   if (pathname.startsWith('/app/live')) return 'Live Swarm';
   if (pathname.startsWith('/app/fixes')) return 'Fixes';
@@ -743,35 +743,15 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               </DropdownMenuSub>
               <DropdownMenuItem
                 onSelect={() => router.push('/app/billing')}
-                className="flex-col items-stretch gap-1.5 py-2"
+                className="justify-between py-2"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
-                    <CreditCard className="size-3.5" />
-                    <span>Plan &amp; billing</span>
-                  </span>
-                  <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground">
-                    {activePlan.name}
-                  </span>
-                </div>
-                <div className="space-y-1 pl-5">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                    <div
-                      className={cn(
-                        'h-full rounded-full transition-all',
-                        usageStats.highestPct >= 90
-                          ? 'bg-destructive'
-                          : usageStats.highestPct >= 70
-                            ? 'bg-warning'
-                            : 'bg-foreground'
-                      )}
-                      style={{ width: `${usageStats.highestPct}%` }}
-                    />
-                  </div>
-                  <p className="tabular font-mono text-[10px] text-muted-foreground">
-                    {usageStats.cloudRuns30d}/{activePlan.limits.cloudRunsPerMonth} cloud · {usageStats.highestPct}% used
-                  </p>
-                </div>
+                <span className="flex items-center gap-2">
+                  <CreditCard className="size-3.5" />
+                  <span>Plan &amp; billing</span>
+                </span>
+                <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
+                  {activePlan.name} · {usageStats.cloudRuns30d + usageStats.cliRuns30d} runs
+                </span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => router.push('/app/settings')}>
                 <Settings className="size-3.5" /> Settings
@@ -912,7 +892,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Right: Quiet Actions (Live Pill, Command, Theme, Settings) */}
+          {/* Right: Quiet Actions (Live Pill, Theme, Analytics) — no Command button or Settings gear */}
           <div className="flex shrink-0 items-center gap-1 pr-0 md:pr-2">
             {activeRuns.length > 0 && (
               <Link
@@ -923,20 +903,6 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                 <span className="tabular font-mono text-primary">{activeRuns.length} live</span>
               </Link>
             )}
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => setCmdOpen(true)}
-                  aria-label="Open command palette"
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                >
-                  <CommandIcon className="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Command palette (Ctrl+K)</TooltipContent>
-            </Tooltip>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -979,37 +945,19 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
               <TooltipTrigger asChild>
                 <Link
                   href="/app/analyse"
-                  aria-label="Analyse & performance"
+                  aria-label="Workspace Analytics"
                   className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors',
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors',
                     pathname.startsWith('/app/analyse')
                       ? 'border-primary/40 bg-primary/12 text-primary font-semibold'
-                      : 'border-border-strong/70 bg-card text-foreground/80 hover:border-primary/45 hover:text-foreground hover:bg-secondary'
+                      : 'border-border-strong/70 bg-card text-foreground/85 hover:border-primary/45 hover:text-foreground hover:bg-secondary'
                   )}
                 >
                   <BarChart3 className="size-3.5 shrink-0" />
-                  <span className="hidden md:inline">Analyse</span>
+                  <span className="hidden md:inline">Analytics</span>
                 </Link>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Analyse &amp; performance</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Link
-                  href="/app/settings"
-                  aria-label="Settings"
-                  className={cn(
-                    'hidden sm:inline-flex size-7 items-center justify-center rounded-md transition-colors',
-                    pathname.startsWith('/app/settings')
-                      ? 'bg-secondary text-foreground'
-                      : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-                  )}
-                >
-                  <Settings className="size-3.5" />
-                </Link>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Settings</TooltipContent>
+              <TooltipContent side="bottom">Audit scores, trends &amp; findings</TooltipContent>
             </Tooltip>
           </div>
         </header>

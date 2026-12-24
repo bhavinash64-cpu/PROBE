@@ -667,3 +667,13 @@
 - **Hidden `Agents` & `Automations` (`precision-shell.tsx`, `agents/page.tsx`, `automations/page.tsx`, `analyse/page.tsx`):** Removed `Agents` & `Automations` (`Engine` sidebar group) from main navigation and replaced both routes with clean **"Coming Soon"** views.
 - **Rebuilt & Verified:** `@probe/runner`, `@probe/worker`, `tsc --noEmit`, `@probe/web` (`31/31` routes; `/app/settings` `17.9 kB`, `/app/billing` `5.54 kB`, `/app/agents` & `/app/automations` `177 B`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,467` bytes, `24-12-2026 18:42:14`).
 - **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.
+
+### Clean Topbar, Interactive Localhost CLI Builder & Balanced `/app` Canvas (PR `feat/windows-desktop-and-code-review` — 2026-12-24)
+- **Topbar & Account Popover Cleanup (`apps/web/src/components/probe/precision-shell.tsx`):**
+  - Removed both the top-right Settings gear icon (`⚙`) and top-right `⌘` Command button (`Ctrl+K` and sidebar search icon remain active; Settings remains in the bottom-left account menu).
+  - Renamed topbar **`Analyse`** → **`Analytics`** (*Audit scores, trends & findings*) and retitled `/app/analyse` to **Workspace Analytics**.
+  - Removed the broken red `25/5 cloud · 100% used` bar from the bottom-left account popover, showing clean preview run totals instead.
+- **Interactive Localhost CLI Runner (`apps/web/src/app/app/cli/page.tsx`):** Replaced the obsolete `Device Pairing (PROBE-XXXX DISCONNECTED)` box and clipped terminal block with a live **Localhost Command Builder** (port presets `:3000/:5173/:8080/:4321`, interactive `--repo .`, `--stress`, `--patch-out`, `--local-only` toggles, unclipped wrapped copy block, and recent localhost/CLI run cards).
+- **Refined `/app` Canvas (`apps/web/src/app/app/page.tsx`):** Removed the stray `top-6 left-6` / `top-6 right-6` corner L-brackets that looked like an empty box below the sidebar collapse button, and added a sleek 4-tile diagnostic module row + compact 3-card Recent Scorecards strip below `TargetBay`.
+- **Rebuilt & Verified:** `tsc --noEmit`, `@probe/web` (`31/31` routes; `/app` `11.6 kB`, `/app/cli` `6.32 kB`), and `apps/desktop/dist-win/Probe-Setup-0.1.0.exe` (`92,998,467` bytes, `24-12-2026 18:52:59`).
+- **Verification note:** Skipped Vitest/browser tests per user instruction; verified strictly via TypeScript compilation, Next.js production build, and `electron-builder` packaging.

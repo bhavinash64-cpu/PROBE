@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowUp,
+  ArrowUpRight,
   Code2,
+  Eye,
   FolderOpen,
   GitBranch,
-  Laptop,
+  Globe,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -18,8 +20,10 @@ import { toast } from 'sonner';
 import { trackPointer } from '@/components/probe/fx';
 import { CodeReviewQuickBar } from '@/components/probe/instrument-elements';
 import { ProbeMark } from '@/components/probe/logo';
+import { ScoreRing } from '@/components/probe/primitives';
 import { TargetBay } from '@/components/probe/target-bay';
 import '@/lib/probe/desktop-bridge';
+import { formatDateTime, stripScheme } from '@/lib/probe/format';
 import { useWorkspaceHealth, useWorkspaceRuns } from '@/lib/probe/queries';
 import type { WorkspaceRun } from '@/lib/probe/workspace';
 import { cn } from '@/lib/utils';
@@ -30,7 +34,7 @@ const CODE_TABS: Array<{
   id: CodeSourceTab;
   label: string;
   shortLabel: string;
-  icon: typeof Laptop;
+  icon: typeof Globe;
 }> = [
   { id: 'folder', label: 'Local folder', shortLabel: 'Folder', icon: FolderOpen },
   { id: 'github', label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
@@ -67,6 +71,7 @@ function HomeCanvasInner() {
   const { data: health = null } = useWorkspaceHealth();
 
   const completedRuns = useMemo(() => runs.filter((r) => r.status === 'completed'), [runs]);
+  const latestThreeRuns = useMemo(() => completedRuns.slice(0, 3), [completedRuns]);
   const activeRuns = useMemo(
     () => runs.filter((r) => r.status === 'running' || r.status === 'queued'),
     [runs]
@@ -121,16 +126,6 @@ function HomeCanvasInner() {
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_62%_58%_at_50%_45%,black_20%,transparent_100%)]"
-        />
-
-        {/* Subtle Corner Reticle Marks */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none hidden lg:block absolute top-6 left-6 size-6 border-l border-t border-foreground/15"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none hidden lg:block absolute top-6 right-6 size-6 border-r border-t border-foreground/15"
         />
 
         <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-6 -mt-2">
@@ -308,17 +303,7 @@ function HomeCanvasInner() {
         className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_68%_56%_at_50%_45%,black_18%,transparent_100%)]"
       />
 
-      {/* Subtle Corner Reticle Marks — Unmistakable Probe Signature */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none hidden lg:block absolute top-6 left-6 size-6 border-l border-t border-foreground/15"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none hidden lg:block absolute top-6 right-6 size-6 border-r border-t border-foreground/15"
-      />
-
-      <div className="relative z-10 flex w-full max-w-[760px] flex-col items-center space-y-6 -mt-4">
+      <div className="relative z-10 flex w-full max-w-[820px] flex-col items-center space-y-6">
         {/* Live Instrument Telemetry Ribbon */}
         <div className="flex flex-wrap items-center justify-center gap-2">
           {activeRuns.length > 0 ? (
@@ -344,7 +329,7 @@ function HomeCanvasInner() {
                   />
                 ))}
               </span>
-              <span className="text-foreground font-bold">6 Bots Armed</span>
+              <span className="text-foreground font-bold">6 Bots Ready</span>
               <span aria-hidden="true" className="text-foreground/35">·</span>
               <span className="inline-flex items-center gap-1 font-semibold">
                 <span
@@ -376,6 +361,68 @@ function HomeCanvasInner() {
 
         {/* Probe's Signature Diagnostic Target Bay */}
         <TargetBay runs={runs} />
+
+        {/* Sleek Compact Capabilities Pill Bento (keeps canvas rich & purposeful without clutter) */}
+        <div className="w-full max-w-[760px] grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-1">
+          {[
+            { href: '/app/new-scan', icon: Globe, title: '6-Bot Swarm', sub: 'Links, forms & crashes' },
+            { href: '/app/fixes', icon: ShieldCheck, title: 'Vibe & Security', sub: 'CSP, secrets & dead UI' },
+            { href: '/app/history?tab=compare', icon: Eye, title: 'Visual Depth', sub: 'Desktop, tablet & mobile' },
+            { href: '/app?mode=code', icon: Code2, title: 'AST Code Review', sub: 'GitHub tarball & .patch' },
+          ].map((tile) => (
+            <Link
+              key={tile.title}
+              href={tile.href}
+              onPointerMove={trackPointer}
+              className="probe-spotlight group flex items-center gap-2.5 rounded-xl border border-border-strong/65 bg-card/90 px-3 py-2.5 shadow-soft transition-all hover:border-primary/50 hover:bg-card"
+            >
+              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+                <tile.icon className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[12px] font-semibold text-foreground">{tile.title}</p>
+                <p className="truncate text-[10.5px] text-muted-foreground">{tile.sub}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        {/* Compact Latest Scorecards Strip (only renders when real completed scans exist) */}
+        {latestThreeRuns.length > 0 && (
+          <div className="w-full max-w-[760px] space-y-2 pt-1">
+            <div className="flex items-center justify-between px-1">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Recent Scorecards
+              </span>
+              <Link
+                href="/app/analyse"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+              >
+                Open Analytics <ArrowUpRight className="size-3" />
+              </Link>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {latestThreeRuns.map((run) => (
+                <Link
+                  key={run.id}
+                  href={`/app/reports/${encodeURIComponent(run.id)}`}
+                  onPointerMove={trackPointer}
+                  className="probe-spotlight group flex items-center gap-3 rounded-xl border border-border-strong/65 bg-card/90 px-3 py-2.5 shadow-soft transition-all hover:border-primary/50"
+                >
+                  <ScoreRing score={run.overallScore} size={34} stroke={3.5} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-mono text-[11.5px] font-medium text-foreground group-hover:text-primary transition-colors">
+                      {stripScheme(run.targetUrl).replace(/\/$/, '')}
+                    </p>
+                    <p className="truncate font-mono text-[9.5px] text-muted-foreground">
+                      {formatDateTime(run.startedAt)}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
