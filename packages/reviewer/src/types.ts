@@ -137,11 +137,15 @@ export const CODE_EXT = new Set([
   '.py',
   '.css',
   '.html',
+  '.sql',
+  '.yml',
+  '.yaml',
+  '.sh',
 ]);
 
-export const MAX_LOCAL_FILES = 500;
-export const MAX_GITHUB_FILES = 250;
-export const MAX_FILE_BYTES = 350_000;
+export const MAX_LOCAL_FILES = 1000;
+export const MAX_GITHUB_FILES = 400;
+export const MAX_FILE_BYTES = 450_000;
 
 export function isSensitiveFilename(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, '/');

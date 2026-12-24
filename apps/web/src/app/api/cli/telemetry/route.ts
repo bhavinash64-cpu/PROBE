@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AuditReportSchema } from '@probe/schemas';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit, isDbConfigured, saveArtifacts, saveCompletedReport } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -24,7 +25,7 @@ const WrappedTelemetrySchema = z.object({
  * and persists it into Neon PostgreSQL so the user gets a live report URL + screenshot previews.
  */
 export async function POST(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   if (!checkRateLimit(`cli:${clientIp}`, 30, 60_000)) {
     return NextResponse.json(
       { error: 'RATE_LIMITED', message: 'Too many telemetry uploads.' },
@@ -44,12 +45,11 @@ export async function POST(req: NextRequest) {
     authenticated = true;
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
+  const jsonRes = await readJsonWithLimit(req, 14_000_000);
+  if (!jsonRes.ok) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
+  const body = jsonRes.data;
 
   const wrapped = WrappedTelemetrySchema.safeParse(body);
   if (!wrapped.success) {

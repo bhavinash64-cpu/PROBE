@@ -22,7 +22,10 @@ function isLocalHostname(hostname: string): boolean {
     h === '::1' ||
     h === '0:0:0:0:0:0:0:1' ||
     h === '0.0.0.0' ||
-    h.endsWith('.localhost')
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.arpa')
   );
 }
 
@@ -58,7 +61,8 @@ export function isMetadataAddress(hostname: string): boolean {
 export function isPrivateOrReservedIp(hostname: string): boolean {
   const h = normalizeHost(hostname);
 
-  // IPv6 loopback, unspecified, unique local (fc00::/7), link-local (fe80::/10), EC2 IMDSv6, IPv4-mapped forms
+  // IPv6 loopback, unspecified, ULA (fc00::/7), link-local (fe80::/10), multicast (ff00::/8),
+  // NAT64 (64:ff9b::), 6to4 tunneling (2002::/16), EC2 IMDSv6, and IPv4-mapped/translated forms
   if (h.includes(':')) {
     if (
       h === '::1' ||
@@ -68,7 +72,20 @@ export function isPrivateOrReservedIp(hostname: string): boolean {
     ) {
       return true;
     }
-    if (/^(?:fc|fd|fe[89ab])/i.test(h)) return true;
+    if (/^(?:fc|fd|fe[89ab]|ff)/i.test(h)) return true;
+    if (/^64:ff9b:(?:1:)?/i.test(h)) return true;
+    if (h.includes('::ffff:') || h.startsWith('::ffff:')) {
+      const dec = h.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
+      if (dec) return isPrivateOrReservedIp(dec);
+    }
+    // 6to4 embeds IPv4 in groups 2 & 3: 2002:<hi>:<lo>::
+    const sixToFour = h.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i);
+    if (sixToFour?.[1] && sixToFour?.[2]) {
+      const hi = parseInt(sixToFour[1], 16);
+      const lo = parseInt(sixToFour[2], 16);
+      const embedded = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+      if (isPrivateOrReservedIp(embedded)) return true;
+    }
     const mapped = h.match(/(?:^|:)ffff:(\d+\.\d+\.\d+\.\d+)$/i);
     if (mapped?.[1]) return isPrivateOrReservedIp(mapped[1]);
     const mappedHex = decodeHexMappedIpv4(h);

@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage,
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { reviewSourceDirectory } from '@probe/reviewer';
 import { runProbeScan } from '@probe/runner';
 import { normalizeAndScore } from '@probe/scoring';
@@ -38,6 +39,17 @@ function isSameOriginUrl(candidateUrl: string, origin: string): boolean {
   }
 }
 
+function isOfflineStudioUrl(candidateUrl: string): boolean {
+  try {
+    if (!candidateUrl.startsWith('file://')) return false;
+    const expected = path.resolve(ASSETS_DIR, 'offline-studio.html');
+    const actual = path.resolve(fileURLToPath(candidateUrl));
+    return actual.toLowerCase() === expected.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent): void {
   const senderUrl = event.senderFrame?.url ?? event.sender.getURL();
   if (!senderUrl) {
@@ -45,7 +57,7 @@ function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent): void {
   }
   const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
   if (isSameOriginUrl(senderUrl, configuredOrigin)) return;
-  if (senderUrl.startsWith('file://') && senderUrl.endsWith('/offline-studio.html')) return;
+  if (isOfflineStudioUrl(senderUrl)) return;
   throw new Error('IPC_DENIED: Untrusted frame attempted to access privileged Probe desktop API.');
 }
 
@@ -138,7 +150,14 @@ function createWindow(): void {
     resizable: false,
     center: true,
     ...(icon ? { icon } : {}),
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      sandbox: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+    },
   });
   void splash.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`);
 
@@ -163,6 +182,9 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      experimentalFeatures: false,
     },
   });
   mainWindow = win;
@@ -227,10 +249,15 @@ function registerIpcHandlers(): void {
       payload: { folderPath: string; options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' } }
     ) => {
       assertTrustedIpcSender(event);
-      if (!payload?.folderPath) {
+      if (!payload?.folderPath || typeof payload.folderPath !== 'string') {
         throw new Error('Folder path is required.');
       }
-      return reviewSourceDirectory(payload.folderPath, {
+      const resolved = path.resolve(payload.folderPath);
+      const parsedRoot = path.parse(resolved).root;
+      if (resolved === parsedRoot || /^\/(?:etc|proc|sys|dev|boot|root)(?:\/|$)/i.test(resolved)) {
+        throw new Error('FORBIDDEN_DIRECTORY: System root directories cannot be scanned.');
+      }
+      return reviewSourceDirectory(resolved, {
         aiReview: payload.options?.aiReview ?? false,
         aiProvider: payload.options?.aiProvider ?? 'auto',
       });
@@ -261,7 +288,8 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('probe:set-theme', (_event, theme: 'light' | 'dark') => {
+  ipcMain.handle('probe:set-theme', (event, theme: 'light' | 'dark') => {
+    assertTrustedIpcSender(event);
     if (!mainWindow || mainWindow.isDestroyed() || process.platform !== 'win32') return;
     mainWindow.setTitleBarOverlay({
       color: theme === 'dark' ? '#0A0A0A' : '#FFFFFF',
@@ -270,9 +298,15 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle('probe:open-external', (_event, url: string) => {
-    if (/^https?:\/\//i.test(url)) {
-      return shell.openExternal(url);
+  ipcMain.handle('probe:open-external', (event, rawUrl: string) => {
+    assertTrustedIpcSender(event);
+    try {
+      const parsed = new URL(rawUrl);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+        return shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid external URL
     }
     return undefined;
   });
@@ -297,11 +331,10 @@ function setupTray(): void {
       { label: 'Target Bay (Live Scan)', click: () => openRouteInWindow('/app') },
       { label: 'Fixes Inbox', click: () => openRouteInWindow('/app/fixes') },
       { label: 'Compare Runs', click: () => openRouteInWindow('/app/history?tab=compare') },
-      { label: 'Code Review Studio', click: () => openRouteInWindow('/app/code-review') },
+      { label: 'Analytics', click: () => openRouteInWindow('/app/analyse') },
+      { label: 'Code Review Studio', click: () => openRouteInWindow('/app?mode=code') },
       { type: 'separator' },
-      { label: 'Agents & Playbooks', click: () => openRouteInWindow('/app/agents') },
-      { label: 'Automations', click: () => openRouteInWindow('/app/automations') },
-      { label: 'Sync & Settings', click: () => openRouteInWindow('/app/settings') },
+      { label: 'Settings', click: () => openRouteInWindow('/app/settings') },
       { type: 'separator' },
       {
         label: 'Open Same Workspace in Browser',
@@ -356,13 +389,17 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.on('will-navigate', (event, targetUrl) => {
     const configuredOrigin = new URL(getConfiguredAppUrl()).origin;
-    const isOfflineStudio = targetUrl.startsWith('file://') && targetUrl.endsWith('/offline-studio.html');
-    if (isSameOriginUrl(targetUrl, configuredOrigin) || isOfflineStudio || targetUrl.startsWith('data:text/html')) {
+    if (isSameOriginUrl(targetUrl, configuredOrigin) || isOfflineStudioUrl(targetUrl) || targetUrl.startsWith('data:text/html')) {
       return;
     }
     event.preventDefault();
-    if (/^https?:\/\//i.test(targetUrl)) {
-      void shell.openExternal(targetUrl);
+    try {
+      const parsed = new URL(targetUrl);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignore invalid URL
     }
   });
 

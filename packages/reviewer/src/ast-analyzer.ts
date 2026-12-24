@@ -26,6 +26,8 @@ export interface FileAnalysisResult {
 
 const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'Stripe Live Secret Key', regex: /\b(sk_live_[A-Za-z0-9]{16,})\b/ },
+  { label: 'Stripe Restricted Key', regex: /\b(rk_live_[A-Za-z0-9]{16,})\b/ },
+  { label: 'Stripe Webhook Signing Secret', regex: /\b(whsec_[A-Za-z0-9]{20,})\b/ },
   { label: 'Anthropic API Key', regex: /\b(sk-ant-[A-Za-z0-9_-]{24,})\b/ },
   { label: 'SendGrid API Key', regex: /\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b/ },
   { label: 'OpenRouter API Key', regex: /\b(sk-or-v1-[A-Za-z0-9]{16,})\b/ },
@@ -34,9 +36,12 @@ const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'GitHub Fine-Grained Token', regex: /\b(github_pat_[A-Za-z0-9_]{30,})\b/ },
   { label: 'AWS Access Key ID', regex: /\b(AKIA[0-9A-Z]{16})\b/ },
   { label: 'Slack Bot Token', regex: /\b(xoxb-[0-9A-Za-z-]{20,})\b/ },
+  { label: 'Mailgun API Key', regex: /\b(key-[0-9a-zA-Z]{32})\b/ },
   { label: 'Google API Key', regex: /\b(AIza[0-9A-Za-z_-]{32,})\b/ },
+  { label: 'Signed JWT Token Literal', regex: /\b(eyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,})\b/ },
   { label: 'Private Key Block', regex: /(-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)/ },
   { label: 'Hardcoded Postgres Credential URL', regex: /\b(postgres(?:ql)?:\/\/[^/\s:'"`]+:[^@\s'"`]{6,}@[^\s'"`]+)/i },
+  { label: 'Generic Hardcoded Secret Assignment', regex: /\b(?:SECRET_KEY|API_SECRET|JWT_SECRET|SIGNING_SECRET|DB_PASSWORD|MASTER_KEY|PRIVATE_KEY)\s*[:=]\s*['"`]([^'"`\s]{12,})['"`]/ },
 ];
 
 const HOOK_NAMES = new Set([
@@ -218,6 +223,8 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
     tsIgnoreCount: 0,
   };
 
+  let nonNullAssertions = 0;
+
   const push = (
     ruleId: string,
     category: CodeReviewCategory,
@@ -232,7 +239,8 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
     const safeLine = Math.max(1, Math.min(lines.length, line));
     const dedup = `${ruleId}:${norm}:${safeLine}`;
     if (seenKeys.has(dedup)) return;
-    const cap = options?.capPerFile ?? 5;
+    // Inch-by-inch line auditing: never silently hide findings after 2-5 lines unless extreme spam
+    const cap = Math.max(options?.capPerFile ?? 30, 30);
     const count = perRuleCount.get(ruleId) ?? 0;
     if (count >= cap) return;
     seenKeys.add(dedup);
@@ -316,17 +324,28 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
     }
   }
 
-  // Non-JS/TS files (CSS, HTML, Python) get targeted high-signal checks
+  // Non-JS/TS files (HTML, SQL, YAML, Shell, CSS, Python) get line-by-line deep security checks
   if (!isSourceJsTs) {
-    if (norm.toLowerCase().endsWith('.html')) {
-      for (let i = 0; i < lines.length; i++) {
-        const raw = lines[i] ?? '';
+    const lowerNorm = norm.toLowerCase();
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i] ?? '';
+      const ln = i + 1;
+      if (lowerNorm.endsWith('.html')) {
         if (/<img\s+(?![^>]*\balt=)[^>]*>/i.test(raw)) {
-          push('a11y-img-alt', 'accessibility', 'warning', i + 1, 'Image element missing alt attribute', '<img> lacks an alt attribute for screen readers.', 'Add meaningful alt text or alt="" for decorative images.', 0.95);
+          push('a11y-img-alt', 'accessibility', 'warning', ln, 'Image element missing alt attribute', '<img> lacks an alt attribute for screen readers.', 'Add meaningful alt text or alt="" for decorative images.', 0.95);
         }
         if (/<script[^>]*\bsrc=["']http:\/\//i.test(raw)) {
-          push('sec-mixed-content', 'security', 'warning', i + 1, 'Insecure HTTP script include', 'Loading scripts over plain HTTP exposes visitors to MITM injection.', 'Switch to HTTPS.', 0.96);
+          push('sec-mixed-content', 'security', 'warning', ln, 'Insecure HTTP script include', 'Loading scripts over plain HTTP exposes visitors to MITM injection.', 'Switch to HTTPS.', 0.96);
         }
+      }
+      if (lowerNorm.endsWith('.sh') && /\bcurl\b[^|]*\|\s*(?:ba)?sh\b/i.test(raw)) {
+        push('sec-pipe-to-shell', 'security', 'critical', ln, 'Remote script piped directly into shell (curl | sh)', 'Executing remote scripts without checksum/signature verification enables trivial supply-chain RCE.', 'Download, verify SHA-256 checksum, then execute.', 0.96);
+      }
+      if ((lowerNorm.endsWith('.yml') || lowerNorm.endsWith('.yaml')) && /\$\{\{\s*github\.event\.(?:issue|pull_request|comment|head_ref)[^}]*\}\}/.test(raw)) {
+        push('sec-gha-script-injection', 'security', 'critical', ln, 'GitHub Actions expression injection via untrusted event field', 'Interpolating `${{ github.event.* }}` directly inside `run:` allows PR authors to execute arbitrary shell commands.', 'Pass event strings via an `env:` variable (`"$TITLE"`) instead of inline `${{ ... }}` interpolation.', 0.93);
+      }
+      if (lowerNorm.endsWith('.sql') && /\bDELETE\s+FROM\s+[A-Za-z0-9_."`]+\s*;/i.test(raw)) {
+        push('rel-sql-unbounded-delete', 'reliability', 'critical', ln, 'Unbounded DELETE FROM without WHERE clause', 'Executing `DELETE FROM table;` wipes all rows unconditionally.', 'Add an explicit `WHERE` predicate or use `TRUNCATE` intentionally.', 0.95);
       }
     }
     return { findings, stats };
@@ -358,9 +377,26 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
   const isUiFile = /\.(tsx|jsx)$/.test(norm) && (isClientComponent || /(?:^|\/)(?:components|app)\//.test(norm));
 
   const visit = (node: ts.Node) => {
-    // 1. Track explicit `any` type annotations
+    // 1. Track explicit `any` type annotations & non-null `!` crash risks
     if (node.kind === ts.SyntaxKind.AnyKeyword) {
       stats.anyCount++;
+    }
+    if (ts.isNonNullExpression(node)) {
+      nonNullAssertions++;
+      if (nonNullAssertions <= 10 && ts.isNonNullExpression(node.expression)) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'rel-non-null-chain',
+          'reliability',
+          'warning',
+          line,
+          'Chained TypeScript non-null assertion (!)',
+          'Chained `!` assertions bypass compiler null checks and throw runtime TypeErrors if an optional property is missing.',
+          'Use optional chaining (`?.`) and explicit null guards before dereferencing.',
+          0.9,
+          { column }
+        );
+      }
     }
 
     // 2. Private server env leak in "use client" module
@@ -505,6 +541,116 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
         0.98,
         { column }
       );
+    }
+
+    // 6a. Unsafe Electron BrowserWindow webPreferences or child_process { shell: true }
+    if (ts.isPropertyAssignment(node)) {
+      const propKey = node.name.getText(sf);
+      if (
+        (propKey === 'nodeIntegration' && node.initializer.kind === ts.SyntaxKind.TrueKeyword) ||
+        (propKey === 'webSecurity' && node.initializer.kind === ts.SyntaxKind.FalseKeyword) ||
+        (propKey === 'contextIsolation' && node.initializer.kind === ts.SyntaxKind.FalseKeyword) ||
+        (propKey === 'allowRunningInsecureContent' && node.initializer.kind === ts.SyntaxKind.TrueKeyword)
+      ) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'sec-electron-unsafe',
+          'security',
+          'critical',
+          line,
+          `Insecure Electron BrowserWindow setting (${propKey})`,
+          `Enabling \`${propKey}: ${node.initializer.getText(sf)}\` weakens renderer sandboxing and enables XSS-to-RCE escalation.`,
+          'Keep `contextIsolation: true`, `nodeIntegration: false`, `webSecurity: true`, and `allowRunningInsecureContent: false`.',
+          0.97,
+          { column }
+        );
+      }
+      if (propKey === 'shell' && node.initializer.kind === ts.SyntaxKind.TrueKeyword && isBackendFile) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'sec-child-process-shell',
+          'security',
+          'warning',
+          line,
+          'Child process launched with shell: true',
+          'Passing `shell: true` to `spawn`/`execFile` passes arguments through OS shell interpretation, increasing command-injection risk.',
+          'Keep `shell: false` (default) and pass discrete arguments in an array.',
+          0.9,
+          { column }
+        );
+      }
+    }
+
+    // 6ab. Unreachable statements after unconditional return / throw inside a block
+    if (ts.isBlock(node) && node.statements.length > 1) {
+      for (let i = 0; i < node.statements.length - 1; i++) {
+        const stmt = node.statements[i]!;
+        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) {
+          const nextStmt = node.statements[i + 1]!;
+          if (!ts.isFunctionDeclaration(nextStmt)) {
+            const { line, column } = lineCol(nextStmt.getStart(sf));
+            push(
+              'maint-unreachable-code',
+              'reliability',
+              'warning',
+              line,
+              'Unreachable statement after return/throw',
+              'Code placed directly after an unconditional `return` or `throw` inside the same block will never execute.',
+              'Remove dead code or fix control flow branching.',
+              0.96,
+              { column }
+            );
+          }
+          break;
+        }
+      }
+    }
+
+    // 6ac. Timing-unsafe secret/signature/token comparison using === / !==
+    if (
+      ts.isBinaryExpression(node) &&
+      (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    ) {
+      const lhs = node.left.getText(sf);
+      const rhs = node.right.getText(sf);
+      const secVarRe = /\b(?:hmac|signature|webhookSig|expectedHash|computedHash|expectedSig|apiSecret|syncKeyHash|webhookSecret|secretToken)\b/i;
+      if (secVarRe.test(lhs) && !/null|undefined|['"]['"]/.test(rhs)) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'sec-timing-unsafe-compare',
+          'security',
+          'warning',
+          line,
+          `Timing-unsafe secret comparison (${lhs})`,
+          'Comparing cryptographic hashes, HMAC signatures, or secrets with `===` leaks length/prefix bytes via timing side-channels.',
+          'Compare fixed-length digests using `crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))`.',
+          0.91,
+          { column }
+        );
+      }
+    }
+
+    // 6ad. Unbounded infinite loop check (while (true) with no break/return/throw)
+    if (
+      ts.isWhileStatement(node) &&
+      node.expression.kind === ts.SyntaxKind.TrueKeyword
+    ) {
+      const bodyText = node.statement.getText(sf);
+      if (!/\b(?:break|return|throw|yield|await)\b/.test(bodyText)) {
+        const { line, column } = lineCol(node.getStart(sf));
+        push(
+          'rel-infinite-loop',
+          'reliability',
+          'critical',
+          line,
+          'Synchronous infinite while(true) loop without exit',
+          'Loop has no `break`, `return`, `throw`, or `await` checkpoint and will freeze the thread completely.',
+          'Add an explicit termination guard or yield cleanly.',
+          0.95,
+          { column }
+        );
+      }
     }
 
     // 6b. Hardcoded wildcard CORS header ('Access-Control-Allow-Origin': '*')
@@ -656,6 +802,27 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
       const calleeText = node.expression.getText(sf);
       const { line, column } = lineCol(node.getStart(sf));
       const firstArg = node.arguments[0];
+
+      // .forEach(async (...) => ...) drops rejected promises & runs without awaiting iterations
+      if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'forEach' &&
+        firstArg &&
+        (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg)) &&
+        Boolean(firstArg.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
+      ) {
+        push(
+          'rel-async-foreach',
+          'reliability',
+          'warning',
+          line,
+          'Async callback passed to Array.forEach()',
+          '`Array.prototype.forEach` ignores returned Promises—async iterations finish out-of-order and unhandled rejections escape try/catch.',
+          'Replace with `for (const item of items) { await ... }` or `await Promise.all(items.map(...))`.',
+          0.96,
+          { column }
+        );
+      }
 
       // eval() / new Function() / string setTimeout
       if (
@@ -1299,7 +1466,7 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
 
   visit(sf);
 
-  // Flag excessive explicit `any` usage per file
+  // Flag excessive explicit `any` or `!` assertions per file
   if (stats.anyCount >= 5) {
     push(
       'maint-any-explosion',
@@ -1310,6 +1477,18 @@ export function analyzeFileWithAst(relPath: string, content: string): FileAnalys
       `Using \`any\` ${stats.anyCount} times bypasses TypeScript safety across this module.`,
       'Replace `any` with `unknown` + Zod/type guards or concrete domain interfaces.',
       0.9
+    );
+  }
+  if (nonNullAssertions >= 6) {
+    push(
+      'maint-nonnull-overuse',
+      'reliability',
+      'polish',
+      1,
+      `Frequent non-null "!" assertions (${nonNullAssertions} occurrences)`,
+      `${nonNullAssertions} TypeScript \`!\` assertions suppress undefined checks and risk runtime crashes.`,
+      'Replace non-null assertions with optional chaining (`?.`) or explicit guards.',
+      0.88
     );
   }
 

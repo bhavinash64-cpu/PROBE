@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { resolveAndValidateTargetUrl } from '@probe/schemas';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
 import { getDemoAiUsage } from '@/lib/server/demo-quota';
 
@@ -15,7 +16,7 @@ const FetchModelsBodySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   const usage = getDemoAiUsage(clientIp);
   return NextResponse.json({ demoQuota: usage });
 }
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
  * NEVER persists the user's API key on Probe's server or logs.
  */
 export async function POST(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   if (!checkRateLimit(`ai-models:${clientIp}`, 25, 60_000)) {
     return NextResponse.json(
       { error: 'RATE_LIMITED', message: 'Too many model lookup requests. Try again shortly.' },
@@ -33,12 +34,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
+  const jsonRes = await readJsonWithLimit(req, 16_384);
+  if (!jsonRes.ok) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
+  const body = jsonRes.data;
 
   const parsed = FetchModelsBodySchema.safeParse(body);
   if (!parsed.success) {

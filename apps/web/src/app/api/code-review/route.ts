@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { parseGitHubUrl, reviewCodeSnippet, reviewGitHubTarget, reviewSourceDirectory } from '@probe/reviewer';
 import { consumeDemoAiQuota } from '@/lib/server/demo-quota';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -31,12 +32,11 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
 ]);
 
 export async function POST(req: NextRequest) {
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON request body.' }, { status: 400 });
+  const jsonRes = await readJsonWithLimit(req, 262_144);
+  if (!jsonRes.ok) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
+  const body = jsonRes.data;
 
   const parsed = CodeReviewBodySchema.safeParse(body);
   if (!parsed.success) {
@@ -47,10 +47,10 @@ export async function POST(req: NextRequest) {
   }
 
   // Strictly cap non-BYOK AI code reviews at 5..10 (default 8) to protect demo keys
-  const clientIpForQuota = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   const hasByokKey = Boolean(req.headers.get('x-probe-byok-key')?.trim());
   if (parsed.data.aiReview && !hasByokKey) {
-    const quota = consumeDemoAiQuota(clientIpForQuota);
+    const quota = consumeDemoAiQuota(clientIp);
     if (!quota.allowed) {
       return NextResponse.json(
         {
@@ -63,7 +63,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (parsed.data.mode === 'snippet') {
-    const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
     if (!checkRateLimit(`cr-snip:${clientIp}`, 30, 60_000)) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Too many snippet review requests. Retry shortly.' },
@@ -82,7 +81,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (parsed.data.mode === 'github') {
-    const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
     if (!checkRateLimit(`cr-gh:${clientIp}`, 15, 60_000)) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Too many GitHub review requests. Retry shortly.' },

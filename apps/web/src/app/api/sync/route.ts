@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { neon } from '@neondatabase/serverless';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -46,17 +47,18 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-/** Recursively strip any sensitive fields (apiKey, secret, token, password) before persisting sync blobs. */
+/** Recursively strip sensitive fields and prototype pollution keys before persisting sync blobs. */
 function sanitizePayload(value: unknown, depth = 0): unknown {
   if (depth > 8) return undefined;
   if (Array.isArray(value)) return value.slice(0, 120).map((item) => sanitizePayload(item, depth + 1));
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, v] of Object.entries(value)) {
-      if (/(?:apikey|api_key|secret|password|bearertoken|syncKey)/i.test(k)) continue;
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (/(?:apikey|api_key|secret|password|bearertoken|syncKey|privatekey|credential|auth_?token)/i.test(k)) continue;
       out[k] = sanitizePayload(v, depth + 1);
     }
-    return out;
+    return { ...out };
   }
   if (typeof value === 'string') return value.slice(0, 32_000);
   return value;
@@ -87,6 +89,10 @@ async function ensureSyncTable() {
  * Fetches strictly the authenticated user's synced Browser <-> Desktop workspace state.
  */
 export async function GET(req: NextRequest) {
+  const clientIp = getTrustedClientIp(req);
+  if (!checkRateLimit(`sync-get:${clientIp}`, 40, 60_000)) {
+    return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many sync reads.' }, { status: 429 });
+  }
   const email = (req.nextUrl.searchParams.get('email') ?? '').toLowerCase().trim();
   const syncKey = (req.headers.get('x-probe-sync-key') ?? '').trim();
   if (!email || !syncKey || syncKey.length < 6) {
@@ -142,17 +148,16 @@ export async function GET(req: NextRequest) {
  * Persists strictly sanitized, per-user workspace state (runs/images already sync via Neon PG).
  */
 export async function PUT(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   if (!checkRateLimit(`sync:${clientIp}`, 60, 60_000)) {
     return NextResponse.json({ error: 'RATE_LIMITED', message: 'Too many sync updates.' }, { status: 429 });
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
+  const jsonRes = await readJsonWithLimit(req, 262_144);
+  if (!jsonRes.ok) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
+  const body = jsonRes.data;
 
   const parsed = SyncStateSchema.safeParse(body);
   if (!parsed.success) {

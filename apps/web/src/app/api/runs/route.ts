@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ExecutionModeSchema, resolveAndValidateTargetUrl } from '@probe/schemas';
 import { dispatchCloudRun } from '@/lib/server/live-runner';
 import { consumeDemoAiQuota, getDemoAiUsage } from '@/lib/server/demo-quota';
+import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit, createRun, isDbConfigured, listAllRuns, purgeExpiredArtifacts } from '@/lib/server/store';
 
 export const runtime = 'nodejs';
@@ -30,7 +31,7 @@ const CreateRunBodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+  const clientIp = getTrustedClientIp(req);
   if (!checkRateLimit(`runs:${clientIp}`, 20, 60_000)) {
     return NextResponse.json(
       { error: 'RATE_LIMITED', message: 'Too many scan requests. Try again shortly.' },
@@ -38,12 +39,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'INVALID_JSON', message: 'Invalid JSON body.' }, { status: 400 });
+  const jsonRes = await readJsonWithLimit(req, 65_536);
+  if (!jsonRes.ok) {
+    return NextResponse.json({ error: jsonRes.error, message: jsonRes.message }, { status: jsonRes.status });
   }
+  const body = jsonRes.data;
 
   const parsed = CreateRunBodySchema.safeParse(body);
   if (!parsed.success) {
