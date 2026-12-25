@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ShieldCheck, Terminal, Globe, ArrowRight, Activity, Wrench, CheckCircle2, Laptop } from 'lucide-react';
+import { ShieldCheck, Terminal, Globe, ArrowRight, Activity, Wrench, CheckCircle2, Laptop, Download } from 'lucide-react';
 import { ProbeLogo } from '@/components/probe/logo';
 import { LiveScanDemo } from '@/components/probe/landing/live-scan-demo';
 import { ScrollStory } from '@/components/probe/landing/scroll-story';
@@ -50,6 +50,13 @@ export default function HomePage() {
             <Link href="/app" className="inline-flex min-h-11 items-center px-2 hover:text-foreground transition-colors">
               Workspace
             </Link>
+            <a
+              href="/api/download/windows"
+              className="hidden md:inline-flex min-h-11 items-center gap-1.5 px-2 hover:text-foreground transition-colors"
+            >
+              <Download className="size-3.5" />
+              Windows App
+            </a>
             <Button asChild size="lg" className="min-h-11 px-4">
               <Link href="/app/new-scan">
                 Open App <ArrowRight className="size-3.5" />
@@ -144,15 +151,18 @@ export default function HomePage() {
             ) : (
               <div className="rounded-lg border border-border bg-card p-4 text-left flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <p className="text-sm font-medium text-foreground">Probe Windows App + Code Reviewer</p>
-                  <p className="text-xs text-muted-foreground">Pick any local folder for AI/static code audit or scan localhost with zero CLI commands.</p>
+                  <p className="text-sm font-medium text-foreground">Probe Windows Desktop (v0.1.0)</p>
+                  <p className="text-xs text-muted-foreground">Scan localhost behind firewalls, audit local folders with AI, and sync automatically with web.</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button asChild size="sm" variant="outline" className="min-h-11">
                     <Link href="/app/code-review">Code Reviewer</Link>
                   </Button>
-                  <Button asChild size="sm" className="min-h-11">
-                    <Link href="/app">Open App</Link>
+                  <Button asChild size="sm" className="min-h-11 gap-1.5">
+                    <a href="/api/download/windows">
+                      <Download className="size-3.5" />
+                      Download .exe (88.7 MB)
+                    </a>
                   </Button>
                 </div>
               </div>

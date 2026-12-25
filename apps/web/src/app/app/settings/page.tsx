@@ -590,6 +590,18 @@ function SettingsInner() {
                   }
                 />
                 <Row
+                  title="Windows Desktop installer (v0.1.0)"
+                  desc="Download Probe-Setup-0.1.0.exe (88.7 MB) for native localhost scans and local repo auditing."
+                  control={
+                    <a
+                      href="/api/download/windows"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-95"
+                    >
+                      <Download className="size-3.5" /> Download .exe
+                    </a>
+                  }
+                />
+                <Row
                   title="Local CLI runner"
                   desc="Scan localhost behind firewalls with zero public tunnels."
                   control={

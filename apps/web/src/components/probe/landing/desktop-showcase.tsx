@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ArrowUp, Check, FolderKanban, Globe, History, LayoutDashboard, Loader2, Plus, Settings, Sparkles, Terminal } from "lucide-react";
+import { ArrowRight, ArrowUp, Check, Download, FolderKanban, Globe, History, LayoutDashboard, Loader2, Plus, Settings, Sparkles, Terminal } from "lucide-react";
 
 import { Reveal } from "@/components/probe/fx";
 import { Magnetic, Parallax, ScrollTilt } from "@/components/probe/motion";
@@ -52,15 +52,15 @@ export function DesktopShowcase() {
           </p>
           <div className="mt-7 flex flex-wrap justify-center gap-3">
             <Magnetic>
-              <Button asChild size="lg" className="active:scale-95">
-                <Link href="/app">
-                  Open workspace <ArrowRight />
-                </Link>
+              <Button asChild size="lg" className="active:scale-95 gap-2">
+                <a href="/api/download/windows">
+                  <Download className="size-4" /> Download for Windows (.exe)
+                </a>
               </Button>
             </Magnetic>
             <Button asChild size="lg" variant="outline" className="min-h-11">
-              <Link href="/app/code-review">
-                Code Reviewer
+              <Link href="/app">
+                Open workspace <ArrowRight />
               </Link>
             </Button>
           </div>
