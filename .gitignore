@@ -15,3 +15,7 @@ test-results/
 versions/
 temp(reference) delete at last/
 .neon
+.vercel
+
+.vercel
+.env*
