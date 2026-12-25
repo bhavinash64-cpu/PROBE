@@ -17,7 +17,7 @@ const FetchModelsBodySchema = z.object({
 
 export async function GET(req: NextRequest) {
   const clientIp = getTrustedClientIp(req);
-  const usage = getDemoAiUsage(clientIp);
+  const usage = await getDemoAiUsage(clientIp);
   return NextResponse.json({ demoQuota: usage });
 }
 

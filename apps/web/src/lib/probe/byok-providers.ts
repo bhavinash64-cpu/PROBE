@@ -35,10 +35,10 @@ export const TOP_AI_PROVIDERS: AiProviderSpec[] = [
     name: 'NVIDIA NIM',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     keysPageUrl: 'https://build.nvidia.com/',
-    defaultModel: 'meta/llama-3.2-90b-vision-instruct',
+    defaultModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     supportsVision: true,
     authStyle: 'bearer',
-    note: 'High-throughput Llama vision & coding endpoints hosted on NVIDIA GPUs.',
+    note: 'Ultra-fast Nemotron 3.5 Lightning & 120B Super-VL endpoints on NVIDIA GPUs.',
   },
   {
     id: 'openai',

@@ -42,6 +42,7 @@ function extractFirstJsonObject(text: string): string {
 
 function parseModelJson(rawText: string): VisualCritiqueResponse | null {
   const stripped = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
@@ -69,11 +70,13 @@ async function callOpenAiCompatibleVision(params: {
   prompt: string;
   screenshotBase64: string;
   useResponseFormat: boolean;
+  disableThinking?: boolean;
   extraHeaders?: Record<string, string>;
 }): Promise<AiAnalysisResult> {
   const bodyPayload: Record<string, unknown> = {
     model: params.model,
     temperature: 0.1,
+    max_tokens: 1400,
     messages: [
       {
         role: 'user',
@@ -89,6 +92,10 @@ async function callOpenAiCompatibleVision(params: {
   };
   if (params.useResponseFormat) {
     bodyPayload.response_format = { type: 'json_object' };
+  }
+  if (params.disableThinking) {
+    // Disables Nemotron/Qwen chain-of-thought preamble so strict JSON returns in ~3s instead of exhausting tokens
+    bodyPayload.chat_template_kwargs = { enable_thinking: false };
   }
 
   const controller = new AbortController();
@@ -121,8 +128,12 @@ async function callOpenAiCompatibleVision(params: {
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    if (res.status === 400 && params.useResponseFormat) {
-      return callOpenAiCompatibleVision({ ...params, useResponseFormat: false });
+    if (res.status === 400 && (params.useResponseFormat || params.disableThinking)) {
+      return callOpenAiCompatibleVision({
+        ...params,
+        useResponseFormat: false,
+        disableThinking: false,
+      });
     }
     return {
       critique: null,
@@ -136,10 +147,11 @@ async function callOpenAiCompatibleVision(params: {
   }
 
   const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
-  const content = data.choices?.[0]?.message?.content ?? '';
+  const msg = data.choices?.[0]?.message;
+  const content = (msg?.content ?? '').trim() || (msg?.reasoning_content ?? '');
   const critique = parseModelJson(content);
   return {
     critique,
@@ -200,39 +212,50 @@ export async function analyzeScreenshotWithVision(params: {
 
   const runNvidia = async () => {
     if (!hasNvidia) return null;
-    const model = params.model ?? process.env.NVIDIA_VISION_MODEL ?? 'meta/llama-3.2-90b-vision-instruct';
-    const tried = new Set<string>();
-    const maxAttempts = params.nvidiaApiKey ? 1 : 3;
+    const candidates = params.model
+      ? [params.model]
+      : process.env.NVIDIA_VISION_MODEL
+        ? [process.env.NVIDIA_VISION_MODEL]
+        : ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const acq = acquireProviderKey('nvidia', params.nvidiaApiKey, tried);
-      if (!acq.ok) {
-        if (acq.reason === 'OVERCROWDED') sawOvercrowded = true;
-        errors.push(acq.message);
-        break;
-      }
-      tried.add(acq.slot.key);
-      try {
-        const result = await callOpenAiCompatibleVision({
-          provider: 'nvidia',
-          endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
-          apiKey: acq.slot.key,
-          model,
-          prompt,
-          screenshotBase64: params.screenshotBase64,
-          useResponseFormat: false,
-        });
-        if (result.critique) return result;
-        if (result.overcrowded) {
-          sawOvercrowded = true;
-          acq.slot.reportRateLimit();
-          continue;
+    for (const model of candidates) {
+      const tried = new Set<string>();
+      const maxAttempts = params.nvidiaApiKey ? 1 : Math.min(Math.max(pool.nvidiaTotalKeys, 1), 5);
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const acq = acquireProviderKey('nvidia', params.nvidiaApiKey, tried);
+        if (!acq.ok) {
+          if (acq.reason === 'OVERCROWDED') sawOvercrowded = true;
+          errors.push(acq.message);
+          break;
         }
-        acq.slot.reportTransientError();
-        if (result.skippedReason) errors.push(result.skippedReason);
-        break;
-      } finally {
-        acq.slot.release();
+        tried.add(acq.slot.key);
+        try {
+          const result = await callOpenAiCompatibleVision({
+            provider: 'nvidia',
+            endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+            apiKey: acq.slot.key,
+            model,
+            prompt,
+            screenshotBase64: params.screenshotBase64,
+            useResponseFormat: false,
+            disableThinking: /nemotron-3|qwen4/i.test(model),
+          });
+          if (result.critique) {
+            acq.slot.reportSuccess();
+            return result;
+          }
+          if (result.overcrowded) {
+            sawOvercrowded = true;
+            acq.slot.reportRateLimit();
+            continue;
+          }
+          acq.slot.reportTransientError();
+          if (result.skippedReason) errors.push(result.skippedReason);
+          break;
+        } finally {
+          acq.slot.release();
+        }
       }
     }
     return null;
@@ -244,7 +267,12 @@ export async function analyzeScreenshotWithVision(params: {
       ? [params.model]
       : process.env.OPENROUTER_VISION_MODEL
         ? [process.env.OPENROUTER_VISION_MODEL]
-        : ['nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'];
+        : [
+            'nvidia/nemotron-3.5-super-vl:free',
+            'google/gemma-4-26b-a4b-it:free',
+            'google/gemma-4-31b-it:free',
+            'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+          ];
     const acq = acquireProviderKey('openrouter', params.openRouterApiKey);
     if (!acq.ok) {
       if (acq.reason === 'OVERCROWDED') sawOvercrowded = true;
@@ -261,12 +289,16 @@ export async function analyzeScreenshotWithVision(params: {
           prompt,
           screenshotBase64: params.screenshotBase64,
           useResponseFormat: true,
+          disableThinking: /nemotron-3/i.test(model),
           extraHeaders: {
             'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
             'X-Title': 'Probe QA',
           },
         });
-        if (result.critique) return result;
+        if (result.critique) {
+          acq.slot.reportSuccess();
+          return result;
+        }
         if (result.overcrowded) {
           sawOvercrowded = true;
           acq.slot.reportRateLimit();

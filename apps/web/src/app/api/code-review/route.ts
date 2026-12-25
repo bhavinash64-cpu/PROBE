@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
   const byokProvider = req.headers.get('x-probe-byok-provider')?.trim().toLowerCase() || '';
   const hasByokKey = Boolean(byokKey);
   if (parsed.data.aiReview && !hasByokKey) {
-    const quota = consumeDemoAiQuota(clientIp);
+    const quota = await consumeDemoAiQuota(clientIp);
     if (!quota.allowed) {
       return NextResponse.json(
         {

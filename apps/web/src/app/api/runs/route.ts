@@ -89,9 +89,9 @@ export async function POST(req: NextRequest) {
   // Protect founder's demo AI key: strictly cap non-BYOK AI runs at 5..10 (default 8)
   const hasByokKey = Boolean(req.headers.get('x-probe-byok-key')?.trim());
   let effectiveSkipAi = parsed.data.skipAi ?? false;
-  let demoRemaining = getDemoAiUsage(clientIp).remaining;
+  let demoRemaining = (await getDemoAiUsage(clientIp)).remaining;
   if (!effectiveSkipAi && !hasByokKey) {
-    const quota = consumeDemoAiQuota(clientIp);
+    const quota = await consumeDemoAiQuota(clientIp);
     demoRemaining = quota.remaining;
     if (!quota.allowed) {
       // Deterministic Playwright scan still runs 100%, just without draining the demo AI key

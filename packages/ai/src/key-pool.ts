@@ -11,7 +11,9 @@ interface KeySlot {
 export interface AcquiredAiKey {
   key: string;
   isPoolKey: boolean;
+  poolSize: number;
   release: () => void;
+  reportSuccess: () => void;
   reportRateLimit: (retryAfterSeconds?: number) => void;
   reportTransientError: () => void;
 }
@@ -35,6 +37,7 @@ const MAX_INFLIGHT_PER_KEY = 4;
 
 const g = globalThis as unknown as {
   __probeAiKeyPool?: Record<PoolProvider, Map<string, KeySlot>>;
+  __probeAiRoundRobin?: Record<PoolProvider, number>;
 };
 
 function getRegistry(): Record<PoolProvider, Map<string, KeySlot>> {
@@ -45,6 +48,15 @@ function getRegistry(): Record<PoolProvider, Map<string, KeySlot>> {
     };
   }
   return g.__probeAiKeyPool;
+}
+
+function getRrCursor(provider: PoolProvider): number {
+  if (!g.__probeAiRoundRobin) {
+    g.__probeAiRoundRobin = { nvidia: 0, openrouter: 0 };
+  }
+  const idx = g.__probeAiRoundRobin[provider];
+  g.__probeAiRoundRobin[provider] = (idx + 1) % 100_000;
+  return idx;
 }
 
 function parseEnvKeys(provider: PoolProvider): string[] {
@@ -112,7 +124,9 @@ export function acquireProviderKey(
       slot: {
         key: trimmedOverride,
         isPoolKey: false,
+        poolSize: 1,
         release: () => {},
+        reportSuccess: () => {},
         reportRateLimit: () => {},
         reportTransientError: () => {},
       },
@@ -129,15 +143,20 @@ export function acquireProviderKey(
   }
 
   const now = Date.now();
+  const rrOffset = getRrCursor(provider);
   const candidates = slots
-    .filter((s) => s.cooldownUntil <= now && !excludeKeys?.has(s.key) && s.inFlight < MAX_INFLIGHT_PER_KEY)
+    .map((slot, index) => ({ slot, rrRank: (index + slots.length - (rrOffset % slots.length)) % slots.length }))
+    .filter(({ slot }) => slot.cooldownUntil <= now && !excludeKeys?.has(slot.key) && slot.inFlight < MAX_INFLIGHT_PER_KEY)
     .sort((a, b) => {
-      if (a.inFlight !== b.inFlight) return a.inFlight - b.inFlight;
-      if (a.consecutiveErrors !== b.consecutiveErrors) return a.consecutiveErrors - b.consecutiveErrors;
-      return a.lastUsedAt - b.lastUsedAt;
+      if (a.slot.inFlight !== b.slot.inFlight) return a.slot.inFlight - b.slot.inFlight;
+      if (a.slot.consecutiveErrors !== b.slot.consecutiveErrors) {
+        return a.slot.consecutiveErrors - b.slot.consecutiveErrors;
+      }
+      if (a.slot.lastUsedAt !== b.slot.lastUsedAt) return a.slot.lastUsedAt - b.slot.lastUsedAt;
+      return a.rrRank - b.rrRank;
     });
 
-  const chosen = candidates[0];
+  const chosen = candidates[0]?.slot;
   if (!chosen) {
     return {
       ok: false,
@@ -155,10 +174,15 @@ export function acquireProviderKey(
     slot: {
       key: chosen.key,
       isPoolKey: true,
+      poolSize: slots.length,
       release: () => {
         if (released) return;
         released = true;
         chosen.inFlight = Math.max(0, chosen.inFlight - 1);
+      },
+      reportSuccess: () => {
+        chosen.consecutiveErrors = 0;
+        chosen.cooldownUntil = 0;
       },
       reportRateLimit: (retryAfterSeconds?: number) => {
         chosen.consecutiveErrors += 1;

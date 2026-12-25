@@ -223,11 +223,25 @@ async function runAiCodeReviewBatch(params: {
     endpoint: string,
     apiKey: string,
     model: string,
-    useResponseFormat = prov === 'openrouter'
+    useResponseFormat = prov === 'openrouter',
+    disableThinking = /nemotron-3|qwen4/i.test(model)
   ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number; status?: number } | null> => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45_000);
+    const timer = setTimeout(() => controller.abort(), 30_000);
     try {
+      const payload: Record<string, unknown> = {
+        model,
+        temperature: 0.1,
+        max_tokens: 2400,
+        messages: [{ role: 'user', content: prompt }],
+      };
+      if (useResponseFormat) {
+        payload.response_format = { type: 'json_object' };
+      }
+      if (disableThinking) {
+        // Fast JSON mode for Nemotron-3.5 / Qwen4 models (~2.6-3.3s on NVIDIA NIM)
+        payload.chat_template_kwargs = { enable_thinking: false };
+      }
       const res = await fetch(endpoint, {
         method: 'POST',
         signal: controller.signal,
@@ -235,23 +249,20 @@ async function runAiCodeReviewBatch(params: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt }],
-          ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
-        }),
+        body: JSON.stringify(payload),
       });
-      if (res.status === 400 && useResponseFormat) {
-        return tryCall(prov, endpoint, apiKey, model, false);
+      if (res.status === 400 && (useResponseFormat || disableThinking)) {
+        return tryCall(prov, endpoint, apiKey, model, false, false);
       }
       if (!res.ok) return { findings: [], tokens: 0, status: res.status };
       const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
-      const raw = (data.choices?.[0]?.message?.content ?? '').trim();
+      const msg = data.choices?.[0]?.message;
+      const raw = ((msg?.content ?? '').trim() || (msg?.reasoning_content ?? ''))
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .trim();
       const sIdx = raw.indexOf('{');
       const eIdx = raw.lastIndexOf('}');
       if (sIdx < 0 || eIdx <= sIdx) return null;
@@ -294,41 +305,59 @@ async function runAiCodeReviewBatch(params: {
 
   let hitOvercrowded = false;
   if (params.provider !== 'openrouter' && hasNvidia) {
-    const model = process.env.NVIDIA_CODE_MODEL ?? 'meta/llama-3.1-70b-instruct';
-    const tried = new Set<string>();
-    const maxAttempts = params.nvidiaKey ? 1 : 3;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const acq = acquireProviderKey('nvidia', params.nvidiaKey, tried);
-      if (!acq.ok) {
-        if (acq.reason === 'OVERCROWDED') hitOvercrowded = true;
-        break;
-      }
-      tried.add(acq.slot.key);
-      try {
-        const res = await tryCall('nvidia', 'https://integrate.api.nvidia.com/v1/chat/completions', acq.slot.key, model);
-        if (res?.summary) return res;
-        if (res?.status === 429 || res?.status === 503) {
-          acq.slot.reportRateLimit();
-          hitOvercrowded = true;
-          continue;
+    // Deep mode prioritizes 120B flagship accuracy first (~3.2s); standard mode prioritizes 30B Lightning (~2.6s)
+    const nvidiaModels = process.env.NVIDIA_CODE_MODEL
+      ? [process.env.NVIDIA_CODE_MODEL]
+      : params.deepMode
+        ? ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3.5-lightning-30b-a3b']
+        : ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'];
+
+    for (const model of nvidiaModels) {
+      const tried = new Set<string>();
+      const maxAttempts = params.nvidiaKey ? 1 : Math.min(Math.max(pool.nvidiaTotalKeys, 1), 5);
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const acq = acquireProviderKey('nvidia', params.nvidiaKey, tried);
+        if (!acq.ok) {
+          if (acq.reason === 'OVERCROWDED') hitOvercrowded = true;
+          break;
         }
-        acq.slot.reportTransientError();
-        break;
-      } finally {
-        acq.slot.release();
+        tried.add(acq.slot.key);
+        try {
+          const res = await tryCall('nvidia', 'https://integrate.api.nvidia.com/v1/chat/completions', acq.slot.key, model);
+          if (res?.summary) {
+            acq.slot.reportSuccess();
+            return res;
+          }
+          if (res?.status === 429 || res?.status === 503) {
+            acq.slot.reportRateLimit();
+            hitOvercrowded = true;
+            continue;
+          }
+          if (res?.status === 404 || res?.status === 410) {
+            // Deprecated/missing model slug — do not penalize a healthy key; try next model candidate
+            break;
+          }
+          acq.slot.reportTransientError();
+          break;
+        } finally {
+          acq.slot.release();
+        }
       }
     }
   }
   if (params.provider !== 'nvidia' && hasOpenRouter) {
     const models = process.env.OPENROUTER_CODE_MODEL
       ? [process.env.OPENROUTER_CODE_MODEL]
-      : ['nvidia/nemotron-3.5-super-vl:free', 'meta-llama/llama-3.3-70b-instruct:free'];
+      : ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3.5-super-vl:free', 'google/gemma-4-26b-a4b-it:free'];
     const acq = acquireProviderKey('openrouter', params.openRouterKey);
     if (acq.ok) {
       try {
         for (const model of models) {
           const res = await tryCall('openrouter', 'https://openrouter.ai/api/v1/chat/completions', acq.slot.key, model);
-          if (res?.summary) return res;
+          if (res?.summary) {
+            acq.slot.reportSuccess();
+            return res;
+          }
           if (res?.status === 429 || res?.status === 503) {
             acq.slot.reportRateLimit();
             hitOvercrowded = true;
@@ -622,7 +651,8 @@ async function analyzeCollectedFiles(params: {
     for (const fi of allFindings) {
       flaggedCounts.set(fi.filePath, (flaggedCounts.get(fi.filePath) ?? 0) + (fi.severity === 'critical' ? 10 : 3));
     }
-    const aiFileLimit = deepMode ? 16 : 4;
+    const hasSingleOverrideKey = Boolean(params.options?.nvidiaApiKey?.trim() || params.options?.openRouterApiKey?.trim());
+    const aiFileLimit = deepMode ? (hasSingleOverrideKey ? 16 : 32) : 4;
     const priorityFiles = [...params.files]
       .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0))
       .slice(0, aiFileLimit);
