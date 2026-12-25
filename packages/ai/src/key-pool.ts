@@ -1,4 +1,4 @@
-export type PoolProvider = 'nvidia' | 'openrouter';
+export type PoolProvider = 'nvidia' | 'groq' | 'openrouter';
 
 interface KeySlot {
   key: string;
@@ -27,6 +27,10 @@ export interface AiKeyPoolStatus {
   nvidiaHealthyKeys: number;
   nvidiaCooldownKeys: number;
   nvidiaActiveRequests: number;
+  groqTotalKeys: number;
+  groqHealthyKeys: number;
+  groqCooldownKeys: number;
+  groqActiveRequests: number;
   openRouterTotalKeys: number;
   openRouterHealthyKeys: number;
   openRouterActiveRequests: number;
@@ -44,6 +48,7 @@ function getRegistry(): Record<PoolProvider, Map<string, KeySlot>> {
   if (!g.__probeAiKeyPool) {
     g.__probeAiKeyPool = {
       nvidia: new Map(),
+      groq: new Map(),
       openrouter: new Map(),
     };
   }
@@ -52,7 +57,7 @@ function getRegistry(): Record<PoolProvider, Map<string, KeySlot>> {
 
 function getRrCursor(provider: PoolProvider): number {
   if (!g.__probeAiRoundRobin) {
-    g.__probeAiRoundRobin = { nvidia: 0, openrouter: 0 };
+    g.__probeAiRoundRobin = { nvidia: 0, groq: 0, openrouter: 0 };
   }
   const idx = g.__probeAiRoundRobin[provider];
   g.__probeAiRoundRobin[provider] = (idx + 1) % 100_000;
@@ -74,6 +79,12 @@ function parseEnvKeys(provider: PoolProvider): string[] {
     add(process.env.NVIDIA_API_KEY);
     for (let i = 1; i <= 20; i += 1) {
       add(process.env[`NVIDIA_API_KEY_${i}`]);
+    }
+  } else if (provider === 'groq') {
+    add(process.env.GROQ_API_KEYS);
+    add(process.env.GROQ_API_KEY);
+    for (let i = 1; i <= 10; i += 1) {
+      add(process.env[`GROQ_API_KEY_${i}`]);
     }
   } else {
     add(process.env.OPENROUTER_API_KEYS);
@@ -135,10 +146,16 @@ export function acquireProviderKey(
 
   const slots = syncSlots(provider);
   if (slots.length === 0) {
+    const label =
+      provider === 'nvidia'
+        ? 'NVIDIA_API_KEYS / NVIDIA_API_KEY'
+        : provider === 'groq'
+          ? 'GROQ_API_KEYS / GROQ_API_KEY'
+          : 'OPENROUTER_API_KEY';
     return {
       ok: false,
       reason: 'NO_KEYS',
-      message: `${provider === 'nvidia' ? 'NVIDIA_API_KEYS / NVIDIA_API_KEY' : 'OPENROUTER_API_KEY'} is not configured.`,
+      message: `${label} is not configured.`,
     };
   }
 
@@ -206,21 +223,27 @@ export function acquireProviderKey(
 export function getAiPoolStatus(): AiKeyPoolStatus {
   const now = Date.now();
   const nv = syncSlots('nvidia');
+  const gq = syncSlots('groq');
   const or = syncSlots('openrouter');
 
   const nvHealthy = nv.filter((s) => s.cooldownUntil <= now);
+  const gqHealthy = gq.filter((s) => s.cooldownUntil <= now);
   const orHealthy = or.filter((s) => s.cooldownUntil <= now);
   const nvActive = nv.reduce((sum, s) => sum + s.inFlight, 0);
+  const gqActive = gq.reduce((sum, s) => sum + s.inFlight, 0);
   const orActive = or.reduce((sum, s) => sum + s.inFlight, 0);
 
   const nvSaturated =
     nv.length > 0 && (nvHealthy.length === 0 || nvActive >= nvHealthy.length * MAX_INFLIGHT_PER_KEY);
+  const gqSaturated =
+    gq.length > 0 && (gqHealthy.length === 0 || gqActive >= gqHealthy.length * MAX_INFLIGHT_PER_KEY);
   const orSaturated =
     or.length > 0 && (orHealthy.length === 0 || orActive >= orHealthy.length * MAX_INFLIGHT_PER_KEY);
 
   const overcrowded =
-    (nv.length > 0 || or.length > 0) &&
+    (nv.length > 0 || gq.length > 0 || or.length > 0) &&
     (nv.length === 0 || nvSaturated) &&
+    (gq.length === 0 || gqSaturated) &&
     (or.length === 0 || orSaturated);
 
   return {
@@ -228,6 +251,10 @@ export function getAiPoolStatus(): AiKeyPoolStatus {
     nvidiaHealthyKeys: nvHealthy.length,
     nvidiaCooldownKeys: nv.length - nvHealthy.length,
     nvidiaActiveRequests: nvActive,
+    groqTotalKeys: gq.length,
+    groqHealthyKeys: gqHealthy.length,
+    groqCooldownKeys: gq.length - gqHealthy.length,
+    groqActiveRequests: gqActive,
     openRouterTotalKeys: or.length,
     openRouterHealthyKeys: orHealthy.length,
     openRouterActiveRequests: orActive,

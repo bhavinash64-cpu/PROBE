@@ -85,15 +85,16 @@ export interface CodeReviewReport {
   hotspots: CodeReviewHotspot[];
   circularDependencies: CircularDependencyCycle[];
   duplicateBlocks: DuplicateCodeBlock[];
-  aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
+  aiProviderUsed?: 'nvidia' | 'groq' | 'openrouter' | 'skipped';
   aiTokens: number;
   findings: CodeReviewFinding[];
 }
 
 export interface ReviewOptions {
   aiReview?: boolean;
-  aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+  aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   nvidiaApiKey?: string;
+  groqApiKey?: string;
   openRouterApiKey?: string;
   maxFiles?: number;
   onlyFiles?: string[];

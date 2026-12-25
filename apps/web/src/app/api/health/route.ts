@@ -16,8 +16,9 @@ interface HealthPayload {
   estimatedCostUsd: number;
   ai: {
     nvidiaConfigured: boolean;
+    groqConfigured: boolean;
     openRouterConfigured: boolean;
-    primaryProvider: 'nvidia' | 'openrouter' | 'none';
+    primaryProvider: 'nvidia' | 'groq' | 'openrouter' | 'none';
     pool: AiKeyPoolStatus;
   };
   cached?: boolean;
@@ -64,6 +65,7 @@ export async function GET() {
     : 0;
 
   const nvidiaConfigured = pool.nvidiaTotalKeys > 0;
+  const groqConfigured = pool.groqTotalKeys > 0;
   const openRouterConfigured = pool.openRouterTotalKeys > 0;
 
   const payload: HealthPayload = {
@@ -75,12 +77,15 @@ export async function GET() {
     estimatedCostUsd,
     ai: {
       nvidiaConfigured,
+      groqConfigured,
       openRouterConfigured,
       primaryProvider: nvidiaConfigured
         ? 'nvidia'
-        : openRouterConfigured
-          ? 'openrouter'
-          : 'none',
+        : groqConfigured
+          ? 'groq'
+          : openRouterConfigured
+            ? 'openrouter'
+            : 'none',
       pool,
     },
     timestamp: new Date().toISOString(),

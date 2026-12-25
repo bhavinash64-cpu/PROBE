@@ -26,7 +26,7 @@ const CreateRunBodySchema = z.object({
   skipSecurity: z.boolean().optional(),
   deepSoak: z.boolean().optional(),
   timeoutMs: z.number().int().min(30_000).max(1_800_000).optional(),
-  aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional(),
+  aiProvider: z.enum(['auto', 'openrouter', 'nvidia', 'groq']).optional(),
   agentRole: z.string().max(64).optional(),
 });
 

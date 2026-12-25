@@ -19,7 +19,7 @@ export const VisualCritiqueResponseSchema = z.object({
 });
 
 export type VisualCritiqueResponse = z.infer<typeof VisualCritiqueResponseSchema>;
-export type AiProviderChoice = 'auto' | 'openrouter' | 'nvidia';
+export type AiProviderChoice = 'auto' | 'openrouter' | 'nvidia' | 'groq';
 
 export interface AiAnalysisResult {
   critique: VisualCritiqueResponse | null;

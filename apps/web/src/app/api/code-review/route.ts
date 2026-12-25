@@ -25,7 +25,7 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
     code: z.string().min(1).max(120_000),
     aiReview: z.boolean().optional().default(false),
     deepMode: z.boolean().optional().default(false),
-    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia', 'groq']).optional().default('auto'),
   }),
   z.object({
     mode: z.literal('files'),
@@ -46,21 +46,21 @@ const CodeReviewBodySchema = z.discriminatedUnion('mode', [
     truncated: z.boolean().optional(),
     aiReview: z.boolean().optional().default(false),
     deepMode: z.boolean().optional().default(false),
-    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia', 'groq']).optional().default('auto'),
   }),
   z.object({
     mode: z.literal('directory'),
     dirPath: z.string().min(1).max(512),
     aiReview: z.boolean().optional().default(false),
     deepMode: z.boolean().optional().default(false),
-    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia', 'groq']).optional().default('auto'),
   }),
   z.object({
     mode: z.literal('github'),
     repoUrl: z.string().min(3).max(512),
     aiReview: z.boolean().optional().default(false),
     deepMode: z.boolean().optional().default(false),
-    aiProvider: z.enum(['auto', 'openrouter', 'nvidia']).optional().default('auto'),
+    aiProvider: z.enum(['auto', 'openrouter', 'nvidia', 'groq']).optional().default('auto'),
   }),
 ]);
 
@@ -100,7 +100,9 @@ export async function POST(req: NextRequest) {
   const byokKeys = byokKey
     ? byokProvider === 'nvidia'
       ? { nvidiaApiKey: byokKey }
-      : { openRouterApiKey: byokKey }
+      : byokProvider === 'groq'
+        ? { groqApiKey: byokKey }
+        : { openRouterApiKey: byokKey }
     : {};
 
   if (parsed.data.mode === 'snippet') {

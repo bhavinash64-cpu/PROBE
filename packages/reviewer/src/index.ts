@@ -188,22 +188,24 @@ async function collectDirectoryFiles(
 
 async function runAiCodeReviewBatch(params: {
   snippets: Array<{ relPath: string; content: string }>;
-  provider: 'auto' | 'openrouter' | 'nvidia';
+  provider: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   nvidiaKey?: string;
+  groqKey?: string;
   openRouterKey?: string;
   charLimit: number;
   deepMode?: boolean;
 }): Promise<{
   summary?: string;
   findings: CodeReviewFinding[];
-  provider?: 'nvidia' | 'openrouter';
+  provider?: 'nvidia' | 'groq' | 'openrouter';
   tokens: number;
   overcrowded?: boolean;
 }> {
   const pool = getAiPoolStatus();
   const hasNvidia = Boolean(params.nvidiaKey?.trim()) || pool.nvidiaTotalKeys > 0;
+  const hasGroq = Boolean(params.groqKey?.trim()) || pool.groqTotalKeys > 0;
   const hasOpenRouter = Boolean(params.openRouterKey?.trim()) || pool.openRouterTotalKeys > 0;
-  if ((!hasNvidia && !hasOpenRouter) || params.snippets.length === 0) {
+  if ((!hasNvidia && !hasGroq && !hasOpenRouter) || params.snippets.length === 0) {
     return { findings: [], tokens: 0 };
   }
 
@@ -219,13 +221,13 @@ async function runAiCodeReviewBatch(params: {
   ].join('\n\n');
 
   const tryCall = async (
-    prov: 'nvidia' | 'openrouter',
+    prov: 'nvidia' | 'groq' | 'openrouter',
     endpoint: string,
     apiKey: string,
     model: string,
-    useResponseFormat = prov === 'openrouter',
-    disableThinking = /nemotron-3|qwen4/i.test(model)
-  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number; status?: number } | null> => {
+    useResponseFormat = prov === 'openrouter' || prov === 'groq',
+    disableThinking = prov === 'nvidia' && /nemotron-3|qwen4/i.test(model)
+  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'groq' | 'openrouter'; tokens: number; status?: number } | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
@@ -304,8 +306,45 @@ async function runAiCodeReviewBatch(params: {
   };
 
   let hitOvercrowded = false;
-  if (params.provider !== 'openrouter' && hasNvidia) {
-    // Deep mode prioritizes 120B flagship accuracy first (~3.2s); standard mode prioritizes 30B Lightning (~2.6s)
+
+  const tryGroqTier = async () => {
+    if (!hasGroq) return null;
+    const groqModels = process.env.GROQ_CODE_MODEL
+      ? [process.env.GROQ_CODE_MODEL]
+      : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    const acq = acquireProviderKey('groq', params.groqKey);
+    if (!acq.ok) {
+      if (acq.reason === 'OVERCROWDED') hitOvercrowded = true;
+      return null;
+    }
+    try {
+      for (const model of groqModels) {
+        const res = await tryCall(
+          'groq',
+          'https://api.groq.com/openai/v1/chat/completions',
+          acq.slot.key,
+          model,
+          model !== 'openai/gpt-oss-20b',
+          false
+        );
+        if (res?.summary) {
+          acq.slot.reportSuccess();
+          return res;
+        }
+        if (res?.status === 429 || res?.status === 503) {
+          acq.slot.reportRateLimit(20);
+          hitOvercrowded = true;
+          break;
+        }
+      }
+    } finally {
+      acq.slot.release();
+    }
+    return null;
+  };
+
+  const tryNvidiaTier = async () => {
+    if (!hasNvidia) return null;
     const nvidiaModels = process.env.NVIDIA_CODE_MODEL
       ? [process.env.NVIDIA_CODE_MODEL]
       : params.deepMode
@@ -334,7 +373,6 @@ async function runAiCodeReviewBatch(params: {
             continue;
           }
           if (res?.status === 404 || res?.status === 410) {
-            // Deprecated/missing model slug — do not penalize a healthy key; try next model candidate
             break;
           }
           acq.slot.reportTransientError();
@@ -344,30 +382,54 @@ async function runAiCodeReviewBatch(params: {
         }
       }
     }
-  }
-  if (params.provider !== 'nvidia' && hasOpenRouter) {
+    return null;
+  };
+
+  const tryOpenRouterTier = async () => {
+    if (!hasOpenRouter) return null;
     const models = process.env.OPENROUTER_CODE_MODEL
       ? [process.env.OPENROUTER_CODE_MODEL]
       : ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3.5-super-vl:free', 'google/gemma-4-26b-a4b-it:free'];
     const acq = acquireProviderKey('openrouter', params.openRouterKey);
-    if (acq.ok) {
-      try {
-        for (const model of models) {
-          const res = await tryCall('openrouter', 'https://openrouter.ai/api/v1/chat/completions', acq.slot.key, model);
-          if (res?.summary) {
-            acq.slot.reportSuccess();
-            return res;
-          }
-          if (res?.status === 429 || res?.status === 503) {
-            acq.slot.reportRateLimit();
-            hitOvercrowded = true;
-          }
+    if (!acq.ok) {
+      if (acq.reason === 'OVERCROWDED') hitOvercrowded = true;
+      return null;
+    }
+    try {
+      for (const model of models) {
+        const res = await tryCall('openrouter', 'https://openrouter.ai/api/v1/chat/completions', acq.slot.key, model);
+        if (res?.summary) {
+          acq.slot.reportSuccess();
+          return res;
         }
-      } finally {
-        acq.slot.release();
+        if (res?.status === 429 || res?.status === 503) {
+          acq.slot.reportRateLimit();
+          hitOvercrowded = true;
+        }
       }
-    } else if (acq.reason === 'OVERCROWDED') {
-      hitOvercrowded = true;
+    } finally {
+      acq.slot.release();
+    }
+    return null;
+  };
+
+  if (params.provider === 'groq') {
+    const r = await tryGroqTier();
+    if (r) return r;
+  } else if (params.provider === 'nvidia') {
+    const r = await tryNvidiaTier();
+    if (r) return r;
+  } else if (params.provider === 'openrouter') {
+    const r = await tryOpenRouterTier();
+    if (r) return r;
+  } else {
+    // Auto routing: Standard single-batch runs use sub-second Groq 120B first; Deep multi-batch fan-out uses 10-key NVIDIA NIM first to avoid single-key TPM bottlenecks
+    const order = params.deepMode
+      ? [tryNvidiaTier, tryGroqTier, tryOpenRouterTier]
+      : [tryGroqTier, tryNvidiaTier, tryOpenRouterTier];
+    for (const runTier of order) {
+      const r = await runTier();
+      if (r) return r;
     }
   }
   return { findings: [], tokens: 0, ...(hitOvercrowded ? { overcrowded: true } : {}) };
@@ -375,11 +437,12 @@ async function runAiCodeReviewBatch(params: {
 
 async function runAiCodeReview(params: {
   snippets: Array<{ relPath: string; content: string }>;
-  provider: 'auto' | 'openrouter' | 'nvidia';
+  provider: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   nvidiaKey?: string;
+  groqKey?: string;
   openRouterKey?: string;
   deepMode?: boolean;
-}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'openrouter'; tokens: number }> {
+}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'groq' | 'openrouter'; tokens: number }> {
   const charLimit = params.deepMode ? 6_500 : 4_200;
   if (!params.deepMode || params.snippets.length <= 4) {
     const single = await runAiCodeReviewBatch({
@@ -407,6 +470,7 @@ async function runAiCodeReview(params: {
         snippets: batch,
         provider: params.provider,
         nvidiaKey: params.nvidiaKey,
+        groqKey: params.groqKey,
         openRouterKey: params.openRouterKey,
         charLimit,
         deepMode: true,
@@ -418,7 +482,7 @@ async function runAiCodeReview(params: {
   const dedup = new Set<string>();
   const summaries: string[] = [];
   let tokens = 0;
-  let providerUsed: 'nvidia' | 'openrouter' | undefined;
+  let providerUsed: 'nvidia' | 'groq' | 'openrouter' | undefined;
   let anyOvercrowded = false;
 
   for (const outcome of settled) {
@@ -461,7 +525,7 @@ function finalizeReport(params: {
   cycles: ReturnType<typeof detectCircularDependencies>;
   duplicates: ReturnType<typeof detectDuplicateBlocks>;
   aiSummary?: string;
-  aiProviderUsed?: 'nvidia' | 'openrouter' | 'skipped';
+  aiProviderUsed?: 'nvidia' | 'groq' | 'openrouter' | 'skipped';
   aiTokens: number;
   deepMode?: boolean;
 }): CodeReviewReport {
@@ -643,7 +707,7 @@ async function analyzeCollectedFiles(params: {
   }
 
   let aiSummary: string | undefined;
-  let aiProviderUsed: 'nvidia' | 'openrouter' | 'skipped' = 'skipped';
+  let aiProviderUsed: 'nvidia' | 'groq' | 'openrouter' | 'skipped' = 'skipped';
   let aiTokens = 0;
 
   if (params.options?.aiReview && params.files.length > 0) {
@@ -651,7 +715,9 @@ async function analyzeCollectedFiles(params: {
     for (const fi of allFindings) {
       flaggedCounts.set(fi.filePath, (flaggedCounts.get(fi.filePath) ?? 0) + (fi.severity === 'critical' ? 10 : 3));
     }
-    const hasSingleOverrideKey = Boolean(params.options?.nvidiaApiKey?.trim() || params.options?.openRouterApiKey?.trim());
+    const hasSingleOverrideKey = Boolean(
+      params.options?.nvidiaApiKey?.trim() || params.options?.groqApiKey?.trim() || params.options?.openRouterApiKey?.trim()
+    );
     const aiFileLimit = deepMode ? (hasSingleOverrideKey ? 16 : 32) : 4;
     const priorityFiles = [...params.files]
       .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0))
@@ -661,6 +727,7 @@ async function analyzeCollectedFiles(params: {
       snippets: priorityFiles,
       provider: params.options.aiProvider ?? 'auto',
       nvidiaKey: params.options.nvidiaApiKey,
+      groqKey: params.options.groqApiKey,
       openRouterKey: params.options.openRouterApiKey,
       deepMode,
     });

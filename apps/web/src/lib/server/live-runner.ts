@@ -191,7 +191,7 @@ export function dispatchCloudRun(
     skipSecurity?: boolean;
     deepSoak?: boolean;
     timeoutMs?: number;
-    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq';
     agentRole?: string;
   }
 ): void {
