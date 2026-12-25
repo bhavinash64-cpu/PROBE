@@ -250,7 +250,7 @@ export default function HomePage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl border border-white/60 bg-paint-peach p-4">
                   <div className="space-y-0.5">
                     <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#665F68]">
-                      Native Windows Desktop v0.1.0 · 88.7 MB
+                      Native Windows Desktop v0.1.0 · 81.4 MB
                     </span>
                     <p className="text-[15px] font-semibold text-[#17161B]">
                       Probe.exe mirrors seamlessly with Chrome
@@ -263,6 +263,9 @@ export default function HomePage() {
                     <Download className="size-3.5" /> Install .exe
                   </a>
                 </div>
+                <p className="px-1 text-[11px] text-text-secondary">
+                  Early-access unsigned Windows build: if Defender SmartScreen prompts, click <strong className="font-medium text-foreground">More info → Run anyway</strong>.
+                </p>
               </div>
             </div>
           </div>

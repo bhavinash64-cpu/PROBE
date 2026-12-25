@@ -87,6 +87,13 @@ export interface CodeReviewReport {
   duplicateBlocks: DuplicateCodeBlock[];
   aiProviderUsed?: 'nvidia' | 'groq' | 'openrouter' | 'skipped';
   aiTokens: number;
+  appOverview?: {
+    whatAppDoes: string;
+    coreFlows: string[];
+    appGlitches: string[];
+    linesInspectedByAi: number;
+    filesInspectedByAi: number;
+  };
   findings: CodeReviewFinding[];
 }
 

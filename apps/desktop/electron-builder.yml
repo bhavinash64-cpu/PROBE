@@ -3,13 +3,23 @@ productName: Probe
 copyright: Copyright © 2026 Probe QA
 electronVersion: "35.7.5"
 npmRebuild: false
+compression: maximum
+afterPack: after-pack.cjs
+electronLanguages:
+  - en-US
 directories:
   output: dist-win
   buildResources: assets
 files:
   - dist/**/*
-  - assets/**/*
+  - assets/icon.ico
+  - assets/icon.png
+  - assets/offline-studio.html
   - package.json
+  - "!**/*.map"
+  - "!**/*.d.ts"
+  - "!**/*.md"
+  - "!dist/**/*.tsbuildinfo"
 win:
   icon: assets/icon.ico
   signAndEditExecutable: false
@@ -24,3 +34,5 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Probe
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico

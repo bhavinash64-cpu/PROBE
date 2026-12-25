@@ -11,7 +11,7 @@ import { validateTargetUrl } from '@probe/schemas';
 const _dirname =
   typeof __dirname !== 'undefined' ? __dirname : path.resolve(process.cwd(), 'dist');
 const ASSETS_DIR = path.resolve(_dirname, '..', 'assets');
-const DEFAULT_APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'http://localhost:3000/app';
+const DEFAULT_APP_URL = process.env.PROBE_DESKTOP_URL?.trim() || 'https://useprobe.vercel.app/app';
 
 function getDesktopConfigPath(): string {
   return path.join(app.getPath('userData'), 'probe-desktop.json');
@@ -132,16 +132,17 @@ const SPLASH_HTML = `<!doctype html>
   <div class="track"><div class="bar"></div></div>
 </div>`;
 
-function getIconPath(): string | undefined {
+function getAppIconImage() {
   const ico = path.join(ASSETS_DIR, 'icon.ico');
   const png = path.join(ASSETS_DIR, 'icon.png');
-  if (process.platform === 'win32' && fs.existsSync(ico)) return ico;
-  if (fs.existsSync(png)) return png;
-  return undefined;
+  const target = process.platform === 'win32' && fs.existsSync(ico) ? ico : fs.existsSync(png) ? png : undefined;
+  if (!target) return undefined;
+  const img = nativeImage.createFromPath(target);
+  return img.isEmpty() ? target : img;
 }
 
 function createWindow(): void {
-  const icon = getIconPath();
+  const icon = getAppIconImage();
   const splash = new BrowserWindow({
     width: 420,
     height: 280,
@@ -167,12 +168,12 @@ function createWindow(): void {
     minWidth: 820,
     minHeight: 580,
     show: false,
-    backgroundColor: '#F7F8FA',
+    backgroundColor: '#FAF8F4',
     ...(icon ? { icon } : {}),
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#FFFFFF',
-      symbolColor: '#171B25',
+      color: '#FAF8F4',
+      symbolColor: '#17161B',
       height: 40,
     },
     webPreferences: {
@@ -261,7 +262,7 @@ function registerIpcHandlers(): void {
         throw new Error('FORBIDDEN_DIRECTORY: System root directories cannot be scanned.');
       }
       return reviewSourceDirectory(resolved, {
-        aiReview: payload.options?.aiReview ?? false,
+        aiReview: payload.options?.aiReview ?? true,
         aiProvider: payload.options?.aiProvider ?? 'auto',
         deepMode: payload.options?.deepMode ?? false,
       });
@@ -333,9 +334,11 @@ function openRouteInWindow(routePath: string): void {
 }
 
 function setupTray(): void {
-  const iconPath = getIconPath();
-  if (!iconPath) return;
-  const img = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+  const icon = getAppIconImage();
+  if (!icon) return;
+  const baseImg = typeof icon === 'string' ? nativeImage.createFromPath(icon) : icon;
+  if (baseImg.isEmpty()) return;
+  const img = baseImg.resize({ width: 16, height: 16 });
   tray = new Tray(img);
   tray.setToolTip('Probe QA Desktop (Ctrl+Shift+P)');
   tray.setContextMenu(
@@ -435,6 +438,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
+  app.setAppUserModelId('com.probeqa.desktop');
   app.whenReady().then(() => {
     if (process.platform !== 'darwin') {
       Menu.setApplicationMenu(null);

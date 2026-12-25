@@ -180,7 +180,7 @@ export default function CodeReviewPage() {
   const [filename, setFilename] = useState('CheckoutCard.tsx');
   const [snippetCode, setSnippetCode] = useState(SAMPLE_SNIPPET);
   const [dragActive, setDragActive] = useState(false);
-  const [aiReview, setAiReview] = useState(false);
+  const [aiReview, setAiReview] = useState(true);
   const [deepMode, setDeepMode] = useState(false);
   const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia' | 'groq'>('auto');
 
@@ -1113,6 +1113,57 @@ export default function CodeReviewPage() {
                       </button>
                     );
                   })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {report.appOverview && (
+            <div className="rounded-xl border border-border-strong/75 milky-glass p-4 shadow-soft space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="size-4 text-primary" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                    Use of App &amp; Detected Glitches
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {report.appOverview.linesInspectedByAi > 0
+                    ? `AI inspected ${report.appOverview.linesInspectedByAi.toLocaleString()} / ${report.linesScanned.toLocaleString()} lines (${report.appOverview.filesInspectedByAi} files)`
+                    : `AST inspected ${report.linesScanned.toLocaleString()} lines across ${report.filesScanned} file(s)`}
+                </span>
+              </div>
+              <p className="text-[13px] leading-relaxed text-foreground">
+                {report.appOverview.whatAppDoes}
+              </p>
+              {report.appOverview.coreFlows.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+                    Flows:
+                  </span>
+                  {report.appOverview.coreFlows.map((flow) => (
+                    <span
+                      key={flow}
+                      className="rounded-full border border-border bg-secondary/75 px-2.5 py-0.5 font-mono text-[10.5px] text-foreground"
+                    >
+                      {flow}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {report.appOverview.appGlitches.length > 0 && (
+                <div className="space-y-1 border-t border-border/70 pt-2.5">
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-warning">
+                    Product &amp; Logic Glitches Found
+                  </p>
+                  <ul className="space-y-1 text-xs text-foreground/90">
+                    {report.appOverview.appGlitches.map((gl, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning" />
+                        <span>{gl}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

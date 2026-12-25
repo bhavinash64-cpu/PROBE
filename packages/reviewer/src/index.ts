@@ -92,6 +92,9 @@ const AiFindingSchema = z.object({
 
 const AiCodeReviewSchema = z.object({
   summary: z.string().min(1),
+  whatAppDoes: z.string().optional(),
+  coreFlows: z.array(z.string()).optional(),
+  appGlitches: z.array(z.string()).optional(),
   findings: z.array(AiFindingSchema),
 });
 
@@ -187,7 +190,7 @@ async function collectDirectoryFiles(
 }
 
 async function runAiCodeReviewBatch(params: {
-  snippets: Array<{ relPath: string; content: string }>;
+  snippets: Array<{ relPath: string; content: string; label?: string }>;
   provider: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   nvidiaKey?: string;
   groqKey?: string;
@@ -196,6 +199,9 @@ async function runAiCodeReviewBatch(params: {
   deepMode?: boolean;
 }): Promise<{
   summary?: string;
+  whatAppDoes?: string;
+  coreFlows: string[];
+  appGlitches: string[];
   findings: CodeReviewFinding[];
   provider?: 'nvidia' | 'groq' | 'openrouter';
   tokens: number;
@@ -206,18 +212,20 @@ async function runAiCodeReviewBatch(params: {
   const hasGroq = Boolean(params.groqKey?.trim()) || pool.groqTotalKeys > 0;
   const hasOpenRouter = Boolean(params.openRouterKey?.trim()) || pool.openRouterTotalKeys > 0;
   if ((!hasNvidia && !hasGroq && !hasOpenRouter) || params.snippets.length === 0) {
-    return { findings: [], tokens: 0 };
+    return { coreFlows: [], appGlitches: [], findings: [], tokens: 0 };
   }
 
   const prompt = [
-    `You are Probe's Principal Security & Code Reviewer. Audit ONLY real engineering defects in the sanitized excerpts below.`,
-    params.deepMode
-      ? `Deep Review Mode: inspect every line carefully for auth/IDOR bypasses, SSRF, injection, concurrency/race conditions, null dereferences, swallowed errors, memory leaks, React hook bugs, and UX dead-ends.`
-      : `Hunt for genuine concurrency races, IDOR/auth bypasses, SQL/command injection, null dereferences, state corruption, or UX traps.`,
+    `You are Probe's Principal Security, Architecture & UX Code Reviewer.`,
+    `Inspect EVERY numbered line below carefully (line-by-line) and identify:`,
+    `1. whatAppDoes: 1-2 crisp sentences describing what this application or module actually does ("use of app").`,
+    `2. coreFlows: 2-5 key user/system flows present in the code (e.g. "Checkout API", "Auth Session", "GitHub Ingestion").`,
+    `3. appGlitches: 1-6 concrete user-facing product glitches, half-wired features, broken states, or crash paths in these lines.`,
+    `4. findings: real engineering defects (auth/IDOR bypasses, SQL/cmd injection, SSRF, swallowed fetch errors, dead onClick handlers, race conditions, null dereferences, accessibility gaps).`,
     `Ignore formatting nitpicks and NEVER invent files or lines not shown below.`,
-    `Return strict JSON: { "summary": string, "findings": [{ "title": string, "description": string, "category": "security"|"reliability"|"accessibility"|"maintainability", "severity": "critical"|"warning"|"polish", "filePath": string, "line": number, "confidence": number, "suggestedFix": string }] }.`,
+    `Return ONLY strict JSON matching: { "summary": string, "whatAppDoes": string, "coreFlows": string[], "appGlitches": string[], "findings": [{ "title": string, "description": string, "category": "security"|"reliability"|"accessibility"|"maintainability", "severity": "critical"|"warning"|"polish", "filePath": string, "line": number, "confidence": number, "suggestedFix": string }] }.`,
     ``,
-    ...params.snippets.map((s) => `=== FILE: ${s.relPath} ===\n${s.content.slice(0, params.charLimit)}`),
+    ...params.snippets.map((s) => `=== FILE: ${s.label ?? s.relPath} ===\n${s.content.slice(0, params.charLimit)}`),
   ].join('\n\n');
 
   const tryCall = async (
@@ -227,7 +235,16 @@ async function runAiCodeReviewBatch(params: {
     model: string,
     useResponseFormat = prov === 'openrouter' || prov === 'groq',
     disableThinking = prov === 'nvidia' && /nemotron-3|qwen4/i.test(model)
-  ): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'groq' | 'openrouter'; tokens: number; status?: number } | null> => {
+  ): Promise<{
+    summary?: string;
+    whatAppDoes?: string;
+    coreFlows: string[];
+    appGlitches: string[];
+    findings: CodeReviewFinding[];
+    provider?: 'nvidia' | 'groq' | 'openrouter';
+    tokens: number;
+    status?: number;
+  } | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
@@ -256,7 +273,7 @@ async function runAiCodeReviewBatch(params: {
       if (res.status === 400 && (useResponseFormat || disableThinking)) {
         return tryCall(prov, endpoint, apiKey, model, false, false);
       }
-      if (!res.ok) return { findings: [], tokens: 0, status: res.status };
+      if (!res.ok) return { coreFlows: [], appGlitches: [], findings: [], tokens: 0, status: res.status };
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -297,7 +314,15 @@ async function runAiCodeReviewBatch(params: {
           }),
         }));
 
-      return { summary: parsed.data.summary, findings, provider: prov, tokens };
+      return {
+        summary: parsed.data.summary,
+        whatAppDoes: parsed.data.whatAppDoes,
+        coreFlows: parsed.data.coreFlows ?? [],
+        appGlitches: parsed.data.appGlitches ?? [],
+        findings,
+        provider: prov,
+        tokens,
+      };
     } catch {
       return null;
     } finally {
@@ -432,37 +457,104 @@ async function runAiCodeReviewBatch(params: {
       if (r) return r;
     }
   }
-  return { findings: [], tokens: 0, ...(hitOvercrowded ? { overcrowded: true } : {}) };
+  return { coreFlows: [], appGlitches: [], findings: [], tokens: 0, ...(hitOvercrowded ? { overcrowded: true } : {}) };
+}
+
+function buildLineChunks(
+  files: CollectedSourceFile[],
+  maxChunks: number,
+  linesPerChunk = 150
+): {
+  chunks: Array<{ relPath: string; content: string; label: string; linesCount: number }>;
+  linesInspected: number;
+  filesInspected: number;
+} {
+  const chunks: Array<{ relPath: string; content: string; label: string; linesCount: number }> = [];
+  const fileSet = new Set<string>();
+  let linesInspected = 0;
+
+  for (const file of files) {
+    if (chunks.length >= maxChunks) break;
+    const rawLines = file.content.split(/\r?\n/);
+    for (let start = 0; start < rawLines.length; start += linesPerChunk) {
+      if (chunks.length >= maxChunks) break;
+      const slice = rawLines.slice(start, start + linesPerChunk);
+      const numbered = slice.map((ln, idx) => `${start + idx + 1}: ${ln}`).join('\n');
+      const endLine = start + slice.length;
+      chunks.push({
+        relPath: file.relPath,
+        label: rawLines.length > linesPerChunk ? `${file.relPath} (L${start + 1}-L${endLine})` : file.relPath,
+        content: numbered,
+        linesCount: slice.length,
+      });
+      fileSet.add(file.relPath);
+      linesInspected += slice.length;
+    }
+  }
+  return { chunks, linesInspected, filesInspected: fileSet.size };
 }
 
 async function runAiCodeReview(params: {
-  snippets: Array<{ relPath: string; content: string }>;
+  files: CollectedSourceFile[];
   provider: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   nvidiaKey?: string;
   groqKey?: string;
   openRouterKey?: string;
   deepMode?: boolean;
-}): Promise<{ summary?: string; findings: CodeReviewFinding[]; provider?: 'nvidia' | 'groq' | 'openrouter'; tokens: number }> {
-  const charLimit = params.deepMode ? 6_500 : 4_200;
-  if (!params.deepMode || params.snippets.length <= 4) {
+  maxChunks?: number;
+}): Promise<{
+  summary?: string;
+  whatAppDoes?: string;
+  coreFlows: string[];
+  appGlitches: string[];
+  linesInspectedByAi: number;
+  filesInspectedByAi: number;
+  findings: CodeReviewFinding[];
+  provider?: 'nvidia' | 'groq' | 'openrouter';
+  tokens: number;
+}> {
+  const charLimit = params.deepMode ? 6_800 : 5_200;
+  const { chunks, linesInspected, filesInspected } = buildLineChunks(
+    params.files,
+    params.maxChunks ?? (params.deepMode ? 24 : 10),
+    params.deepMode ? 170 : 140
+  );
+  if (chunks.length === 0) {
+    return { coreFlows: [], appGlitches: [], linesInspectedByAi: 0, filesInspectedByAi: 0, findings: [], tokens: 0 };
+  }
+
+  if (chunks.length <= 2) {
     const single = await runAiCodeReviewBatch({
-      ...params,
+      snippets: chunks,
+      provider: params.provider,
+      nvidiaKey: params.nvidiaKey,
+      groqKey: params.groqKey,
+      openRouterKey: params.openRouterKey,
       charLimit,
+      deepMode: params.deepMode,
     });
     if (!single.summary && single.overcrowded) {
       return {
         summary: 'AI engines are currently overcrowded (rate limit/concurrency cap); deterministic AST + cross-file review completed in full.',
+        coreFlows: [],
+        appGlitches: [],
+        linesInspectedByAi: 0,
+        filesInspectedByAi: 0,
         findings: [],
         tokens: 0,
       };
     }
-    return single;
+    return {
+      ...single,
+      linesInspectedByAi: single.summary ? linesInspected : 0,
+      filesInspectedByAi: single.summary ? filesInspected : 0,
+    };
   }
 
-  // Deep mode: divide up to 16 files across batches of 4 and run parallel AI workers across our multi-key pool
-  const batches: Array<Array<{ relPath: string; content: string }>> = [];
-  for (let i = 0; i < params.snippets.length; i += 4) {
-    batches.push(params.snippets.slice(i, i + 4));
+  // Parallel line-chunk fan-out across our multi-key pool (2 chunks per worker request)
+  const batches: Array<Array<{ relPath: string; content: string; label: string }>> = [];
+  for (let i = 0; i < chunks.length; i += 2) {
+    batches.push(chunks.slice(i, i + 2));
   }
   const settled = await Promise.allSettled(
     batches.map((batch) =>
@@ -481,6 +573,9 @@ async function runAiCodeReview(params: {
   const combined: CodeReviewFinding[] = [];
   const dedup = new Set<string>();
   const summaries: string[] = [];
+  const purposeParts: string[] = [];
+  const flowSet = new Set<string>();
+  const glitchSet = new Set<string>();
   let tokens = 0;
   let providerUsed: 'nvidia' | 'groq' | 'openrouter' | undefined;
   let anyOvercrowded = false;
@@ -492,6 +587,9 @@ async function runAiCodeReview(params: {
     if (!providerUsed && r.provider) providerUsed = r.provider;
     if (r.overcrowded) anyOvercrowded = true;
     if (r.summary) summaries.push(r.summary);
+    if (r.whatAppDoes && !purposeParts.includes(r.whatAppDoes)) purposeParts.push(r.whatAppDoes);
+    for (const fl of r.coreFlows) if (fl.trim()) flowSet.add(fl.trim());
+    for (const gl of r.appGlitches) if (gl.trim()) glitchSet.add(gl.trim());
     for (const f of r.findings) {
       const k = `${f.filePath}:${f.line}:${f.title.toLowerCase()}`;
       if (dedup.has(k)) continue;
@@ -502,12 +600,17 @@ async function runAiCodeReview(params: {
 
   let finalSummary = summaries[0];
   if (summaries.length > 1) {
-    finalSummary = `${summaries[0]} (Deep AI multi-batch inspected ${params.snippets.length} priority files across ${summaries.length} worker batch(es).)`;
+    finalSummary = `${summaries[0]} (Line-by-line AI inspected ${linesInspected.toLocaleString()} lines across ${filesInspected} file(s) in ${summaries.length} worker batch(es).)`;
   } else if (!finalSummary && anyOvercrowded) {
     finalSummary = 'AI key pool hit temporary capacity limit (overcrowded); deterministic AST + cross-file review completed across all files.';
   }
   return {
     ...(finalSummary ? { summary: finalSummary } : {}),
+    ...(purposeParts[0] ? { whatAppDoes: purposeParts.slice(0, 2).join(' ') } : {}),
+    coreFlows: Array.from(flowSet).slice(0, 8),
+    appGlitches: Array.from(glitchSet).slice(0, 10),
+    linesInspectedByAi: summaries.length > 0 ? linesInspected : 0,
+    filesInspectedByAi: summaries.length > 0 ? filesInspected : 0,
     findings: combined,
     ...(providerUsed ? { provider: providerUsed } : {}),
     tokens,
@@ -527,6 +630,13 @@ function finalizeReport(params: {
   aiSummary?: string;
   aiProviderUsed?: 'nvidia' | 'groq' | 'openrouter' | 'skipped';
   aiTokens: number;
+  appOverview?: {
+    whatAppDoes: string;
+    coreFlows: string[];
+    appGlitches: string[];
+    linesInspectedByAi: number;
+    filesInspectedByAi: number;
+  };
   deepMode?: boolean;
 }): CodeReviewReport {
   const weights: Array<{ category: CodeReviewCategory; label: string; weight: number }> = [
@@ -577,11 +687,22 @@ function finalizeReport(params: {
 
   const categoryScores = weights.map((w) => {
     const items = params.findings.filter((f) => f.category === w.category);
+    const hasCritical = items.some((f) => f.severity === 'critical');
+    const ruleHits = new Map<string, number>();
     let score = 100;
     for (const f of items) {
-      score -= f.severity === 'critical' ? 24 : f.severity === 'warning' ? 9 : 3;
+      const count = (ruleHits.get(f.ruleId) ?? 0) + 1;
+      ruleHits.set(f.ruleId, count);
+      if (f.severity === 'critical') {
+        score -= count === 1 ? 24 : 14;
+      } else if (f.severity === 'warning') {
+        score -= count === 1 ? 8 : count === 2 ? 4 : 1.5;
+      } else {
+        score -= count === 1 ? 3 : 1;
+      }
     }
-    return { ...w, score: Math.max(0, Math.min(100, score)) };
+    const floor = hasCritical ? 0 : 28;
+    return { ...w, score: Math.max(floor, Math.min(100, Math.round(score))) };
   });
 
   let overallScore = Math.round(categoryScores.reduce((sum, c) => sum + c.score * c.weight, 0));
@@ -624,6 +745,7 @@ function finalizeReport(params: {
     duplicateBlocks: params.duplicates,
     aiProviderUsed: params.aiProviderUsed ?? 'skipped',
     aiTokens: params.aiTokens,
+    ...(params.appOverview ? { appOverview: params.appOverview } : {}),
     findings: params.findings,
   };
 }
@@ -709,6 +831,11 @@ async function analyzeCollectedFiles(params: {
   let aiSummary: string | undefined;
   let aiProviderUsed: 'nvidia' | 'groq' | 'openrouter' | 'skipped' = 'skipped';
   let aiTokens = 0;
+  let appWhatDoes: string | undefined;
+  let aiCoreFlows: string[] = [];
+  let aiGlitches: string[] = [];
+  let linesInspectedByAi = 0;
+  let filesInspectedByAi = 0;
 
   if (params.options?.aiReview && params.files.length > 0) {
     const flaggedCounts = new Map<string, number>();
@@ -718,27 +845,50 @@ async function analyzeCollectedFiles(params: {
     const hasSingleOverrideKey = Boolean(
       params.options?.nvidiaApiKey?.trim() || params.options?.groqApiKey?.trim() || params.options?.openRouterApiKey?.trim()
     );
-    const aiFileLimit = deepMode ? (hasSingleOverrideKey ? 16 : 32) : 4;
+    const maxChunks = deepMode ? (hasSingleOverrideKey ? 12 : 24) : hasSingleOverrideKey ? 6 : 12;
     const priorityFiles = [...params.files]
-      .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0))
-      .slice(0, aiFileLimit);
+      .sort((a, b) => (flaggedCounts.get(b.relPath) ?? 0) - (flaggedCounts.get(a.relPath) ?? 0));
 
     const ai = await runAiCodeReview({
-      snippets: priorityFiles,
+      files: priorityFiles,
       provider: params.options.aiProvider ?? 'auto',
       nvidiaKey: params.options.nvidiaApiKey,
       groqKey: params.options.groqApiKey,
       openRouterKey: params.options.openRouterApiKey,
       deepMode,
+      maxChunks,
     });
     if (ai.provider) aiProviderUsed = ai.provider;
     aiSummary = ai.summary;
     aiTokens = ai.tokens;
+    appWhatDoes = ai.whatAppDoes;
+    aiCoreFlows = ai.coreFlows;
+    aiGlitches = ai.appGlitches;
+    linesInspectedByAi = ai.linesInspectedByAi;
+    filesInspectedByAi = ai.filesInspectedByAi;
     allFindings.push(...ai.findings);
   }
 
   const order: Record<Severity, number> = { critical: 0, warning: 1, polish: 2 };
   allFindings.sort((a, b) => order[a.severity] - order[b.severity]);
+
+  const inferredFlows =
+    aiCoreFlows.length > 0
+      ? aiCoreFlows
+      : params.files
+          .slice(0, 5)
+          .map((f) => f.relPath)
+          .filter(Boolean);
+  const inferredGlitches =
+    aiGlitches.length > 0
+      ? aiGlitches
+      : allFindings.slice(0, 5).map((f) => `[${f.severity.toUpperCase()}] ${f.filePath}:${f.line} — ${f.title}`);
+  const fallbackAppPurpose =
+    appWhatDoes ??
+    `Source application across ${params.files.length} file(s) (${linesScanned.toLocaleString()} lines), spanning ${params.files
+      .slice(0, 3)
+      .map((f) => f.relPath)
+      .join(', ')}.`;
 
   return finalizeReport({
     targetName: params.targetName,
@@ -753,6 +903,13 @@ async function analyzeCollectedFiles(params: {
     aiSummary,
     aiProviderUsed,
     aiTokens,
+    appOverview: {
+      whatAppDoes: fallbackAppPurpose,
+      coreFlows: inferredFlows,
+      appGlitches: inferredGlitches.length > 0 ? inferredGlitches : ['No major app logic glitches flagged across inspected paths.'],
+      linesInspectedByAi,
+      filesInspectedByAi,
+    },
     deepMode,
   });
 }

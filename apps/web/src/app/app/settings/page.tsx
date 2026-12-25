@@ -591,7 +591,7 @@ function SettingsInner() {
                 />
                 <Row
                   title="Windows Desktop installer (v0.1.0)"
-                  desc="Download Probe-Setup-0.1.0.exe (88.7 MB) for native localhost scans and local repo auditing."
+                  desc="Download Probe-Setup-0.1.0.exe (81.4 MB) for native localhost scans and local repo auditing. If SmartScreen prompts, click More info → Run anyway."
                   control={
                     <a
                       href="/api/download/windows"
