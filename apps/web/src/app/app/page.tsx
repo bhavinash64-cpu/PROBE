@@ -183,7 +183,7 @@ function HomeCanvasInner() {
         {/* Signature Precision Reticle Dot Field */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_62%_58%_at_50%_45%,black_20%,transparent_100%)]"
+          className="pointer-events-none absolute inset-0 bg-dots opacity-20 [mask-image:radial-gradient(ellipse_62%_58%_at_50%_45%,black_20%,transparent_100%)]"
         />
 
         <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-6 -mt-2">
@@ -398,7 +398,7 @@ function HomeCanvasInner() {
       {/* Signature Probe Precision Drafting Dot Field */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-dots opacity-55 [mask-image:radial-gradient(ellipse_68%_56%_at_50%_45%,black_18%,transparent_100%)]"
+        className="pointer-events-none absolute inset-0 bg-dots opacity-20 [mask-image:radial-gradient(ellipse_68%_56%_at_50%_45%,black_18%,transparent_100%)]"
       />
 
       <div className="relative z-10 flex w-full max-w-[820px] flex-col items-center space-y-6">

@@ -13,6 +13,7 @@ import {
   reviewUploadedFiles,
 } from '@probe/reviewer';
 import { consumeDemoAiQuota } from '@/lib/server/demo-quota';
+import { recordMasterTelemetry } from '@/lib/server/master-telemetry';
 import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit } from '@/lib/server/store';
 
@@ -107,6 +108,7 @@ export async function POST(req: NextRequest) {
 
   if (parsed.data.mode === 'snippet') {
     if (!checkRateLimit(`cr-snip:${clientIp}`, 30, 60_000)) {
+      void recordMasterTelemetry({ eventType: 'rate_limit', provider: 'code-review', status: 'rate_limited', detail: 'Snippet rate limit' });
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Too many snippet review requests. Retry shortly.' },
         { status: 429 }
@@ -121,6 +123,14 @@ export async function POST(req: NextRequest) {
         aiProvider: parsed.data.aiProvider,
         ...byokKeys,
       },
+    });
+    void recordMasterTelemetry({
+      eventType: 'code_review',
+      provider: report.aiProviderUsed ?? 'static',
+      status: 'ok',
+      tokens: report.aiTokens ?? 0,
+      latencyMs: report.durationMs,
+      detail: `snippet:${parsed.data.filename}`,
     });
     return NextResponse.json({ report });
   }
@@ -169,11 +179,20 @@ export async function POST(req: NextRequest) {
         ...byokKeys,
       },
     });
+    void recordMasterTelemetry({
+      eventType: 'code_review',
+      provider: report.aiProviderUsed ?? 'static',
+      status: 'ok',
+      tokens: report.aiTokens ?? 0,
+      latencyMs: report.durationMs,
+      detail: `files:${parsed.data.targetName} (${report.filesScanned})`,
+    });
     return NextResponse.json({ report });
   }
 
   if (parsed.data.mode === 'github') {
     if (!checkRateLimit(`cr-gh:${clientIp}`, 15, 60_000)) {
+      void recordMasterTelemetry({ eventType: 'rate_limit', provider: 'github', status: 'rate_limited', detail: 'GitHub rate limit' });
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Too many GitHub review requests. Retry shortly.' },
         { status: 429 }
@@ -196,10 +215,25 @@ export async function POST(req: NextRequest) {
           ...byokKeys,
         },
       });
+      void recordMasterTelemetry({
+        eventType: 'code_review',
+        provider: report.aiProviderUsed ?? 'static',
+        status: 'ok',
+        tokens: report.aiTokens ?? 0,
+        latencyMs: report.durationMs,
+        detail: `github:${normalizedRepoUrl}`,
+      });
       return NextResponse.json({ report });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'GitHub fetch failed.';
+      void recordMasterTelemetry({
+        eventType: 'api_error',
+        provider: 'github',
+        status: 'error',
+        detail: `${normalizedRepoUrl}: ${msg}`,
+      });
       return NextResponse.json(
-        { error: 'GITHUB_FETCH_FAILED', message: err instanceof Error ? err.message : 'GitHub fetch failed.' },
+        { error: 'GITHUB_FETCH_FAILED', message: msg },
         { status: 502 }
       );
     }

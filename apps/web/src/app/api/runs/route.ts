@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ExecutionModeSchema, resolveAndValidateTargetUrl } from '@probe/schemas';
 import { dispatchCloudRun } from '@/lib/server/live-runner';
 import { consumeDemoAiQuota, getDemoAiUsage } from '@/lib/server/demo-quota';
+import { recordMasterTelemetry } from '@/lib/server/master-telemetry';
 import { getTrustedClientIp, readJsonWithLimit } from '@/lib/server/request-security';
 import { checkRateLimit, createRun, isDbConfigured, listAllRuns, purgeExpiredArtifacts } from '@/lib/server/store';
 
@@ -100,6 +101,12 @@ export async function POST(req: NextRequest) {
   }
 
   const run = await createRun(urlCheck.url, parsed.data.executionMode);
+  void recordMasterTelemetry({
+    eventType: 'ai_call',
+    provider: parsed.data.aiProvider ?? 'auto',
+    status: effectiveSkipAi ? 'rate_limited' : 'ok',
+    detail: `scan:${run.executionMode}:${urlCheck.url}`,
+  });
   dispatchCloudRun(run, {
     maxActions: parsed.data.maxActions,
     maxPages: parsed.data.maxPages,

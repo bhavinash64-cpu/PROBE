@@ -260,6 +260,7 @@ function getRouteLabel(pathname: string): string {
     return id ? `Report · ${id.slice(0, 12)}` : 'Report';
   }
   if (pathname.startsWith('/app/code-review')) return 'Code Review';
+  if (pathname.startsWith('/app/master')) return 'Master Console';
   if (pathname.startsWith('/app/cli')) return 'CLI & Local';
   if (pathname.startsWith('/app/billing')) return 'Plan & billing';
   if (pathname.startsWith('/app/settings')) return 'Settings';
@@ -284,6 +285,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const [lockerOpen, setLockerOpen] = useState(false);
   const [pendingLockRunId, setPendingLockRunId] = useState<string | null>(null);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
+  const [isMaster, setIsMaster] = useState(false);
 
   const { data: projects = [] } = useWorkspaceProjects();
   const { data: runs = [] } = useWorkspaceRuns({ refetchIntervalMs: 12_000 });
@@ -310,12 +312,28 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const isHomeCanvas = pathname === '/app';
   const currentSearchTab = searchParams?.get('tab') ?? '';
   const showModeToggle =
-    pathname === '/app' || pathname.startsWith('/app/code-review');
-  const activeMode: 'scan' | 'code' =
-    pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
-      ? 'code'
-      : 'scan';
+    pathname === '/app' ||
+    pathname.startsWith('/app/code-review') ||
+    pathname.startsWith('/app/master');
+  const activeMode: 'scan' | 'code' | 'master' =
+    pathname.startsWith('/app/master')
+      ? 'master'
+      : pathname.startsWith('/app/code-review') || searchParams?.get('mode') === 'code'
+        ? 'code'
+        : 'scan';
   const currentHomeMode = activeMode === 'code' ? 'code' : 'qa';
+
+  useEffect(() => {
+    const checkMaster = () => {
+      fetch('/api/master/auth', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d: { authenticated?: boolean }) => setIsMaster(Boolean(d.authenticated)))
+        .catch(() => setIsMaster(false));
+    };
+    checkMaster();
+    window.addEventListener('probe-master-changed', checkMaster);
+    return () => window.removeEventListener('probe-master-changed', checkMaster);
+  }, []);
 
   useEffect(() => {
     try {
@@ -355,12 +373,18 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleCollapsed();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        router.push(isMaster ? '/app/master' : '/master');
       } else if ((e.metaKey || e.ctrlKey) && e.key === '1') {
         e.preventDefault();
         router.push('/app');
       } else if ((e.metaKey || e.ctrlKey) && e.key === '2') {
         e.preventDefault();
         router.push('/app?mode=code');
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '3' && isMaster) {
+        e.preventDefault();
+        router.push('/app/master');
       } else if (e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const t = e.target as HTMLElement | null;
         if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA' && !t.isContentEditable)) {
@@ -457,7 +481,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
 
   function renderNavBody(isCompact: boolean, inDrawer = false) {
     return (
-      <div className="flex h-full flex-col bg-background text-foreground select-none">
+      <div className="flex h-full flex-col bg-transparent text-foreground select-none">
         {/* Top Mode Switcher Row: Probe ▾  [Search] */}
         <div
           className={cn(
@@ -1016,12 +1040,12 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
   const isFullScreenSettings = pathname.startsWith('/app/settings');
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-card text-foreground">
-      {/* Whisper-quiet Desktop Sidebar (hidden on full-screen Settings console) */}
+    <div className="flex h-screen w-full overflow-hidden bg-transparent text-foreground">
+      {/* Whisper-quiet Milky Desktop Sidebar (hidden on full-screen Settings console) */}
       {!isFullScreenSettings && (
         <aside
           className={cn(
-            'hidden md:block shrink-0 border-r border-border/60 transition-[width] duration-150 ease-out',
+            'hidden md:block shrink-0 border-r border-border/60 bg-sidebar/80 backdrop-blur-md transition-[width] duration-150 ease-out',
             collapsed ? 'w-[56px]' : 'w-[240px]'
           )}
         >
@@ -1038,7 +1062,7 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
       </Sheet>
 
       {/* Main Seamless Canvas */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
         {/* Seamless 40px Topbar matching Electron titleBarOverlay (hidden on full-screen Settings) */}
         {!isFullScreenSettings && (
         <header className="relative flex h-10 shrink-0 items-center justify-between gap-2 px-2.5 md:px-3">
@@ -1093,16 +1117,19 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Center: High-Contrast Primary Mode Switch (Live Scan | Code Review) */}
+          {/* Center: High-Contrast Primary Mode Switch (Live Scan | Code Review [+ Secret 3rd Master switch when unlocked]) */}
           {showModeToggle && (
             <div
               role="tablist"
               aria-label="Probe mode"
-              className="inline-flex sm:absolute sm:left-1/2 sm:-translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong/80 bg-secondary p-0.5 shadow-soft"
+              className="inline-flex sm:absolute sm:left-1/2 sm:-translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong/80 milky-glass p-0.5 shadow-soft"
             >
               {([
                 { id: 'scan', label: 'Live Scan', shortLabel: 'Scan', href: '/app', icon: Radio, tip: 'Live browser scan (Ctrl+1)' },
                 { id: 'code', label: 'Code Review', shortLabel: 'Code', href: '/app?mode=code', icon: FileCode2, tip: 'AST & GitHub code review (Ctrl+2)' },
+                ...(isMaster
+                  ? [{ id: 'master' as const, label: 'Master', shortLabel: 'Master', href: '/app/master', icon: Lock, tip: 'Founder Master Telemetry (Ctrl+3)' }]
+                  : []),
               ] as const).map((tab) => {
                 const active = activeMode === tab.id;
                 const Icon = tab.icon;
@@ -1207,12 +1234,8 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
         {/* Scrollable Workspace Content */}
         <main
           className={cn(
-            'flex-1 overflow-y-auto',
-            isHomeCanvas
-              ? 'flex flex-col bg-card'
-              : isFullScreenSettings
-                ? 'flex flex-col bg-background'
-                : 'bg-background'
+            'flex-1 overflow-y-auto bg-transparent',
+            (isHomeCanvas || isFullScreenSettings) && 'flex flex-col'
           )}
         >
           {isHomeCanvas || isFullScreenSettings ? (

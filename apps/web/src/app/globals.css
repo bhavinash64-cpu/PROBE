@@ -79,35 +79,35 @@
   --animate-shine: shine 2.8s ease-in-out infinite;
 }
 
-/* PROBE PRECISION SYSTEM 1.0 — Light-First Engineering Palette */
+/* PROBE MILKY & BLUR-GRADIENT PAINT SYSTEM 2.0 — Light-First Editorial SaaS Palette */
 :root {
-  --radius: 8px;
-  --background: #F7F8FA;
-  --foreground: #171B25;
-  --text-secondary: #667085;
-  --card: #FFFFFF;
-  --card-foreground: #171B25;
-  --popover: #FFFFFF;
-  --popover-foreground: #171B25;
-  --primary: #4E5BFF;
-  --primary-hover: #3F4BE8;
-  --primary-pressed: #343FD0;
+  --radius: 10px;
+  --background: #FAF8F4;
+  --foreground: #17161B;
+  --text-secondary: #5E5B66;
+  --card: rgba(255, 254, 251, 0.88);
+  --card-foreground: #17161B;
+  --popover: #FFFEFC;
+  --popover-foreground: #17161B;
+  --primary: #4453FF;
+  --primary-hover: #3544EA;
+  --primary-pressed: #2B39D1;
   --primary-foreground: #FFFFFF;
   --lime: #C9F26F;
-  --secondary: #F1F3F6;
-  --secondary-foreground: #171B25;
-  --surface: #F1F3F6;
-  --surface-tertiary: #EAEDF2;
-  --muted: #EAEDF2;
-  --muted-foreground: #667085;
-  --accent: #F1F3F6;
-  --accent-foreground: #171B25;
+  --secondary: rgba(242, 238, 230, 0.86);
+  --secondary-foreground: #17161B;
+  --surface: #F3EFE7;
+  --surface-tertiary: #EAE4D9;
+  --muted: #ECE7DC;
+  --muted-foreground: #66626E;
+  --accent: #F2EDE4;
+  --accent-foreground: #17161B;
   --destructive: #D92D20;
   --destructive-foreground: #FFFFFF;
-  --border: #E4E7EC;
-  --border-strong: #D0D5DD;
-  --input: #D0D5DD;
-  --ring: #4E5BFF;
+  --border: rgba(28, 24, 20, 0.09);
+  --border-strong: rgba(28, 24, 20, 0.16);
+  --input: rgba(28, 24, 20, 0.16);
+  --ring: #4453FF;
   --success: #027A48;
   --warning: #B54708;
   --info: #175CD3;
@@ -115,58 +115,58 @@
   --sev-high: #B54708;
   --sev-medium: #B54708;
   --sev-low: #175CD3;
-  --sev-info: #667085;
-  --terminal: #111827;
-  --terminal-foreground: #F3F5F9;
-  --terminal-muted: #9AA7BA;
+  --sev-info: #66626E;
+  --terminal: #121216;
+  --terminal-foreground: #F4F2EE;
+  --terminal-muted: #9D9AA6;
   --terminal-ok: #32D583;
   --terminal-bad: #F97066;
   --terminal-warn: #FDB022;
-  --chart-1: #4E5BFF;
+  --chart-1: #4453FF;
   --chart-2: #027A48;
   --chart-3: #175CD3;
   --chart-4: #B54708;
   --chart-5: #D92D20;
-  --sidebar: #FFFFFF;
-  --sidebar-foreground: #171B25;
-  --sidebar-primary: #4E5BFF;
+  --sidebar: rgba(249, 246, 240, 0.84);
+  --sidebar-foreground: #17161B;
+  --sidebar-primary: #4453FF;
   --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: #F1F3F6;
-  --sidebar-accent-foreground: #171B25;
-  --sidebar-border: #E4E7EC;
-  --sidebar-ring: #4E5BFF;
-  --elev-soft: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --elev-lift: 0 4px 16px -4px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --sidebar-accent: rgba(235, 229, 218, 0.72);
+  --sidebar-accent-foreground: #17161B;
+  --sidebar-border: rgba(28, 24, 20, 0.08);
+  --sidebar-ring: #4453FF;
+  --elev-soft: 0 1px 3px rgba(24, 20, 16, 0.04);
+  --elev-lift: 0 10px 30px -8px rgba(24, 20, 16, 0.09), 0 1px 3px rgba(24, 20, 16, 0.04);
 }
 
-/* PROBE PRECISION SYSTEM 2.0 — True Black Dark Theme (zero navy tint) */
+/* PROBE OBSIDIAN ATMOSPHERE 2.0 — Deep Black + Subtle Paint Glow */
 .dark {
   color-scheme: dark;
-  --background: #000000;
-  --foreground: #EDEDED;
-  --text-secondary: #999999;
-  --card: #0A0A0A;
-  --card-foreground: #EDEDED;
-  --popover: #0A0A0A;
-  --popover-foreground: #EDEDED;
+  --background: #08080A;
+  --foreground: #F0EFEA;
+  --text-secondary: #9C99A2;
+  --card: rgba(16, 16, 20, 0.86);
+  --card-foreground: #F0EFEA;
+  --popover: #111115;
+  --popover-foreground: #F0EFEA;
   --primary: #7B85FF;
   --primary-hover: #6974F8;
   --primary-pressed: #5762EC;
-  --primary-foreground: #000000;
+  --primary-foreground: #08080A;
   --lime: #D6F58B;
-  --secondary: #141414;
-  --secondary-foreground: #EDEDED;
-  --surface: #141414;
-  --surface-tertiary: #1F1F1F;
-  --muted: #1A1A1A;
-  --muted-foreground: #888888;
-  --accent: #141414;
-  --accent-foreground: #EDEDED;
+  --secondary: rgba(24, 24, 29, 0.86);
+  --secondary-foreground: #F0EFEA;
+  --surface: #141418;
+  --surface-tertiary: #1D1D22;
+  --muted: #1B1B20;
+  --muted-foreground: #908D96;
+  --accent: #18181D;
+  --accent-foreground: #F0EFEA;
   --destructive: #F97066;
-  --destructive-foreground: #000000;
-  --border: #242424;
-  --border-strong: #333333;
-  --input: #2E2E2E;
+  --destructive-foreground: #08080A;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --input: rgba(255, 255, 255, 0.16);
   --ring: #7B85FF;
   --success: #32D583;
   --warning: #FDB022;
@@ -175,10 +175,10 @@
   --sev-high: #FDB022;
   --sev-medium: #FDB022;
   --sev-low: #60A5FA;
-  --sev-info: #888888;
-  --terminal: #000000;
-  --terminal-foreground: #EDEDED;
-  --terminal-muted: #737373;
+  --sev-info: #908D96;
+  --terminal: #050507;
+  --terminal-foreground: #F0EFEA;
+  --terminal-muted: #7C7982;
   --terminal-ok: #32D583;
   --terminal-bad: #F97066;
   --terminal-warn: #FDB022;
@@ -187,16 +187,16 @@
   --chart-3: #60A5FA;
   --chart-4: #FDB022;
   --chart-5: #F97066;
-  --sidebar: #050505;
-  --sidebar-foreground: #EDEDED;
+  --sidebar: rgba(10, 10, 13, 0.88);
+  --sidebar-foreground: #F0EFEA;
   --sidebar-primary: #7B85FF;
-  --sidebar-primary-foreground: #000000;
-  --sidebar-accent: #1A1A1A;
-  --sidebar-accent-foreground: #EDEDED;
-  --sidebar-border: #1F1F1F;
+  --sidebar-primary-foreground: #08080A;
+  --sidebar-accent: rgba(28, 28, 34, 0.85);
+  --sidebar-accent-foreground: #F0EFEA;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
   --sidebar-ring: #7B85FF;
-  --elev-soft: 0 1px 2px rgba(0, 0, 0, 0.6);
-  --elev-lift: 0 8px 28px -6px rgba(0, 0, 0, 0.85);
+  --elev-soft: 0 1px 2px rgba(0, 0, 0, 0.65);
+  --elev-lift: 0 12px 36px -8px rgba(0, 0, 0, 0.88);
 }
 
 @layer base {
@@ -210,6 +210,28 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
+    position: relative;
+  }
+  /* Fixed, Constant Milky Blur-Gradient Paint Atmosphere across Landing & Main App */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(62vw 54vh at 12% 10%, rgba(255, 206, 173, 0.34) 0%, rgba(255, 206, 173, 0) 70%),
+      radial-gradient(56vw 52vh at 88% 14%, rgba(191, 203, 255, 0.32) 0%, rgba(191, 203, 255, 0) 68%),
+      radial-gradient(60vw 58vh at 74% 86%, rgba(188, 236, 214, 0.28) 0%, rgba(188, 236, 214, 0) 70%),
+      radial-gradient(48vw 46vh at 20% 84%, rgba(250, 210, 226, 0.24) 0%, rgba(250, 210, 226, 0) 72%),
+      linear-gradient(180deg, #FCFBF8 0%, #F7F4ED 100%);
+  }
+  .dark body::before {
+    background:
+      radial-gradient(56vw 50vh at 14% 12%, rgba(217, 119, 87, 0.14) 0%, rgba(217, 119, 87, 0) 70%),
+      radial-gradient(54vw 50vh at 86% 16%, rgba(92, 108, 255, 0.16) 0%, rgba(92, 108, 255, 0) 70%),
+      radial-gradient(56vw 54vh at 72% 86%, rgba(45, 182, 132, 0.10) 0%, rgba(45, 182, 132, 0) 72%),
+      linear-gradient(180deg, #09090B 0%, #0D0D11 100%);
   }
   ::selection {
     background-color: color-mix(in srgb, var(--primary) 20%, transparent);
@@ -246,7 +268,31 @@
 }
 
 @utility tabular { font-variant-numeric: tabular-nums; }
-@utility bg-grid {
+@utility bg-paint-warm {
+  background:
+    radial-gradient(110% 110% at 15% 15%, rgba(255, 198, 165, 0.85) 0%, transparent 55%),
+    radial-gradient(95% 95% at 88% 20%, rgba(169, 187, 255, 0.85) 0%, transparent 55%),
+    radial-gradient(100% 100% at 62% 88%, rgba(173, 233, 207, 0.82) 0%, transparent 60%),
+    linear-gradient(135deg, #FDF8F2 0%, #F3EFFB 100%);
+}
+@utility bg-paint-sage {
+  background:
+    radial-gradient(100% 100% at 20% 20%, rgba(170, 232, 206, 0.88) 0%, transparent 58%),
+    radial-gradient(95% 95% at 85% 30%, rgba(186, 208, 255, 0.85) 0%, transparent 55%),
+    radial-gradient(90% 90% at 50% 90%, rgba(255, 222, 188, 0.78) 0%, transparent 60%),
+    linear-gradient(135deg, #F3FAF6 0%, #EFF4FD 100%);
+}
+@utility bg-paint-peach {
+  background:
+    radial-gradient(105% 105% at 22% 18%, rgba(255, 204, 178, 0.90) 0%, transparent 58%),
+    radial-gradient(95% 95% at 82% 72%, rgba(246, 189, 214, 0.85) 0%, transparent 58%),
+    radial-gradient(90% 90% at 75% 18%, rgba(255, 236, 196, 0.82) 0%, transparent 55%),
+    linear-gradient(135deg, #FFF7F2 0%, #FDF2F7 100%);
+}
+@utility milky-glass {
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(135%);
+}
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px);
