@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 export default function MasterUnlockPage() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
-  const [email, setEmail] = useState('bhavinash64@gmail.com');
+  const [email, setEmail] = useState('');
   const [passcode, setPasscode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +97,7 @@ export default function MasterUnlockPage() {
               type="email"
               required
               autoComplete="email"
+              placeholder="founder@domain.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="h-10 font-mono text-xs"

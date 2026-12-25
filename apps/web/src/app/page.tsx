@@ -120,7 +120,7 @@ export default function HomePage() {
   return (
     <div className="min-h-screen flex flex-col text-foreground">
       {/* Editorial Top Header — Clean Milky Translucent */}
-      <header className="sticky top-0 z-40 border-b border-border/70 milky-glass">
+      <header className="sticky top-0 z-40 border-b border-border/75 bg-background/94 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
           <div className="flex items-center gap-8">
             <Link href="/" className="inline-flex items-center focus-visible:outline-hidden">
