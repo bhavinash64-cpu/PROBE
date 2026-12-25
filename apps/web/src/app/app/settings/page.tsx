@@ -363,7 +363,7 @@ function SettingsInner() {
       </aside>
 
       {/* Spacious Open Canvas Right Panel — Calm Hairline Rows, Zero Bento Clutter */}
-      <main className="flex-1 overflow-y-auto px-6 py-8 sm:px-10 md:px-16 md:py-12">
+      <section aria-label={tabMeta.label} className="flex-1 overflow-y-auto px-6 py-8 sm:px-10 md:px-16 md:py-12">
         <div className="mx-auto w-full max-w-[700px] space-y-6">
           <header className="border-b border-border/70 pb-4">
             <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-foreground">
@@ -783,7 +783,7 @@ function SettingsInner() {
             </div>
           )}
         </div>
-      </main>
+      </section>
     </div>
   );
 }

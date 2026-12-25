@@ -102,7 +102,7 @@ export default function CodeReviewPage() {
     repoUrl?: string;
     code?: string;
     uploaded?: PreparedFolderUpload;
-    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   } | null>(null);
 
   useEffect(() => {
@@ -134,7 +134,7 @@ export default function CodeReviewPage() {
           dirPath?: string;
           repoUrl?: string;
           code?: string;
-          aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+          aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq';
           autoRun?: boolean;
         };
         const pendingUpload = (
@@ -182,7 +182,7 @@ export default function CodeReviewPage() {
   const [dragActive, setDragActive] = useState(false);
   const [aiReview, setAiReview] = useState(false);
   const [deepMode, setDeepMode] = useState(false);
-  const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia'>('auto');
+  const [aiProvider, setAiProvider] = useState<'auto' | 'openrouter' | 'nvidia' | 'groq'>('auto');
 
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -277,7 +277,7 @@ export default function CodeReviewPage() {
     repoUrl?: string;
     code?: string;
     uploaded?: PreparedFolderUpload;
-    aiProvider?: 'auto' | 'openrouter' | 'nvidia';
+    aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq';
   }) {
     const activeUploaded = override?.uploaded ?? uploadedFolder;
     const activeMode: 'directory' | 'files' | 'github' | 'snippet' =
@@ -596,42 +596,44 @@ export default function CodeReviewPage() {
             </p>
           </div>
 
-          <div className="w-full max-w-[680px]">
-            {/* Clean 3-Tab Source Selector (merged duplicate Local + Choose Folder) */}
-            <div
-              role="tablist"
-              aria-label="Code review source"
-              className="mx-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border-2 border-b-0 border-primary/30 bg-secondary px-2 py-1.5 text-[12px]"
-            >
-              {([
-                { id: 'directory' as const, label: 'Local folder', shortLabel: 'Folder', icon: FolderOpen },
-                { id: 'github' as const, label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
-                { id: 'snippet' as const, label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
-              ]).map((t) => {
-                const active = mode === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setMode(t.id);
-                      setError(null);
-                    }}
-                    className={cn(
-                      'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11.5px] sm:text-[12px] transition-all duration-100',
-                      active
-                        ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
-                        : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
-                    )}
-                  >
-                    <t.icon className="size-3.5 shrink-0" />
-                    <span className="sm:hidden">{t.shortLabel}</span>
-                    <span className="hidden sm:inline">{t.label}</span>
-                  </button>
-                );
-              })}
+          <div className="w-full max-w-[680px] space-y-2.5">
+            {/* Clean Standalone 3-Tab Source Switcher */}
+            <div className="flex justify-center sm:justify-start">
+              <div
+                role="tablist"
+                aria-label="Code review source"
+                className="inline-flex items-center gap-1 rounded-xl border border-border-strong/70 bg-secondary/85 p-1 text-[12px]"
+              >
+                {([
+                  { id: 'directory' as const, label: 'Local folder', shortLabel: 'Folder', icon: FolderOpen },
+                  { id: 'github' as const, label: 'GitHub URL', shortLabel: 'GitHub', icon: GitBranch },
+                  { id: 'snippet' as const, label: 'Paste snippet', shortLabel: 'Snippet', icon: Code2 },
+                ]).map((t) => {
+                  const active = mode === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setMode(t.id);
+                        setError(null);
+                      }}
+                      className={cn(
+                        'inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] transition-all duration-100',
+                        active
+                          ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                          : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
+                      )}
+                    >
+                      <t.icon className="size-3.5 shrink-0" />
+                      <span className="sm:hidden">{t.shortLabel}</span>
+                      <span className="hidden sm:inline">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Clean Apple-style Composer */}
@@ -731,15 +733,17 @@ export default function CodeReviewPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    title={isDesktopApp ? 'Pick local folder' : 'Upload folder (max 15 MB, no zips)'}
-                    onClick={() => void handleBrowseDesktopFolder()}
-                    aria-label="Pick or upload folder"
-                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border-strong/60 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
-                  >
-                    <Plus className="size-4" />
-                  </button>
+                  {mode === 'directory' && (
+                    <button
+                      type="button"
+                      title={isDesktopApp ? 'Pick local folder' : 'Upload folder (max 15 MB, no zips)'}
+                      onClick={() => void handleBrowseDesktopFolder()}
+                      aria-label="Pick or upload folder"
+                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border border-border-strong/60 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                    >
+                      <Plus className="size-4" />
+                    </button>
+                  )}
                   <div className="inline-flex items-center rounded-full border border-border bg-secondary/70 p-0.5 text-[11px]">
                     <button
                       type="button"
@@ -762,32 +766,32 @@ export default function CodeReviewPage() {
                         deepMode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                       )}
                     >
-                      Deep · 16-file AI
+                      Deep · 32-file AI
                     </button>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={aiReview || deepMode}
-                      onChange={(e) => {
-                        setAiReview(e.target.checked);
-                        if (!e.target.checked) setDeepMode(false);
-                      }}
-                      className="size-3.5 accent-primary"
-                    />
-                    AI Deep
-                  </label>
+                  {!deepMode && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={aiReview}
+                        onChange={(e) => setAiReview(e.target.checked)}
+                        className="size-3.5 accent-primary"
+                      />
+                      AI Assist
+                    </label>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
                   <select
                     value={aiProvider}
-                    onChange={(e) => setAiProvider(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
+                    onChange={(e) => setAiProvider(e.target.value as 'auto' | 'groq' | 'nvidia' | 'openrouter')}
                     aria-label="AI review engine"
                     className="h-7 cursor-pointer rounded-full bg-transparent px-2 text-[12px] font-medium text-muted-foreground outline-hidden hover:bg-secondary hover:text-foreground transition-colors"
                   >
-                    <option value="auto">Auto · NIM/OR</option>
-                    <option value="nvidia">NVIDIA NIM</option>
+                    <option value="auto">Auto · Fast/Deep</option>
+                    <option value="groq">Groq · 120B Fast</option>
+                    <option value="nvidia">NVIDIA NIM · 10x</option>
                     <option value="openrouter">OpenRouter</option>
                   </select>
                   <button

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowRight, ArrowUp, Check, Download, FolderKanban, Globe, History, LayoutDashboard, Loader2, Plus, Settings, Sparkles, Terminal } from "lucide-react";
 
 import { Reveal } from "@/components/probe/fx";
-import { Magnetic, Parallax, ScrollTilt } from "@/components/probe/motion";
+import { Magnetic, ScrollTilt } from "@/components/probe/motion";
 import { LogoMark } from "@/components/probe/logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -131,15 +131,11 @@ export function DesktopShowcase() {
               </div>
             </div>
           </ScrollTilt>
-          <Parallax distance={70} className="absolute -left-2 top-[18%] hidden md:block lg:-left-10">
+          <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <FloatCard tone="bg-sev-critical" title="Checkout throws on submit" meta="Critical · seen on 2 devices" />
-          </Parallax>
-          <Parallax distance={120} className="absolute -right-2 top-[42%] hidden xl:block xl:-right-20">
-            <FloatCard tone="bg-success" title="Fix ready to copy" meta="6 lines changed" />
-          </Parallax>
-          <Parallax distance={40} className="absolute bottom-[8%] left-[12%] hidden md:block">
+            <FloatCard tone="bg-success" title="Fix ready to copy" meta="6 lines changed · unified .patch" />
             <FloatCard tone="bg-sev-medium" title="Not tested: signed-in pages" meta="Never counted as a pass" />
-          </Parallax>
+          </div>
         </div>
       </div>
     </section>

@@ -13,7 +13,7 @@ export interface DesktopBridge {
   pickFolder: () => Promise<string | null>;
   runCodeReview: (
     folderPath: string,
-    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia'; deepMode?: boolean }
+    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq'; deepMode?: boolean }
   ) => Promise<unknown>;
   runLocalScan: (params: {
     url: string;

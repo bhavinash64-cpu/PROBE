@@ -905,10 +905,14 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                       <span
                         className={cn(
                           'inline-block size-1.5 rounded-full',
-                          health?.database === 'connected' ? 'bg-success' : 'bg-muted-foreground/60'
+                          health?.database === 'connected'
+                            ? 'bg-success'
+                            : health
+                              ? 'bg-warning'
+                              : 'bg-muted-foreground/40'
                         )}
                       />
-                      {health?.database === 'connected' ? 'Connected' : 'Local'}
+                      {health?.database === 'connected' ? 'Connected' : health ? 'Local' : 'Syncing…'}
                       {desktopVersion ? ` · v${desktopVersion}` : ''}
                     </p>
                   </div>
@@ -1094,11 +1098,11 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
             <div
               role="tablist"
               aria-label="Probe mode"
-              className="hidden sm:inline-flex absolute left-1/2 -translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong/80 bg-secondary p-0.5 shadow-soft"
+              className="inline-flex sm:absolute sm:left-1/2 sm:-translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong/80 bg-secondary p-0.5 shadow-soft"
             >
               {([
-                { id: 'scan', label: 'Live Scan', href: '/app', icon: Radio, tip: 'Live browser scan (Ctrl+1)' },
-                { id: 'code', label: 'Code Review', href: '/app?mode=code', icon: FileCode2, tip: 'AST & GitHub code review (Ctrl+2)' },
+                { id: 'scan', label: 'Live Scan', shortLabel: 'Scan', href: '/app', icon: Radio, tip: 'Live browser scan (Ctrl+1)' },
+                { id: 'code', label: 'Code Review', shortLabel: 'Code', href: '/app?mode=code', icon: FileCode2, tip: 'AST & GitHub code review (Ctrl+2)' },
               ] as const).map((tab) => {
                 const active = activeMode === tab.id;
                 const Icon = tab.icon;
@@ -1111,14 +1115,15 @@ export function PrecisionShell({ children }: { children: React.ReactNode }) {
                         aria-selected={active}
                         onClick={() => router.push(tab.href)}
                         className={cn(
-                          'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] transition-all duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+                          'inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3 text-[11.5px] sm:text-[12.5px] transition-all duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                           active
                             ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
                             : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/60'
                         )}
                       >
                         <Icon className="size-3.5 shrink-0" />
-                        <span>{tab.label}</span>
+                        <span className="sm:hidden">{tab.shortLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">{tab.tip}</TooltipContent>

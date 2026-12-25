@@ -66,7 +66,7 @@ function HomeCanvasInner() {
   // Code Review mode state
   const [codeTab, setCodeTab] = useState<CodeSourceTab>('folder');
   const [codeValue, setCodeValue] = useState('');
-  const [aiEngine, setAiEngine] = useState<'auto' | 'nvidia' | 'openrouter'>('auto');
+  const [aiEngine, setAiEngine] = useState<'auto' | 'groq' | 'nvidia' | 'openrouter'>('auto');
   const [isDesktop, setIsDesktop] = useState(false);
   const [uploadedFolder, setUploadedFolder] = useState<PreparedFolderUpload | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,37 +208,39 @@ function HomeCanvasInner() {
           </div>
 
           <div className="w-full max-w-[680px] space-y-4">
-            <div>
-              <div
-                role="tablist"
-                aria-label="Code review source"
-                className="mx-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[14px] border-2 border-b-0 border-primary/30 bg-secondary px-2 py-1.5 text-[12px]"
-              >
-                {CODE_TABS.map((tab) => {
-                  const active = codeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setCodeTab(tab.id);
-                        setCodeValue('');
-                      }}
-                      className={cn(
-                        'inline-flex h-7 flex-1 sm:flex-none shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11.5px] sm:text-[12px] transition-all duration-100',
-                        active
-                          ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
-                          : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
-                      )}
-                    >
-                      <tab.icon className="size-3.5 shrink-0" />
-                      <span className="sm:hidden">{tab.shortLabel}</span>
-                      <span className="hidden sm:inline">{tab.label}</span>
-                    </button>
-                  );
-                })}
+            <div className="space-y-2.5">
+              <div className="flex justify-center sm:justify-start">
+                <div
+                  role="tablist"
+                  aria-label="Code review source"
+                  className="inline-flex items-center gap-1 rounded-xl border border-border-strong/70 bg-secondary/85 p-1 text-[12px]"
+                >
+                  {CODE_TABS.map((tab) => {
+                    const active = codeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setCodeTab(tab.id);
+                          setCodeValue('');
+                        }}
+                        className={cn(
+                          'inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] transition-all duration-100',
+                          active
+                            ? 'bg-primary text-primary-foreground font-semibold shadow-sm'
+                            : 'text-foreground/75 font-medium hover:text-foreground hover:bg-card/70'
+                        )}
+                      >
+                        <tab.icon className="size-3.5 shrink-0" />
+                        <span className="sm:hidden">{tab.shortLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <form
@@ -317,14 +319,16 @@ function HomeCanvasInner() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handlePickFolder()}
-                      aria-label="Attach or pick folder"
-                      className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full border border-border-strong/75 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
-                    >
-                      <Plus className="size-4" />
-                    </button>
+                    {codeTab === 'folder' && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePickFolder()}
+                        aria-label="Attach or pick folder"
+                        className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full border border-border-strong/75 bg-secondary/70 text-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                      >
+                        <Plus className="size-4" />
+                      </button>
+                    )}
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-warning">
                       <ShieldCheck className="size-3.5" />
                       Read-only review
@@ -334,12 +338,13 @@ function HomeCanvasInner() {
                   <div className="flex items-center gap-2">
                     <select
                       value={aiEngine}
-                      onChange={(e) => setAiEngine(e.target.value as 'auto' | 'nvidia' | 'openrouter')}
+                      onChange={(e) => setAiEngine(e.target.value as 'auto' | 'groq' | 'nvidia' | 'openrouter')}
                       aria-label="AI review engine"
                       className="h-8 cursor-pointer rounded-full border border-border-strong/70 bg-secondary/70 px-3 text-[12px] font-semibold text-foreground outline-hidden hover:border-primary/50 transition-colors"
                     >
-                      <option value="auto">Auto · NIM/OR</option>
-                      <option value="nvidia">NVIDIA NIM</option>
+                      <option value="auto">Auto · Fast/Deep</option>
+                      <option value="groq">Groq · 120B Fast</option>
+                      <option value="nvidia">NVIDIA NIM · 10x</option>
                       <option value="openrouter">OpenRouter</option>
                     </select>
                     <button
@@ -428,10 +433,14 @@ function HomeCanvasInner() {
                 <span
                   className={cn(
                     'size-1.5 rounded-full',
-                    health?.database === 'connected' ? 'bg-success' : 'bg-warning'
+                    health?.database === 'connected'
+                      ? 'bg-success'
+                      : health
+                        ? 'bg-warning'
+                        : 'bg-muted-foreground/40'
                   )}
                 />
-                {health?.database === 'connected' ? 'Synced' : 'Local'}
+                {health?.database === 'connected' ? 'Synced' : health ? 'Local' : 'Checking'}
               </span>
               <span aria-hidden="true" className="hidden sm:inline text-foreground/35">·</span>
               <span className="hidden sm:inline tabular font-medium">
@@ -456,12 +465,12 @@ function HomeCanvasInner() {
         <TargetBay runs={runs} />
 
         {/* Sleek Google-clean Capabilities Bar */}
-        <div className="w-full max-w-[760px] grid grid-cols-2 gap-2.5 sm:grid-cols-4 pt-1">
+        <div className="w-full max-w-[760px] grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 pt-1">
           {[
             { href: '/app/new-scan', icon: Globe, title: '6-Bot Swarm', sub: 'Links, forms & crashes', accent: 'bg-primary/12 text-primary border-primary/25' },
             { href: '/app/fixes', icon: ShieldCheck, title: 'Vibe & Security', sub: 'CSP, secrets & dead UI', accent: 'bg-warning/12 text-warning border-warning/30' },
             { href: '/app/history?tab=compare', icon: Eye, title: 'Mistake Circles', sub: 'Annotated screenshots', accent: 'bg-destructive/10 text-destructive border-destructive/25' },
-            { href: '/app?mode=code', icon: Code2, title: 'Deep AST Review', sub: '16-file AI & .patch', accent: 'bg-success/12 text-success border-success/25' },
+            { href: '/app?mode=code', icon: Code2, title: 'Deep AST Review', sub: '32-file AI & .patch', accent: 'bg-success/12 text-success border-success/25' },
           ].map((tile) => (
             <Link
               key={tile.title}

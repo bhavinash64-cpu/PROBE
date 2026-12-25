@@ -35,7 +35,7 @@ export default function HomePage() {
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link href="/" className="min-h-11 inline-flex items-center focus-visible:outline-hidden">
             <ProbeLogo size={24} />
@@ -85,42 +85,42 @@ export default function HomePage() {
             </p>
 
             {/* Mode Toggle */}
-            <div className="inline-flex items-center p-1 rounded-lg border border-border bg-muted/40">
+            <div className="inline-flex max-w-full items-center p-1 rounded-lg border border-border bg-muted/40">
               <button
                 type="button"
                 onClick={() => { setMode('web'); setError(null); }}
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm rounded-md transition-colors ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2.5 sm:px-4 py-2 text-xs sm:text-sm rounded-md transition-colors ${
                   mode === 'web'
                     ? 'bg-background text-foreground shadow-sm font-medium'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Globe className="w-3.5 h-3.5" />
+                <Globe className="w-3.5 h-3.5 shrink-0" />
                 Web URL
               </button>
               <button
                 type="button"
                 onClick={() => { setMode('cli'); setError(null); }}
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm rounded-md transition-colors ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2.5 sm:px-4 py-2 text-xs sm:text-sm rounded-md transition-colors ${
                   mode === 'cli'
                     ? 'bg-background text-foreground shadow-sm font-medium'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Terminal className="w-3.5 h-3.5" />
-                Localhost CLI
+                <Terminal className="w-3.5 h-3.5 shrink-0" />
+                Local CLI
               </button>
               <button
                 type="button"
                 onClick={() => { setMode('desktop'); setError(null); }}
-                className={`inline-flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm rounded-md transition-colors ${
+                className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2.5 sm:px-4 py-2 text-xs sm:text-sm rounded-md transition-colors ${
                   mode === 'desktop'
                     ? 'bg-background text-foreground shadow-sm font-medium'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Laptop className="w-3.5 h-3.5" />
-                Windows Desktop
+                <Laptop className="w-3.5 h-3.5 shrink-0" />
+                Windows App
               </button>
             </div>
 
@@ -154,11 +154,11 @@ export default function HomePage() {
                   <p className="text-sm font-medium text-foreground">Probe Windows Desktop (v0.1.0)</p>
                   <p className="text-xs text-muted-foreground">Scan localhost behind firewalls, audit local folders with AI, and sync automatically with web.</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button asChild size="sm" variant="outline" className="min-h-11">
+                <div className="flex w-full sm:w-auto flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <Button asChild size="sm" variant="outline" className="min-h-11 w-full sm:w-auto">
                     <Link href="/app/code-review">Code Reviewer</Link>
                   </Button>
-                  <Button asChild size="sm" className="min-h-11 gap-1.5">
+                  <Button asChild size="sm" className="min-h-11 w-full sm:w-auto gap-1.5">
                     <a href="/api/download/windows">
                       <Download className="size-3.5" />
                       Download .exe (88.7 MB)

@@ -14,7 +14,7 @@ export interface ProbeDesktopBridge {
   pickFolder: () => Promise<string | null>;
   runCodeReview: (
     folderPath: string,
-    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia'; deepMode?: boolean }
+    options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq'; deepMode?: boolean }
   ) => Promise<CodeReviewReport>;
   runLocalScan: (params: {
     url: string;

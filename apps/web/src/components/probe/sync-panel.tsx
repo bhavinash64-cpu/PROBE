@@ -62,7 +62,7 @@ export function WorkspaceSyncPanel() {
             type="button"
             disabled={syncing}
             onClick={() => void handleSyncNow()}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 font-medium text-foreground hover:bg-secondary disabled:opacity-50"
           >
             <RefreshCw className={`size-3 ${syncing ? 'animate-spin' : ''}`} /> Sync now
           </button>
@@ -70,7 +70,7 @@ export function WorkspaceSyncPanel() {
             href="/app"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-muted-foreground hover:text-foreground"
+            className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-muted-foreground hover:text-foreground"
           >
             Open Web <ExternalLink className="size-3" />
           </a>
@@ -83,11 +83,11 @@ export function WorkspaceSyncPanel() {
           value={emailInput}
           onChange={(e) => setEmailInput(e.target.value)}
           placeholder="you@domain.com"
-          className="h-8 flex-1 min-w-[180px] rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-hidden focus:border-primary"
+          className="h-8 flex-1 min-w-[180px] rounded-full border border-border bg-background px-3.5 font-mono text-[11px] text-foreground outline-hidden focus:border-primary"
         />
         <button
           type="submit"
-          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-primary px-3 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-primary px-3.5 text-[11px] font-medium text-primary-foreground hover:opacity-90"
         >
           <Check className="size-3" /> Use Account
         </button>

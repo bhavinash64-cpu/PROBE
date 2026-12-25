@@ -248,7 +248,7 @@ function registerIpcHandlers(): void {
       event,
       payload: {
         folderPath: string;
-        options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia'; deepMode?: boolean };
+        options?: { aiReview?: boolean; aiProvider?: 'auto' | 'openrouter' | 'nvidia' | 'groq'; deepMode?: boolean };
       }
     ) => {
       assertTrustedIpcSender(event);

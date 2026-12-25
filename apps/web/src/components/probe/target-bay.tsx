@@ -384,9 +384,9 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
               onBlur={() => setFocused(false)}
               spellCheck={false}
               autoComplete="off"
-              placeholder="https://your-app.com · localhost:3000 · github.com/owner/repo · code..."
+              placeholder="https://your-app.com · localhost · github.com/owner/repo"
               aria-label="Target URL, GitHub repo, or code snippet"
-              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
+              className="h-11 min-w-0 flex-1 bg-transparent font-mono text-[14.5px] sm:text-[15px] font-medium text-foreground outline-hidden placeholder:font-sans placeholder:text-[13.5px] sm:placeholder:text-[14.5px] placeholder:font-normal placeholder:text-foreground/50"
             />
           )}
         </div>
@@ -540,11 +540,11 @@ export function TargetBay({ runs }: { runs: WorkspaceRun[] }) {
       )}
 
       {/* Pre-Flight Readiness Strip — Signature Probe Instrument Feel */}
-      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5 font-mono text-[10.5px]">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-center gap-1.5 pt-0.5 font-mono text-[10.5px]">
         {preflightItems.map((item) => (
           <span
             key={item}
-            className="inline-flex items-center gap-1 rounded-full border border-border-strong/65 bg-card px-2.5 py-0.5 font-medium text-foreground/85"
+            className="inline-flex items-center justify-center gap-1 rounded-full border border-border-strong/65 bg-card px-2.5 py-0.5 font-medium text-foreground/85"
           >
             <span className="text-success font-bold">✓</span>
             <span>{item}</span>
