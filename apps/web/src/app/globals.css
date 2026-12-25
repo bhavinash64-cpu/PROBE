@@ -293,6 +293,7 @@
   background: color-mix(in srgb, var(--card) 82%, transparent);
   backdrop-filter: blur(18px) saturate(135%);
 }
+@utility bg-grid {
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px);
